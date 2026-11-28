@@ -4,7 +4,6 @@ target
 **/*.rs.bk
 *.pdb
 **/mutants.out*/
-/target
 .cargo-home/
 /dist/
 /build-local.bat
