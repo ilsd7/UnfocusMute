@@ -120,8 +120,22 @@ function New-PackageZip([System.Collections.IDictionary]$Files, [string]$Destina
     }
 }
 
+function Get-PackageSourceRoots($Metadata) {
+    $Sysroot = rustc --print sysroot
+    if ($LASTEXITCODE -ne 0 -or -not $Sysroot) { throw "Could not locate the Rust sysroot" }
+    $RepoRoot
+    $Sysroot
+    [IO.Path]::GetFullPath($Metadata.build_directory)
+    foreach ($Dependency in $Metadata.packages) {
+        if ($Dependency.source) {
+            # 레지스트리와 로컬 소스 모두 이름과 버전이 붙은 크레이트 폴더는 남김
+            [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Dependency.manifest_path))
+        }
+    }
+}
+
 function Build-PackageExecutable {
-    param([string]$OutputDir, [string]$Cache)
+    param([string]$OutputDir, [string]$Cache, [string[]]$SourceRoots)
     $BuildConfig = "build.build-dir='target'"
     $CacheConfig = $null
     try {
@@ -133,14 +147,30 @@ function Build-PackageExecutable {
             [IO.File]::WriteAllText($CacheConfig, "[build]`nbuild-dir = '$($PackageCache.Name)/{workspace-path-hash}'`n", $Utf8NoBom)
             $BuildConfig = $CacheConfig
         }
+        # panic 위치에 남는 빌드 PC 경로를 의존성까지 치환. 기존 MSVC 플래그는 유지
+        $Flags = @('--remap-path-scope=object') + @(
+            foreach ($Root in $SourceRoots) { "--remap-path-prefix=$Root=." }
+        )
+        $PathsConfig = Join-Path $OutputDir 'source-paths.toml'
+        $FlagsJson = ConvertTo-Json -InputObject $Flags -Compress
+        [IO.File]::WriteAllText($PathsConfig, "[target.$Target]`nrustflags = $FlagsJson`n", $Utf8NoBom)
+
         # x64 배포본의 EXE 크기를 줄이기 위한 LLVM 패스 조합
         $Codegen = @()
         if ($Target -ceq 'x86_64-pc-windows-msvc') {
             $Codegen = @('--', '-C', 'passes=hotcoldsplit,iroutliner,mergefunc')
         }
-        cargo rustc --bin unfocusmute --release --target $Target --locked --config $BuildConfig --target-dir $OutputDir @Codegen
+        cargo rustc --bin unfocusmute --release --target $Target --locked `
+            --config $BuildConfig --config $PathsConfig --target-dir $OutputDir @Codegen
         if ($LASTEXITCODE -ne 0) {
             throw "cargo rustc failed with exit code $LASTEXITCODE"
+        }
+        $Exe = Join-Path $OutputDir "$Target\release\unfocusmute.exe"
+        $Binary = $Utf8NoBom.GetString([IO.File]::ReadAllBytes($Exe)).Replace('/', '\')
+        foreach ($Root in $SourceRoots) {
+            if ($Binary.IndexOf($Root.Replace('/', '\'), [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "A local source path remains in the executable. Check for overriding Rust compiler flags."
+            }
         }
     }
     finally {
@@ -177,7 +207,7 @@ $PreviousEncoding = [Console]::OutputEncoding
 Push-Location -LiteralPath $RepoRoot
 try {
     [Console]::OutputEncoding = $Utf8NoBom
-    $MetadataJson = cargo metadata --format-version 1 --no-deps --locked
+    $MetadataJson = cargo metadata --format-version 1 --filter-platform $Target --locked
     if ($LASTEXITCODE -ne 0) {
         throw "cargo metadata failed with exit code $LASTEXITCODE"
     }
@@ -199,7 +229,8 @@ try {
 
     New-Item -ItemType Directory -Force -Path $Dist | Out-Null
     $Stage = New-Item -ItemType Directory -Path (Join-Path $Dist ".package-$([Guid]::NewGuid().ToString('N'))")
-    Build-PackageExecutable $Stage.FullName ([IO.Path]::GetFullPath($Metadata.build_directory))
+    $SourceRoots = Get-PackageSourceRoots $Metadata | Sort-Object -Unique | Sort-Object Length
+    Build-PackageExecutable $Stage.FullName ([IO.Path]::GetFullPath($Metadata.build_directory)) $SourceRoots
     $TempZip = Join-Path $Stage.FullName $ZipFileName
     $TempChecksum = "$TempZip.sha256"
     $Files = @{
