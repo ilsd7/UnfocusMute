@@ -11,7 +11,7 @@ dependency.
 
 ## License Overview
 
-- Apache License 2.0 (21)
+- Apache License 2.0 (22)
 - MIT License (2)
 - Unicode License v3 (1)
 
@@ -240,7 +240,7 @@ Used by:
 ### Apache License 2.0 (`Apache-2.0`)
 
 Used by:
-- unfocusmute 1.5.0
+- unfocusmute 2.0.0
 
 <pre>
                                  Apache License
@@ -450,15 +450,16 @@ Used by:
 ### Apache License 2.0 (`Apache-2.0`)
 
 Used by:
-- itoa 1.0.18
-- proc-macro2 1.0.106
-- quote 1.0.45
-- serde 1.0.228
-- serde_core 1.0.228
-- serde_derive 1.0.228
-- serde_json 1.0.149
-- syn 2.0.117
-- unicode-ident 1.0.24
+- itoa 1.0.19
+- proc-macro2 1.0.107
+- quote 1.0.47
+- serde 1.0.229
+- serde_core 1.0.229
+- serde_derive 1.0.229
+- serde_json 1.0.154
+- syn 2.0.119
+- syn 3.0.10
+- unicode-ident 1.0.27
 
 <pre>
 Apache License
@@ -540,7 +541,7 @@ limitations under the License.
 ### MIT License (`MIT`)
 
 Used by:
-- zmij 1.0.21
+- zmij 1.0.23
 
 <pre>
 Permission is hereby granted, free of charge, to any
@@ -572,7 +573,7 @@ DEALINGS IN THE SOFTWARE.
 ### MIT License (`MIT`)
 
 Used by:
-- memchr 2.8.0
+- memchr 2.8.3
 
 <pre>
 The MIT License (MIT)
@@ -602,7 +603,7 @@ THE SOFTWARE.
 ### Unicode License v3 (`Unicode-3.0`)
 
 Used by:
-- unicode-ident 1.0.24
+- unicode-ident 1.0.27
 
 <pre>
 UNICODE LICENSE V3

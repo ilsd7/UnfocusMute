@@ -1,123 +1,235 @@
-use super::win32::storage_bytes_hint;
-use crate::config::TargetProcess;
+use super::AppWindow;
+use super::win32::{AccessibleText, NativeItems, storage_bytes_hint, text_reads_rtl};
+use crate::config::{AppConfig, TargetProcess};
 use crate::i18n::Strings;
-use std::mem::size_of;
+use crate::windows_app::audio::MuteRecovery;
+use std::cell::{Cell, OnceCell};
+use std::ops::Range;
+use std::rc::Rc;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Accessibility::IAccPropServices;
 
-const PID_DISPLAY_DECORATION_UTF16_UNITS: usize = " (PID )".len();
+pub(super) const TARGET_PLAIN_ROW_HEIGHT: i32 = 36;
+pub(super) const TARGET_NOTE_ROW_HEIGHT: i32 = 48;
 
-pub(super) fn target_display_name_into(
+#[derive(Default)]
+pub(super) struct TargetList {
+    pub(super) rows: Vec<TargetRow>,
+    pub(super) bottom_row: Rc<Cell<Option<usize>>>,
+    pub(super) muted_count: usize,
+    pub(super) retry_row_heights: bool,
+    properties: OnceCell<Option<IAccPropServices>>,
+}
+
+#[derive(Default)]
+pub(super) struct TargetRow {
+    pub(super) index: usize,
+    label: String,
+    identity: Range<usize>,
+    pub(super) requested_height: i32,
+    pub(super) muted: bool,
+    pub(super) note_rtl: bool,
+    // 스크린 리더에 마지막으로 반영한 음소거 상태
+    described_mute: Option<bool>,
+}
+
+impl TargetRow {
+    pub(super) fn identity(&self) -> &str {
+        &self.label[self.identity.clone()]
+    }
+}
+
+impl TargetList {
+    pub(super) fn rebuild(&mut self, config: &AppConfig) -> usize {
+        self.rows
+            .resize_with(config.targets.len(), TargetRow::default);
+        let paused = config.language.strings().target_paused_prefix();
+        let rtl = config.language.is_rtl();
+        let order = config
+            .custom_target_order
+            .then(|| config.target_display_order());
+        let mut storage_bytes = 0;
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            let index = order.as_ref().map_or(i, |order| order[i]);
+            let target = &config.targets[index];
+            let mut label = std::mem::take(&mut row.label);
+            label.clear();
+            if !target.enabled {
+                label.push_str(paused);
+            }
+            let start = label.len();
+            target.push_identity_into(&mut label);
+            let identity = start..label.len();
+            if let Some(note) = &target.note {
+                label.push_str(" - ");
+                label.push_str(note);
+            }
+            storage_bytes += storage_bytes_hint(&label);
+            *row = TargetRow {
+                index,
+                label,
+                identity,
+                note_rtl: text_reads_rtl(target.note.as_deref().unwrap_or_default(), rtl),
+                ..TargetRow::default()
+            };
+        }
+        storage_bytes
+    }
+
+    pub(super) fn fill(&mut self, items: NativeItems, config: &AppConfig) {
+        let storage_bytes = self.rebuild(config);
+        items.reset_with_capacity(self.rows.len(), storage_bytes);
+        self.rows.retain(|row| items.add(&row.label).is_some());
+    }
+
+    pub(super) fn sync_statuses(
+        &mut self,
+        hwnd: HWND,
+        rebuilt: bool,
+        recovery: &MuteRecovery,
+        status: impl Fn(usize, bool) -> &'static str,
+    ) -> bool {
+        let count = recovery.confirmed_count();
+        if !rebuilt && count == 0 && self.muted_count == 0 {
+            return false;
+        }
+        self.muted_count = count;
+        let mut changed = false;
+        for (index, row) in self.rows.iter_mut().enumerate() {
+            let muted = recovery.is_confirmed(row.index);
+            let row_changed = std::mem::replace(&mut row.muted, muted) != muted;
+            if !row_changed && !rebuilt {
+                continue;
+            }
+            changed |= row_changed;
+            if row.described_mute != Some(muted)
+                && let Some(service) = self
+                    .properties
+                    .get_or_init(super::win32::accessibility_properties)
+            {
+                let property = AccessibleText::row_description(index);
+                if property.set(service, hwnd, status(row.index, muted)) {
+                    row.described_mute = Some(muted);
+                    property.notify(hwnd);
+                }
+            }
+        }
+        changed
+    }
+
+    pub(super) fn clear_descriptions(&mut self, hwnd: HWND) {
+        if let Some(Some(service)) = self.properties.get() {
+            for (index, row) in self.rows.iter_mut().enumerate() {
+                if row.described_mute.take().is_some() {
+                    AccessibleText::row_description(index).clear(service, hwnd);
+                }
+            }
+        }
+    }
+}
+
+impl AppWindow {
+    pub(super) fn preview_target(&self, row: usize) -> Option<(&TargetRow, &TargetProcess)> {
+        self.target_at_row(self.preview_source_row(row))
+    }
+
+    pub(super) fn target_at_row(&self, row: usize) -> Option<(&TargetRow, &TargetProcess)> {
+        let row = self.target_list.rows.get(row)?;
+        Some((row, self.config.targets.get(row.index)?))
+    }
+}
+
+pub(super) fn target_row_height(target: &TargetProcess) -> i32 {
+    if target.note.as_deref().unwrap_or_default().is_empty() {
+        TARGET_PLAIN_ROW_HEIGHT
+    } else {
+        TARGET_NOTE_ROW_HEIGHT
+    }
+}
+
+pub(super) fn target_status_text(
     target: &TargetProcess,
-    strings: &Strings,
-    output: &mut String,
-) {
-    if target.enabled {
-        target.display_name_into(output);
-        return;
+    muted: bool,
+    strings: &'static Strings,
+) -> &'static str {
+    if muted {
+        strings.target_muted()
+    } else if !target.enabled {
+        strings.target_excluded()
+    } else {
+        strings.target_ready()
     }
-
-    output.clear();
-    output.push_str(strings.target_paused_prefix);
-    target.push_identity_into(output);
-    if let Some(note) = &target.note {
-        output.push_str(" - ");
-        output.push_str(note);
-    }
-}
-
-pub(super) fn target_matcher_inputs_changed(
-    left: &[TargetProcess],
-    right: &[TargetProcess],
-) -> bool {
-    left.len() != right.len()
-        || left.iter().zip(right).any(|(left, right)| {
-            left.name != right.name || left.pid != right.pid || left.enabled != right.enabled
-        })
-}
-
-pub(super) fn target_display_storage_bytes_hint(
-    target: &TargetProcess,
-    strings: &Strings,
-) -> usize {
-    let mut bytes = storage_bytes_hint(&target.name);
-    if !target.enabled {
-        bytes += strings.target_paused_prefix.encode_utf16().count() * size_of::<u16>();
-    }
-    if let Some(pid) = target.pid {
-        bytes += (PID_DISPLAY_DECORATION_UTF16_UNITS + decimal_digit_count(pid)) * size_of::<u16>();
-    }
-    if let Some(note) = &target.note {
-        bytes += (" - ".len() + note.encode_utf16().count()) * size_of::<u16>();
-    }
-    bytes
-}
-
-fn decimal_digit_count(value: u32) -> usize {
-    if value == 0 {
-        return 1;
-    }
-    value.ilog10() as usize + 1
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::fixtures::target;
+
     use super::*;
     use crate::i18n::Language;
 
     #[test]
-    fn target_display_storage_hint_matches_encoded_display_text() {
-        let plain = TargetProcess::new("abc.exe").unwrap();
-        let pid = TargetProcess::for_pid("abc.exe", 42).unwrap();
-        let mut noted = plain.clone();
-        noted.note = Some("게임".to_owned());
-        let mut paused = plain.clone();
-        paused.enabled = false;
-
-        for (case, target, language) in [
-            ("plain", plain, Language::En),
-            ("pid", pid, Language::En),
-            ("note", noted, Language::En),
-            ("paused", paused, Language::Ko),
+    fn native_labels_keep_the_identity_and_follow_display_order() {
+        use super::super::win32::{ChildClass, TestWindow};
+        let _com = crate::windows_app::com::ComApartment::sta().unwrap();
+        let parent = TestWindow::new([0; 4]);
+        let items =
+            NativeItems::List(parent.child(ChildClass::ListBox, Default::default(), [0; 4]));
+        let mut list = TargetList::default();
+        let mut config = AppConfig::default();
+        let plain = "browser.exe";
+        let pid_name = "browser.exe (PID 42)";
+        use Language::{En, Ko};
+        for (pid, note, enabled, language, label) in [
+            (None, None, true, En, plain),
+            (Some(42), None, true, En, pid_name),
+            (None, Some("게임"), true, En, "browser.exe - 게임"),
+            (
+                Some(42),
+                Some("main window"),
+                true,
+                En,
+                "browser.exe (PID 42) - main window",
+            ),
+            (None, None, false, Ko, "[일시 중지] browser.exe"),
         ] {
-            let strings = language.strings();
-            let mut display_name = String::new();
-            target_display_name_into(&target, strings, &mut display_name);
-
+            let item = TargetProcess {
+                pid,
+                note: note.map(Into::into),
+                enabled,
+                ..target(plain)
+            };
+            config.language = language;
+            config.targets_mut().push(item);
+            list.fill(items, &config);
+            let identity = list.rows.last().unwrap().identity();
+            assert_eq!(identity, if pid.is_some() { pid_name } else { plain });
             assert_eq!(
-                target_display_storage_bytes_hint(&target, strings),
-                (display_name.encode_utf16().count() + 1) * size_of::<u16>(),
-                "{case}"
+                String::from_utf16(&items.label(list.rows.len() - 1)).unwrap(),
+                label
             );
         }
+        assert_eq!(list.rows[0].identity(), "browser.exe");
+        let last = list.rows.len() - 1;
+        config.move_target_row(0, last).unwrap();
+        list.fill(items, &config);
+        assert_eq!(String::from_utf16(&items.label(last)).unwrap(), plain);
     }
 
     #[test]
-    fn target_matcher_inputs_ignore_note_only_changes() {
-        let mut left = TargetProcess::new("abc.exe").unwrap();
-        let mut right = left.clone();
-        left.note = Some("before".to_owned());
-        right.note = Some("after".to_owned());
+    fn target_status_follows_confirmed_sessions_even_during_a_failed_restore() {
+        let strings = Language::Ko.strings();
+        let mut target = target("game.exe");
 
-        assert!(!target_matcher_inputs_changed(&[left], &[right]));
-    }
-
-    #[test]
-    fn target_matcher_inputs_include_identity_and_enabled_changes() {
-        let base = TargetProcess::new("abc.exe").unwrap();
-        let mut renamed = base.clone();
-        renamed.name = "other.exe".to_owned();
-        let mut pid_target = base.clone();
-        pid_target.pid = Some(42);
-        let mut disabled = base.clone();
-        disabled.enabled = false;
-
-        assert!(target_matcher_inputs_changed(
-            std::slice::from_ref(&base),
-            &[renamed]
-        ));
-        assert!(target_matcher_inputs_changed(
-            std::slice::from_ref(&base),
-            &[pid_target]
-        ));
-        assert!(target_matcher_inputs_changed(&[base], &[disabled]));
+        target.managed_muted = true;
+        for (enabled, muted, expected) in [
+            (true, false, strings.target_ready()),
+            (true, true, strings.target_muted()),
+            (false, false, strings.target_excluded()),
+            (false, true, strings.target_muted()),
+        ] {
+            target.enabled = enabled;
+            assert_eq!(target_status_text(&target, muted, strings), expected);
+        }
     }
 }

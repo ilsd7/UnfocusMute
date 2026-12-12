@@ -1,195 +1,127 @@
-use crate::windows_app::error::{Context, Result, message_error};
+use crate::config::AppConfig;
+use crate::windows_app::error::{AppError, Context, Result};
 use std::env;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR,
+};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPEN_CREATE_OPTIONS, REG_SZ,
-    REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-    RegSetValueExW,
+    HKEY_CURRENT_USER, REG_SZ, RRF_NOEXPAND, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+    RegSetKeyValueW,
 };
 use windows::core::{PCWSTR, w};
 
-const STARTUP_VALUE_STACK_BUFFER_LEN: usize = 512;
-const MINIMIZED_STARTUP_SUFFIX_WIDE: [u16; 12] = [
-    0x20, 0x2d, 0x2d, 0x6d, 0x69, 0x6e, 0x69, 0x6d, 0x69, 0x7a, 0x65, 0x64,
-];
+const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const VALUE: PCWSTR = w!("UnfocusMute");
+const MAX_RUN_COMMAND_UNITS: usize = 260;
 
-pub fn set_launch_on_startup(enabled: bool, start_minimized: bool) -> Result<()> {
-    if enabled {
-        let key = create_run_key()?;
-        let exe = env::current_exe().context("resolve current executable")?;
-        let wide = startup_command(&exe, start_minimized);
-        let bytes = wide_command_bytes(&wide);
-        if startup_value_matches(key.raw(), &bytes) {
-            return Ok(());
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum StartupSetting {
+    Disabled,
+    Visible,
+    Minimized,
+}
+
+impl From<&AppConfig> for StartupSetting {
+    fn from(config: &AppConfig) -> Self {
+        match (config.launch_on_startup, config.start_minimized) {
+            (false, _) => Self::Disabled,
+            (true, false) => Self::Visible,
+            (true, true) => Self::Minimized,
         }
-        let result =
-            unsafe { RegSetValueExW(key.raw(), w!("UnfocusMute"), None, REG_SZ, Some(&bytes)) };
-        if result == ERROR_SUCCESS {
-            return Ok(());
-        }
-        return Err(message_error(format!(
-            "registry update failed with WIN32 error {}",
-            result.0
-        )));
     }
+}
 
-    let Some(key) = open_existing_run_key()? else {
-        return Ok(());
+pub(super) fn set_launch_on_startup(setting: StartupSetting) -> Result<()> {
+    let enabled = setting != StartupSetting::Disabled;
+    let command = if enabled {
+        let exe = env::current_exe().context("resolve current executable")?;
+        Some(startup_command(&exe, setting == StartupSetting::Minimized)?)
+    } else {
+        None
     };
-    let result = unsafe { RegDeleteValueW(key.raw(), w!("UnfocusMute")) };
-
-    if result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND {
+    let expected = command.as_deref();
+    if startup_value_matches(expected, |buffer, size| unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            VALUE,
+            RRF_RT_REG_SZ | RRF_NOEXPAND,
+            None,
+            buffer.map(|units| units.as_mut_ptr().cast()),
+            Some(size),
+        )
+    }) {
+        return Ok(());
+    }
+    let (operation, result) = unsafe {
+        match expected {
+            Some(units) => (
+                "RegSetKeyValueW",
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    RUN_KEY,
+                    VALUE,
+                    REG_SZ.0,
+                    Some(units.as_ptr().cast()),
+                    size_of_val(units) as u32,
+                ),
+            ),
+            None => (
+                "RegDeleteKeyValueW",
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, VALUE),
+            ),
+        }
+    };
+    if result == ERROR_SUCCESS || (expected.is_none() && value_is_missing(result)) {
         Ok(())
     } else {
-        Err(message_error(format!(
-            "registry update failed with WIN32 error {}",
+        Err(AppError::from(format!(
+            "{operation} (launch_on_startup={enabled}) failed with Win32 error {}",
             result.0
         )))
     }
 }
 
-fn create_run_key() -> Result<RunKey> {
-    let mut key = HKEY::default();
-    let result = unsafe {
-        RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
-            None,
-            PCWSTR::null(),
-            REG_OPEN_CREATE_OPTIONS(0),
-            KEY_SET_VALUE | KEY_QUERY_VALUE,
-            None,
-            &mut key,
-            None,
-        )
-    };
-
-    if result == ERROR_SUCCESS {
-        Ok(RunKey(key))
-    } else {
-        Err(message_error(format!(
-            "open startup registry key failed with WIN32 error {}",
-            result.0
-        )))
-    }
+fn value_is_missing(result: WIN32_ERROR) -> bool {
+    matches!(result, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND)
 }
 
-fn open_existing_run_key() -> Result<Option<RunKey>> {
-    let mut key = HKEY::default();
-    let result = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
-            None,
-            KEY_SET_VALUE,
-            &mut key,
-        )
-    };
-
-    if result == ERROR_SUCCESS {
-        Ok(Some(RunKey(key)))
-    } else if result == ERROR_FILE_NOT_FOUND {
-        Ok(None)
-    } else {
-        Err(message_error(format!(
-            "open startup registry key failed with WIN32 error {}",
-            result.0
-        )))
-    }
-}
-
-fn startup_value_matches(key: HKEY, expected: &[u8]) -> bool {
-    let mut value_type = REG_VALUE_TYPE::default();
-    let mut size = 0;
-    let result = unsafe {
-        RegQueryValueExW(
-            key,
-            w!("UnfocusMute"),
-            None,
-            Some(&mut value_type),
-            None,
-            Some(&mut size),
-        )
-    };
-    if result != ERROR_SUCCESS || value_type != REG_SZ || size as usize != expected.len() {
-        return false;
-    }
-
-    if size as usize <= STARTUP_VALUE_STACK_BUFFER_LEN {
-        let mut existing = [0; STARTUP_VALUE_STACK_BUFFER_LEN];
-        return startup_value_bytes_match(key, expected, &mut existing, size, &mut value_type);
-    }
-
-    let mut existing = vec![0; size as usize];
-    startup_value_bytes_match(key, expected, &mut existing, size, &mut value_type)
-}
-
-fn startup_value_bytes_match(
-    key: HKEY,
-    expected: &[u8],
-    existing: &mut [u8],
-    mut size: u32,
-    value_type: &mut REG_VALUE_TYPE,
+fn startup_value_matches(
+    expected: Option<&[u16]>,
+    read: impl FnOnce(Option<&mut [u16]>, &mut u32) -> WIN32_ERROR,
 ) -> bool {
-    let result = unsafe {
-        RegQueryValueExW(
-            key,
-            w!("UnfocusMute"),
-            None,
-            Some(value_type),
-            Some(existing.as_mut_ptr()),
-            Some(&mut size),
-        )
+    let mut size = 0;
+    let Some(expected) = expected else {
+        return value_is_missing(read(None, &mut size));
     };
-
-    result == ERROR_SUCCESS
-        && *value_type == REG_SZ
-        && size as usize == expected.len()
-        && &existing[..expected.len()] == expected
+    let mut buffer = [0; MAX_RUN_COMMAND_UNITS + 1];
+    let existing = &mut buffer[..expected.len()];
+    size = size_of_val(existing) as u32;
+    read(Some(existing), &mut size) == ERROR_SUCCESS
+        && size as usize == size_of_val(expected)
+        && existing == expected
 }
 
-struct RunKey(HKEY);
-
-impl RunKey {
-    fn raw(&self) -> HKEY {
-        self.0
-    }
-}
-
-impl Drop for RunKey {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = RegCloseKey(self.0);
-        }
-    }
-}
-
-fn startup_command(exe: &Path, start_minimized: bool) -> Vec<u16> {
-    let exe_len = exe.as_os_str().encode_wide().count();
-    let suffix_len = if start_minimized {
-        MINIMIZED_STARTUP_SUFFIX_WIDE.len()
+fn startup_command(exe: &Path, start_minimized: bool) -> Result<Vec<u16>> {
+    let suffix = if start_minimized {
+        "\" --minimized\0"
     } else {
-        0
+        "\"\0"
     };
-    let mut command = Vec::with_capacity(1 + exe_len + 1 + suffix_len + 1);
-    command.push(u16::from(b'"'));
-    command.extend(exe.as_os_str().encode_wide());
-    command.push(u16::from(b'"'));
-    if start_minimized {
-        command.extend_from_slice(&MINIMIZED_STARTUP_SUFFIX_WIDE);
+    let command: Vec<_> = std::iter::once(u16::from(b'"'))
+        .chain(exe.as_os_str().encode_wide())
+        .chain(suffix.encode_utf16())
+        .collect();
+    // 자동 실행 명령은 끝의 NUL을 빼고 UTF-16 코드 단위 260개까지. 레지스트리에는 더 긴 값도 저장됨
+    let units = command.len() - 1;
+    if units > MAX_RUN_COMMAND_UNITS {
+        return Err(AppError::from(format!(
+            "auto-start command is {units} UTF-16 units (Windows Run limit {MAX_RUN_COMMAND_UNITS}). Move UnfocusMute to a shorter folder path."
+        )));
     }
-    command.push(0);
-    command
-}
-
-fn wide_command_bytes(command: &[u16]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(std::mem::size_of_val(command));
-    for code_unit in command {
-        bytes.extend_from_slice(&code_unit.to_ne_bytes());
-    }
-    bytes
+    Ok(command)
 }
 
 #[cfg(test)]
@@ -197,51 +129,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn startup_command_quotes_executable_path() {
-        let command = startup_command(
-            Path::new(r"C:\Program Files\UnfocusMute\UnfocusMute.exe"),
-            true,
-        );
-        let text = String::from_utf16(&command[..command.len() - 1]).unwrap();
+    fn a_matching_or_absent_run_value_requires_only_a_query() {
+        let command = startup_command(Path::new(r"C:\UnfocusMute.exe"), false).unwrap();
+        assert!(startup_value_matches(Some(&command), |buffer, size| {
+            assert_eq!(*size as usize, size_of_val(command.as_slice()));
+            buffer.unwrap().copy_from_slice(&command);
+            ERROR_SUCCESS
+        }));
+        assert!(!startup_value_matches(Some(&command), |buffer, size| {
+            buffer.unwrap().copy_from_slice(&command);
+            *size -= 1;
+            ERROR_SUCCESS
+        }));
+        for missing in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND] {
+            assert!(startup_value_matches(None, |buffer, _| {
+                assert!(buffer.is_none());
+                missing
+            }));
+            assert!(!startup_value_matches(Some(&command), |_, _| missing));
+        }
+        assert!(!startup_value_matches(None, |_, _| ERROR_SUCCESS));
+        assert!(!startup_value_matches(Some(&command), |_, _| ERROR_SUCCESS));
+        assert!(!startup_value_matches(Some(&command), |_, _| {
+            windows::Win32::Foundation::ERROR_ACCESS_DENIED
+        }));
+    }
 
+    #[test]
+    fn startup_command_encodes_the_quoted_path_and_optional_argument_as_reg_sz() {
+        for (minimized, args) in [(false, ""), (true, " --minimized")] {
+            for path in [
+                r"C:\Program Files\UnfocusMute.exe",
+                r"C:\게임🎮\UnfocusMute-v2.0.0.exe",
+            ] {
+                let expected: Vec<_> = format!("\"{path}\"{args}\0").encode_utf16().collect();
+                assert_eq!(
+                    startup_command(Path::new(path), minimized).unwrap(),
+                    expected
+                );
+            }
+            let fixed_units = format!("\"🎮.exe\"{args}").encode_utf16().count();
+            let path = format!("{}🎮.exe", "x".repeat(260 - fixed_units));
+            let command = startup_command(Path::new(&path), minimized).unwrap();
+            assert_eq!(size_of_val(command.as_slice()), (260 + 1) * 2);
+            assert!(startup_command(Path::new(&format!("x{path}")), minimized).is_err());
+        }
+    }
+
+    #[test]
+    fn startup_command_preserves_unpaired_utf16_path_units() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        let path = OsString::from_wide(&[0xd800]);
         assert_eq!(
-            text,
-            r#""C:\Program Files\UnfocusMute\UnfocusMute.exe" --minimized"#
+            startup_command(Path::new(&path), false).unwrap(),
+            [u16::from(b'"'), 0xd800, u16::from(b'"'), 0],
         );
-        assert_eq!(command.last(), Some(&0));
-    }
-
-    #[test]
-    fn startup_command_bytes_match_utf16_memory_layout_without_unsafe_cast() {
-        let command = startup_command(Path::new(r"C:\Tools\UnfocusMute\UnfocusMute.exe"), true);
-        let bytes = wide_command_bytes(&command);
-
-        assert_eq!(bytes.len(), command.len() * 2);
-        assert_eq!(&bytes[..2], &u16::from(b'"').to_ne_bytes());
-        assert_eq!(&bytes[bytes.len() - 2..], &[0, 0]);
-    }
-
-    #[test]
-    fn startup_command_allows_versioned_executable_name() {
-        let command = startup_command(
-            Path::new(r"C:\Tools\UnfocusMute\UnfocusMute-1.0.0.exe"),
-            true,
-        );
-        let text = String::from_utf16(&command[..command.len() - 1]).unwrap();
-
-        assert_eq!(
-            text,
-            r#""C:\Tools\UnfocusMute\UnfocusMute-1.0.0.exe" --minimized"#
-        );
-        assert_eq!(command.last(), Some(&0));
-    }
-
-    #[test]
-    fn startup_command_can_follow_visible_start_setting() {
-        let command = startup_command(Path::new(r"C:\Tools\UnfocusMute\UnfocusMute.exe"), false);
-        let text = String::from_utf16(&command[..command.len() - 1]).unwrap();
-
-        assert_eq!(text, r#""C:\Tools\UnfocusMute\UnfocusMute.exe""#);
-        assert_eq!(command.last(), Some(&0));
     }
 }

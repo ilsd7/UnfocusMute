@@ -6,7 +6,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 pub(super) const MAIN_WINDOW_CLASS_NAME_PREFIX: &str = "UnfocusMuteWindow.";
-pub(super) const LANGUAGE_PROMPT_CLASS_NAME: PCWSTR = w!("UnfocusMuteLanguagePrompt");
 pub(super) const SETTINGS_WINDOW_CLASS_NAME: PCWSTR = w!("UnfocusMuteSettingsWindow");
 pub(super) const TARGET_NOTE_PROMPT_CLASS_NAME: PCWSTR = w!("UnfocusMuteTargetNotePrompt");
 pub(super) const INFO_DIALOG_CLASS_NAME: PCWSTR = w!("UnfocusMuteInfoDialog");
@@ -15,16 +14,17 @@ pub(super) const AUDIO_FALLBACK_TIMER_ID: usize = 1;
 pub(super) const CONFIG_RELOAD_TIMER_ID: usize = 2;
 pub(super) const TRAY_ID: u32 = 1;
 pub(super) const WM_TRAY_ICON: u32 = WM_APP + 1;
-pub(super) const WM_FOREGROUND_CHANGED: u32 = WM_APP + 2;
+pub(super) const WM_MONITOR_CHANGED: u32 = WM_APP + 2;
 pub(super) const WM_PROCESS_SEARCH_RESULT_CHOSEN: u32 = WM_APP + 3;
 pub(super) const WM_REFRESH_THEME_VISUALS: u32 = WM_APP + 5;
 pub(super) const WM_SHOW_PROCESS_RESULTS: u32 = WM_APP + 6;
 pub(super) const WM_REDRAW_DEFERRED_CONTROL: u32 = WM_APP + 7;
-// Cross-version handoff protocol; keep these values stable.
+// WM_REQUEST_HANDOFF_STATE와 ID_QUIT 번호는 이전 버전과 통신할 때도 쓰는 고정값
 pub(super) const WM_REQUEST_HANDOFF_STATE: u32 = WM_APP + 8;
-pub(super) const WM_FINISH_HANDOFF: u32 = WM_APP + 9;
-pub(super) const WINDOW_WIDTH: i32 = 660;
-pub(super) const WINDOW_HEIGHT: i32 = 550;
+pub(super) const WM_REFRESH_TARGET_SCROLL: u32 = WM_APP + 10;
+pub(super) const WM_SEARCH_EDIT_BACKGROUND: u32 = WM_APP + 11;
+pub(super) const WINDOW_WIDTH: i32 = 620;
+pub(super) const WINDOW_HEIGHT: i32 = 432;
 pub(super) const MAIN_WINDOW_STYLE: WINDOW_STYLE = WINDOW_STYLE(
     WS_OVERLAPPED.0
         | WS_CAPTION.0
@@ -44,7 +44,6 @@ pub(super) const ID_REMOVE: i32 = 1007;
 pub(super) const ID_PROCESS_SOURCE: i32 = 1008;
 pub(super) const ID_PAUSE: i32 = 1009;
 pub(super) const ID_HIDE: i32 = 1014;
-// Used by cross-version handoff; keep this command ID stable.
 pub(super) const ID_QUIT: i32 = 1015;
 pub(super) const ID_SHOW: i32 = 1016;
 pub(super) const ID_TOGGLE_PROCESS_DETAILS: i32 = 1018;
@@ -54,6 +53,7 @@ pub(super) const ID_ISSUE_DETAILS: i32 = 1022;
 pub(super) const ID_STATUS: i32 = 1023;
 pub(super) const ID_PROCESS_SEARCH_FRAME: i32 = 1024;
 pub(super) const ID_PROCESS_SEARCH_TOGGLE: i32 = 1025;
+pub(super) const ID_SCOPE_FRAME: i32 = 1026;
 pub(super) const ID_LANGUAGE_PROMPT_COMBO: i32 = 2001;
 pub(super) const ID_LANGUAGE_PROMPT_OK: i32 = 2002;
 pub(super) const ID_LANGUAGE_PROMPT_STARTUP: i32 = 2003;
@@ -75,7 +75,6 @@ pub(super) const ID_SETTINGS_WINDOW_START_MINIMIZED: i32 = 2202;
 pub(super) const ID_SETTINGS_WINDOW_LAUNCH_STARTUP: i32 = 2203;
 pub(super) const ID_SETTINGS_WINDOW_OPEN_CONFIG: i32 = 2205;
 pub(super) const ID_SETTINGS_WINDOW_GITHUB: i32 = 2206;
-pub(super) const ID_SETTINGS_WINDOW_GITHUB_TOOLTIP: i32 = 2207;
 pub(super) const ID_SETTINGS_WINDOW_HIDE_ON_CLOSE: i32 = 2208;
 pub(super) const ID_SETTINGS_WINDOW_LANGUAGE_FRAME: i32 = 2209;
 pub(super) const ID_SETTINGS_WINDOW_THEME: i32 = 2210;

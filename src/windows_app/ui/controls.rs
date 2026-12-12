@@ -3,30 +3,24 @@ use windows::Win32::Foundation::HWND;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Controls {
     pub(super) status: HWND,
-    pub(super) status_detail: HWND,
-    pub(super) issue_details_button: HWND,
+    pub(super) issue_message: HWND,
     pub(super) target_list: HWND,
     pub(super) target_empty_title: HWND,
-    pub(super) target_empty_hint: HWND,
-    pub(super) process_source_button: HWND,
-    pub(super) toggle_process_details_button: HWND,
-    pub(super) pid_details_help_button: HWND,
+    pub(super) pid_toggle: HWND,
+    pub(super) pid_help: HWND,
     pub(super) add_selected_button: HWND,
     pub(super) settings_button: HWND,
 }
 
 impl Controls {
-    pub(super) fn all(self) -> [HWND; 11] {
+    pub(super) fn all(self) -> [HWND; 8] {
         [
             self.status,
-            self.status_detail,
-            self.issue_details_button,
+            self.issue_message,
             self.target_list,
             self.target_empty_title,
-            self.target_empty_hint,
-            self.process_source_button,
-            self.toggle_process_details_button,
-            self.pid_details_help_button,
+            self.pid_toggle,
+            self.pid_help,
             self.add_selected_button,
             self.settings_button,
         ]

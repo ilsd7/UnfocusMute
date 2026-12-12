@@ -1,160 +1,131 @@
-use super::*;
+use super::issues::IssueContext;
+use super::runtime_state::MonitorPhase;
+use super::state::StatusIssue;
+use super::theme::apply_window_theme;
+use super::timers::TimerUpdate;
+use super::window_position::{
+    current_logical_window_size, oversized_main_window_bounds, visible_window_position,
+    work_area_rect,
+};
+use super::{AppWindow, IssueDialogRequest};
+use crate::windows_app::error::Result;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
 
 impl AppWindow {
     pub(super) unsafe fn on_create(&mut self, hwnd: HWND) -> Result<()> {
         self.hwnd = hwnd;
         apply_window_theme(hwnd);
-        self.icons.apply_to(hwnd);
+        self.resources.apply_icons(hwnd);
 
         unsafe {
             self.create_controls()?;
         }
-        self.apply_process_filter();
+        self.update_window_placement(false);
         self.refresh_text();
-        if self.runtime.is_active() {
-            self.reset_timers();
+        if self.runtime.active() {
+            self.update_timers(TimerUpdate::RestartAll);
             self.tick();
         }
         Ok(())
     }
 
-    pub(super) fn activate_replacement_runtime(&mut self, snapshot: Option<HandoffSnapshot>) {
-        // Legacy predecessors cannot transfer their in-memory pause state.
-        let (paused, managed_sessions, ownership_incomplete, target_mute_states) = snapshot
-            .map(|snapshot| {
-                (
-                    snapshot.paused,
-                    snapshot.managed_sessions,
-                    snapshot.ownership_incomplete,
-                    snapshot.target_mute_states,
-                )
-            })
-            .unwrap_or_default();
-        if !self
-            .runtime
-            .activate(paused, managed_sessions, ownership_incomplete)
-        {
-            return;
-        }
+    pub(super) fn activate_replacement_runtime(&mut self, paused: bool) {
+        self.runtime.phase = MonitorPhase::Active;
+        self.runtime.paused = paused;
         self.last_status = None;
         let reload = self.config_store.reload_now();
-        self.apply_config_reload_without_startup_sync(reload);
-        // A failed runtime-state save can leave the old process newer than disk. Apply only its
-        // internal mute flags, and only to targets that still exist after the reload.
-        let mute_state_changed = target_mute_states.is_some_and(|states| {
-            handoff::apply_target_mute_states(&mut self.config.targets, &states)
-        });
-        if mute_state_changed {
-            self.runtime.mark_runtime_mute_state_dirty();
+        self.apply_config_reload(reload);
+        if self.runtime.live.ending() {
+            return;
         }
-        let startup_sync = sync_startup_setting(&mut self.config);
-        self.issues.merge(startup_sync.issues);
-        if let Some(detail) = startup_sync.issue_detail {
-            self.issue_diagnostics
-                .set(StatusIssue::StartupUpdateFailed, detail);
-        }
-        if startup_sync.config_changed {
-            self.save_config();
-        } else if mute_state_changed {
-            self.save_runtime_mute_state();
-        }
-        self.reset_timers();
+        self.update_timers(TimerUpdate::RestartAll);
         self.tick();
     }
 
-    pub(super) fn accept_handoff_snapshot(&mut self, source: HWND, bytes: &[u8]) -> bool {
-        if self.runtime.is_active() {
-            return false;
-        }
-        let Some(snapshot) = HandoffSnapshot::decode(bytes) else {
-            return false;
-        };
-        self.handoff.accept(source, snapshot)
-    }
-
-    pub(super) fn take_handoff_snapshot(&mut self) -> Option<HandoffSnapshot> {
-        self.handoff.take_received()
-    }
-
-    pub(super) fn prepare_handoff_snapshot(&mut self) -> Option<Vec<u8>> {
-        if !self.handoff.prepare() {
+    pub(super) fn stop_runtime_for_exit(&mut self) -> Option<StatusIssue> {
+        self.runtime.deactivate();
+        self.clear_timers();
+        if self.runtime.waiting_for_handoff() {
+            self.runtime.foreground_hook = None;
             return None;
         }
-        if !self.runtime.suspend() {
-            let _ = self.handoff.leave_prepared();
-            return None;
-        }
-        self.stop_runtime_work();
-
-        let dirty_targets = self
-            .runtime
-            .runtime_mute_state_dirty()
-            .then_some(self.config.targets.as_slice());
-        let snapshot = HandoffSnapshot::capture(
-            self.runtime.is_paused(),
-            self.runtime.managed_sessions(),
-            dirty_targets,
-        );
-        match snapshot.encode() {
-            Some(bytes) => Some(bytes),
-            None => {
-                self.abort_handoff();
-                None
-            }
-        }
-    }
-
-    pub(super) fn abort_handoff(&mut self) {
-        if !self.handoff.leave_prepared() {
-            return;
-        }
-        if self.runtime.resume() {
-            self.reset_timers();
-            self.tick();
-        }
-    }
-
-    pub(super) fn prepare_for_destroy(&mut self) -> Option<MessageDialogRequest> {
-        self.prepare_for_shutdown();
+        // 로그오프 직전에 설정을 다시 읽을 수 있게 됐다면 그 복구 기록까지 반영
+        self.save_window_placement();
         let restore_issue = self.restore_managed_mutes();
-        let save_issue = (self.runtime.runtime_mute_state_dirty()
-            && !self.save_runtime_mute_state())
-        .then_some(StatusIssue::ConfigSaveFailed);
-        let exit_issue = restore_issue.or(save_issue);
-        let warning = exit_issue.map(|issue| {
-            let detail = self.issue_diagnostics.detail(issue);
-            let mut request = self.issue_message_request(issue, detail);
-            if matches!(
-                issue,
-                StatusIssue::AudioUnavailable | StatusIssue::AudioUpdateFailed
-            ) {
-                request.explanation = Some(self.strings.exit_restore_failed_explanation.to_owned());
-                request.diagnostic_code = Some("exit-restore-failed");
-            }
-            request
-        });
+        let save_issue = if self.config_store.pending.is_some() && !self.save_config() {
+            StatusIssue::in_mask(self.issues.visible_mask() & StatusIssue::CONFIG_ERRORS).next()
+        } else {
+            None
+        };
+        restore_issue.or(save_issue).or_else(|| {
+            let issue = StatusIssue::MuteRestoreIncomplete;
+            self.issues.contains(issue).then_some(issue)
+        })
+    }
+
+    pub(super) fn prepare_for_destroy(&mut self) -> Option<IssueDialogRequest> {
+        let warning = self
+            .stop_runtime_for_exit()
+            .map(|issue| self.issue_message_request(issue, IssueContext::Exit));
         self.remove_tray_icon();
         warning
     }
 
-    pub(super) fn finish_handoff(&mut self) -> bool {
-        if !self.handoff.leave_prepared() {
-            return false;
+    pub(super) fn update_window_placement(&mut self, mut rescale: bool) {
+        let mut rect = RECT::default();
+        // 열린 대화상자도 같은 배율을 쓰므로 닫힌 뒤에 메인 창 배율을 조정
+        if unsafe {
+            !IsWindowEnabled(self.hwnd).as_bool()
+                || IsIconic(self.hwnd).as_bool()
+                || GetWindowRect(self.hwnd, &mut rect).is_err()
+        } {
+            return;
         }
-        self.remove_tray_icon();
-        true
+        let area = work_area_rect(self.hwnd);
+        // 드래그가 끝난 화면에 창이 다 들어가야 같은 배율로 여는 설정과 메모 창도 사용할 수 있음
+        if !self.interactive_resize
+            && let Some(fit) = oversized_main_window_bounds(rect, area)
+            && super::geometry::position_pixels(
+                self.hwnd,
+                super::geometry::pixel_bounds(fit),
+                None,
+                Default::default(),
+            )
+            .is_ok()
+        {
+            rect = fit;
+            rescale = true;
+        }
+        if rescale {
+            self.rescale_ui_to_window();
+        }
+        if let Some(position) = visible_window_position(rect, area) {
+            self.config_store.observe_window_placement(
+                &mut self.config,
+                position,
+                current_logical_window_size(),
+            );
+        }
     }
 
-    fn prepare_for_shutdown(&mut self) {
-        self.runtime.deactivate();
-        self.stop_runtime_work();
-        self.save_window_placement();
+    pub(super) fn save_window_placement(&mut self) {
+        self.reload_config_if_changed();
+        if self.config_store.can_repair_rejected_file()
+            || (!self.issues.config_load_failed()
+                && self.config_store.window_placement_dirty(&self.config))
+        {
+            self.save_config();
+        }
     }
 
-    fn stop_runtime_work(&mut self) {
-        self.runtime.foreground_hook = None;
-        self.clear_timer(CONFIG_RELOAD_TIMER_ID);
-        self.runtime.config_reload_timer_ready = false;
-        self.clear_audio_fallback_timer();
+    pub(super) fn background_click(&mut self) {
+        // 빈 곳을 클릭해 열린 목록을 닫을 때는 검색란의 포커스 테두리 유지
+        if self.dismiss_open_process_results() {
+            return;
+        }
+        self.clear_target_selection();
+        super::win32::focus(self.hwnd);
     }
 }

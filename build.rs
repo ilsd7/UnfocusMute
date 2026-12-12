@@ -1,8 +1,12 @@
 use std::env;
 
+#[path = "build/catalog.rs"]
+mod catalog;
+
 const APP_ICON_ICO: &str = "assets/app-icon.ico";
 
 fn main() {
+    catalog::build();
     println!("cargo:rerun-if-changed={APP_ICON_ICO}");
     println!("cargo:rerun-if-changed=Cargo.toml");
 
@@ -20,7 +24,7 @@ fn main() {
     resource.set("FileDescription", "UnfocusMute");
     resource.set("FileVersion", &resource_version);
     resource.set("ProductVersion", &resource_version);
-    resource.set("LegalCopyright", "Apache-2.0");
+    resource.set("LegalCopyright", "Copyright 2026 ilsd7");
     let manifest = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -42,6 +46,7 @@ fn main() {
     <windowsSettings>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">system</dpiAwareness>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
     </windowsSettings>
   </application>
 </assembly>"#
@@ -66,14 +71,15 @@ fn is_cross_compiling() -> bool {
 }
 
 fn windows_resource_version() -> String {
-    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_owned());
-    let core_version = version.split(['-', '+']).next().unwrap_or("0.0.0");
-    let mut parts = [0u16; 4];
-    for (index, part) in core_version.split('.').take(parts.len()).enumerate() {
-        parts[index] = part.parse::<u16>().unwrap_or_else(|error| {
+    let [major, minor, patch] = [
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH"),
+    ]
+    .map(|part| {
+        part.parse::<u16>().unwrap_or_else(|error| {
             panic!("package version component {part:?} must fit in Windows resource u16: {error}")
-        });
-    }
-
-    format!("{}.{}.{}.{}", parts[0], parts[1], parts[2], parts[3])
+        })
+    });
+    format!("{major}.{minor}.{patch}.0")
 }

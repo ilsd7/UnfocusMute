@@ -1,924 +1,125 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
-#[cfg(any(windows, test))]
 use serde::{Deserialize, Serialize};
+use std::{borrow::Cow, sync::OnceLock};
 
 pub const APP_TITLE: &str = "UnfocusMute";
 
-macro_rules! label_first_count {
-    ($label:literal) => {
-        CountText {
-            singular: $label,
-            plural: $label,
-            order: CountTextOrder::LabelFirst,
+#[cfg(windows)]
+pub(crate) fn append_count(output: &mut String, template: Option<(&str, &str)>, count: usize) {
+    let (before, after) = template.expect("built-in count template");
+    output.push_str(before);
+    output.push_str(itoa::Buffer::new().format(count));
+    output.push_str(after);
+}
+
+// 빌드할 때 크기가 줄어드는 경우만 압축하므로 길이가 같으면 원문
+fn catalog_text(packed: &'static [u8]) -> Cow<'static, str> {
+    let (size, bytes) = packed.split_first_chunk::<4>().expect("catalog header");
+    let size = u32::from_le_bytes(*size) as usize;
+    #[cfg(windows)]
+    if bytes.len() != size {
+        use windows::Win32::Storage::Compression::*;
+        use windows::core::Owned;
+
+        let mut handle = DECOMPRESSOR_HANDLE::default();
+        let algorithm = COMPRESS_ALGORITHM(COMPRESS_ALGORITHM_MSZIP.0 | COMPRESS_RAW);
+        let mut text = vec![0; size];
+        let mut written = 0;
+        unsafe {
+            CreateDecompressor(algorithm, None, &mut handle).expect("create MSZIP decoder");
+            let decoder = Owned::new(handle);
+            Decompress(
+                *decoder,
+                Some(bytes.as_ptr().cast()),
+                bytes.len(),
+                Some(text.as_mut_ptr().cast()),
+                text.len(),
+                Some(&mut written),
+            )
+            .expect("decode embedded catalog");
+        }
+        assert_eq!(written, size);
+        return String::from_utf8(text).expect("UTF-8 catalog").into();
+    }
+    assert_eq!(bytes.len(), size);
+    std::str::from_utf8(bytes).expect("UTF-8 catalog").into()
+}
+
+macro_rules! source_translation {
+    ($($field:ident: $text:literal,)+) => {
+        #[allow(non_camel_case_types)]
+        #[repr(usize)]
+        enum Message { $($field,)+ Count }
+
+        pub struct Strings {
+            text: Cow<'static, str>,
+            starts: [u32; Message::Count as usize + 1],
+        }
+
+        impl Strings {
+            fn from_catalog(bytes: &'static [u8]) -> Self {
+                let text = catalog_text(bytes);
+                let ends = text.match_indices('\0').map(|(i, _)| (i + 1) as u32);
+                let mut boundaries = std::iter::once(0).chain(ends);
+                let starts = std::array::from_fn(|_| boundaries.next().expect("catalog field"));
+                Self { text, starts }
+            }
+
+            #[inline(never)]
+            fn get(&self, key: Message) -> &str {
+                let i = key as usize;
+                &self.text[self.starts[i] as usize..self.starts[i + 1] as usize - 1]
+            }
+
+            $(pub fn $field(&self) -> &str { self.get(Message::$field) })+
+
+            #[cfg(test)]
+            fn all_text(&self) -> impl Iterator<Item = &str> {
+                [$(self.$field(),)+].into_iter()
+            }
         }
     };
 }
 
-macro_rules! label_first_tight_count {
-    ($label:literal) => {
-        CountText {
-            singular: $label,
-            plural: $label,
-            order: CountTextOrder::LabelFirstTight,
+macro_rules! languages {
+    ($($(#[$attr:meta])* $variant:ident => ($locale:ident, $name:literal),)+) => {
+        #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+        #[serde(rename_all = "kebab-case")]
+        pub enum Language { $($(#[$attr])* $variant,)+ }
+
+        impl Language {
+            pub const ALL: [Self; 9] = [$(Self::$variant,)+];
+            pub(crate) const NATIVE_NAMES: [&'static str; Self::ALL.len()] = [$($name,)+];
+
+            pub(crate) const fn list_index(self) -> usize { self as usize }
+
+            pub fn strings(self) -> &'static Strings {
+                static TABLES: [OnceLock<Box<Strings>>; Language::ALL.len()] =
+                    [const { OnceLock::new() }; Language::ALL.len()];
+                const PACKED: &[&[u8]] = &[
+                    $(include_bytes!(concat!(env!("OUT_DIR"), "/", stringify!($locale), ".catalog")),)+
+                ];
+                let i = self.list_index();
+                TABLES[i].get_or_init(|| Box::new(Strings::from_catalog(PACKED[i])))
+            }
         }
     };
 }
 
-macro_rules! count_first_count {
-    ($singular:literal, $plural:literal) => {
-        CountText {
-            singular: $singular,
-            plural: $plural,
-            order: CountTextOrder::CountFirst,
-        }
-    };
-}
+include!("i18n/en.rs");
+include!("i18n/languages.rs");
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[cfg_attr(any(windows, test), derive(Deserialize, Serialize))]
-#[cfg_attr(any(windows, test), serde(rename_all = "kebab-case"))]
-pub enum Language {
-    Ko,
-    #[default]
-    En,
-    Ja,
-    ZhHans,
-    Es,
-    Fr,
-    Pt,
-    Hi,
-    Ar,
+impl Strings {
+    pub(crate) fn process_sources(&self) -> [&str; 2] {
+        [self.show_audio_sessions(), self.show_all_processes()]
+    }
 }
 
 impl Language {
-    pub const ALL: [Language; 9] = [
-        Language::En,
-        Language::Ko,
-        Language::Ja,
-        Language::ZhHans,
-        Language::Es,
-        Language::Fr,
-        Language::Pt,
-        Language::Hi,
-        Language::Ar,
-    ];
-
-    pub fn native_name(self) -> &'static str {
-        match self {
-            Language::Ko => "한국어",
-            Language::En => "English",
-            Language::Ja => "日本語",
-            Language::ZhHans => "简体中文",
-            Language::Es => "Español",
-            Language::Fr => "Français",
-            Language::Pt => "Português",
-            Language::Hi => "हिन्दी",
-            Language::Ar => "العربية",
-        }
+    pub fn is_rtl(self) -> bool {
+        self == Self::Ar
     }
-
-    pub fn strings(self) -> &'static Strings {
-        match self {
-            Language::Ko => &Strings {
-                status_running: "모니터링 중",
-                status_paused: "일시 중지됨",
-                registered_processes: "등록된 앱",
-                pid_details_help_title: "PID 등록 안내",
-                pid_details_help: "PID로 등록하면 현재 실행 중인 해당 프로세스만 자동 음소거 대상이 됩니다.\n\n앱을 다시 실행하면 PID가 바뀌므로 새로 등록해야 합니다.\n\n일부 앱은 창 PID와 오디오 세션 PID가 다를 수 있어, 오작동을 막기 위해 실행 파일 이름이 같은 창이 전면에 오면 음소거가 해제될 수 있습니다.\n\n앱 전체를 계속 모니터링하려면 이름 보기에서 등록하세요.",
-                process_search_placeholder: "목록에서 선택 또는 파일 이름 입력",
-                show_pid_details: "PID 보기",
-                hide_pid_details: "이름 보기",
-                show_all_processes: "모든 프로세스",
-                show_audio_sessions: "오디오 세션만",
-                add_selected: "등록",
-                remove_selected: "제거",
-                pause: "일시 중지",
-                resume: "재개",
-                start_minimized: "시작 시 트레이로 최소화",
-                launch_on_startup: "Windows 로그인 시 자동 실행",
-                hide_to_tray_on_close: "창을 닫으면 트레이로 숨기기",
-                quit: "종료",
-                show: "열기",
-                hide: "트레이로 숨기기",
-                settings_title: "설정",
-                switch_to_dark_theme: "다크 모드로 전환",
-                switch_to_light_theme: "라이트 모드로 전환",
-                settings_theme: "테마",
-                settings_behavior: "동작",
-                settings_general: "언어",
-                target_count: label_first_count!("등록 앱"),
-                muted_count: label_first_count!("음소거 중"),
-                open_config: "설정 폴더 열기",
-                github_repository: "GitHub 저장소",
-                open_github_failed: "GitHub 페이지를 열 수 없습니다",
-                target_note_window_title: "앱 메모",
-                target_note_label: "나중에 구분하기 쉽도록 메모를 입력하세요.",
-                target_note_save: "저장",
-                target_note_clear: "비우기",
-                target_note_cancel: "취소",
-                target_paused_prefix: "[일시 중지] ",
-                target_pause: "일시 중지",
-                target_resume: "재개",
-                target_edit_note: "메모 편집",
-                target_ready: "대기 중",
-                target_muted: "음소거 중",
-                target_excluded: "일시 중지됨",
-                first_run_window_title: "언어 선택",
-                first_run_start: "시작",
-                dialog_ok: "확인",
-                dialog_copy_details: "세부 정보 복사",
-                dialog_ignore: "무시하기",
-                startup_error: "UnfocusMute를 시작하지 못했습니다.",
-                startup_error_explanation: "앱이 시작되지 않았습니다. 문제를 제보할 때 아래 세부 정보를 복사해 주세요.",
-                first_run_startup_tray_notice: "Windows를 다시 시작해도 UnfocusMute는 자동으로 실행되어 트레이에 표시됩니다. 트레이 아이콘을 두 번 클릭하면 창을 다시 열 수 있습니다.",
-                status_issue: "주의",
-                issue_details: "세부 정보",
-                issue_ignored_explanation: "이 오류는 앱을 종료할 때까지 숨겨집니다. 무시해도 문제를 해결하거나 앱의 동작을 바꾸지는 않습니다.",
-                action_failed: "요청한 작업을 완료하지 못했습니다",
-                action_failed_explanation: "앱은 계속 실행됩니다. 잠시 후 다시 시도해 주세요.",
-                audio_unavailable: "오디오 장치를 사용할 수 없습니다",
-                audio_unavailable_explanation: "자동 음소거를 현재 적용할 수 없습니다. 앱은 계속 실행되며 오디오 연결을 자동으로 다시 시도합니다.",
-                audio_update_failed: "음소거 상태를 변경하지 못했습니다",
-                audio_update_failed_explanation: "일부 앱의 음소거 상태만 바뀌지 않았을 수 있습니다. 감시는 계속되며 다음 갱신 때 다시 시도합니다.",
-                config_save_failed: "설정을 저장하지 못했습니다",
-                config_save_failed_explanation: "앱은 현재 설정으로 계속 실행되지만, 저장하지 못한 변경은 다시 시작하면 사라질 수 있습니다.",
-                config_load_failed: "설정을 읽지 못했습니다",
-                config_load_failed_explanation: "저장된 설정을 적용하지 못했습니다. 앱은 현재 적용된 설정으로 계속 실행하며, 설정 파일이 바뀌면 다시 읽습니다. 등록된 앱과 설정을 확인해 주세요.",
-                config_recovered: "손상된 설정을 초기화했습니다",
-                config_recovered_explanation: "손상된 설정 파일을 백업하고 기본 설정을 적용했습니다. 등록된 앱과 설정을 확인해 주세요.",
-                startup_update_failed: "자동 실행 설정을 변경하지 못했습니다",
-                startup_update_failed_explanation: "현재 자동 음소거에는 영향이 없습니다. 요청한 자동 실행 설정이 적용되지 않았을 수 있습니다.",
-                timer_setup_failed: "주기적 확인을 시작하지 못했습니다",
-                timer_setup_failed_explanation: "앱은 계속 실행되지만, 일부 예비 감시와 설정 파일 자동 반영이 작동하지 않을 수 있습니다.",
-                tray_icon_unavailable: "트레이 아이콘을 표시할 수 없습니다",
-                tray_icon_unavailable_explanation: "자동 음소거는 계속 동작합니다. 트레이 기능을 쓸 수 없어 메인 창을 계속 사용할 수 있게 유지합니다.",
-                exit_restore_failed_explanation: "앱은 종료되지만, UnfocusMute가 음소거한 일부 소리가 그대로 남을 수 있습니다.",
-                open_config_failed: "설정 폴더를 열지 못했습니다",
-                foreground_hook_failed: "전면 창 변경 알림을 등록하지 못했습니다.",
-                foreground_hook_failed_explanation: "자동 음소거는 주기적으로 확인하며 계속 동작합니다.",
-            },
-            Language::En => &Strings {
-                status_running: "Monitoring",
-                status_paused: "Paused",
-                registered_processes: "Registered apps",
-                pid_details_help_title: "About PID registration",
-                pid_details_help: "When you register by PID, only that running instance will be auto-muted.\n\nIf you close and reopen that app, its PID changes, so you need to register it again.\n\nSome apps use different PIDs for their window and audio session. To avoid incorrect behavior, the app may be unmuted when a window with the same executable name comes to the foreground.\n\nRegister from the name view to keep monitoring the entire app.",
-                process_search_placeholder: "Select an app or enter its file name",
-                show_pid_details: "PID view",
-                hide_pid_details: "Name view",
-                show_all_processes: "All processes",
-                show_audio_sessions: "Audio sessions only",
-                add_selected: "Register",
-                remove_selected: "Remove",
-                pause: "Pause",
-                resume: "Resume",
-                start_minimized: "Start minimized to the tray",
-                launch_on_startup: "Auto-start at Windows sign-in",
-                hide_to_tray_on_close: "Hide to tray when the window closes",
-                quit: "Quit",
-                show: "Open",
-                hide: "Hide to tray",
-                settings_title: "Settings",
-                switch_to_dark_theme: "Switch to dark mode",
-                switch_to_light_theme: "Switch to light mode",
-                settings_theme: "Theme",
-                settings_behavior: "Behavior",
-                settings_general: "Language",
-                target_count: label_first_count!("Registered apps:"),
-                muted_count: label_first_count!("Muted:"),
-                open_config: "Open settings folder",
-                github_repository: "GitHub repository",
-                open_github_failed: "Could not open GitHub page",
-                target_note_window_title: "App note",
-                target_note_label: "Add a note to help identify this app later.",
-                target_note_save: "Save",
-                target_note_clear: "Clear",
-                target_note_cancel: "Cancel",
-                target_paused_prefix: "[Paused] ",
-                target_pause: "Pause",
-                target_resume: "Resume",
-                target_edit_note: "Edit note",
-                target_ready: "Ready",
-                target_muted: "Muted",
-                target_excluded: "Paused",
-                first_run_window_title: "Select language",
-                first_run_start: "Start",
-                dialog_ok: "OK",
-                dialog_copy_details: "Copy details",
-                dialog_ignore: "Ignore",
-                startup_error: "Could not start UnfocusMute.",
-                startup_error_explanation: "The app did not start. Copy the details below when reporting the problem.",
-                first_run_startup_tray_notice: "After you restart Windows, UnfocusMute starts automatically and stays in the system tray. Double-click the tray icon to reopen the window.",
-                status_issue: "Needs attention",
-                issue_details: "Details",
-                issue_ignored_explanation: "This error will stay hidden until you exit the app. Ignoring it does not fix the problem or change how the app works.",
-                action_failed: "Could not complete the requested action",
-                action_failed_explanation: "The app will keep running. Try again in a moment.",
-                audio_unavailable: "Audio device unavailable",
-                audio_unavailable_explanation: "Auto-mute cannot be applied right now. The app will keep running and retry the audio connection automatically.",
-                audio_update_failed: "Could not change mute state",
-                audio_update_failed_explanation: "Some apps may not have changed mute state. Monitoring continues, and UnfocusMute will retry on the next update.",
-                config_save_failed: "Could not save settings",
-                config_save_failed_explanation: "The app keeps running with the current settings, but unsaved changes may be lost after restart.",
-                config_load_failed: "Could not read settings",
-                config_load_failed_explanation: "The saved settings could not be applied. The app keeps running with the settings currently in effect and will read the file again when it changes. Review your registered apps and settings.",
-                config_recovered: "Damaged settings were reset",
-                config_recovered_explanation: "The damaged settings file was backed up and default settings were applied. Review your registered apps and settings.",
-                startup_update_failed: "Could not update auto-start",
-                startup_update_failed_explanation: "Auto-mute is not affected. The requested auto-start setting may not have been applied.",
-                timer_setup_failed: "Could not start periodic checks",
-                timer_setup_failed_explanation: "The app keeps running, but some fallback monitoring and automatic settings reloads may not work.",
-                tray_icon_unavailable: "Could not show tray icon",
-                tray_icon_unavailable_explanation: "Auto-mute keeps working. The main window stays available because tray controls cannot be used.",
-                exit_restore_failed_explanation: "The app will exit, but some audio muted by UnfocusMute may remain muted.",
-                open_config_failed: "Could not open settings folder",
-                foreground_hook_failed: "Could not register foreground window change notifications.",
-                foreground_hook_failed_explanation: "Auto-mute will continue using periodic checks.",
-            },
-            Language::Ja => &Strings {
-                status_running: "監視中",
-                status_paused: "一時停止中",
-                registered_processes: "登録済みアプリ",
-                pid_details_help_title: "PID登録について",
-                pid_details_help: "PIDで登録すると、現在実行中のそのプロセスだけが自動ミュートの対象になります。\n\nアプリを再起動するとPIDが変わるため、もう一度登録してください。\n\n一部のアプリでは、ウィンドウPIDとオーディオセッションPIDが異なることがあります。誤判定を避けるため、実行ファイル名が同じプロセスのウィンドウが前面に来た場合はミュートが解除されることがあります。\n\nアプリ全体を継続的に監視するには、名前表示で登録してください。",
-                process_search_placeholder: "一覧で選ぶか、ファイル名を入力",
-                show_pid_details: "PID表示",
-                hide_pid_details: "名前表示",
-                show_all_processes: "すべてのプロセス",
-                show_audio_sessions: "オーディオセッションのみ",
-                add_selected: "登録",
-                remove_selected: "削除",
-                pause: "一時停止",
-                resume: "再開",
-                start_minimized: "起動時にトレイへ最小化",
-                launch_on_startup: "Windows サインイン時に自動起動",
-                hide_to_tray_on_close: "ウィンドウを閉じるとトレイに格納",
-                quit: "終了",
-                show: "開く",
-                hide: "トレイに格納",
-                settings_title: "設定",
-                switch_to_dark_theme: "ダークモードに切り替え",
-                switch_to_light_theme: "ライトモードに切り替え",
-                settings_theme: "テーマ",
-                settings_behavior: "動作",
-                settings_general: "言語",
-                target_count: label_first_count!("登録アプリ"),
-                muted_count: label_first_count!("ミュート中"),
-                open_config: "設定フォルダーを開く",
-                github_repository: "GitHub リポジトリ",
-                open_github_failed: "GitHubページを開けませんでした",
-                target_note_window_title: "アプリのメモ",
-                target_note_label: "あとで見分けやすいようにメモを入力してください。",
-                target_note_save: "保存",
-                target_note_clear: "クリア",
-                target_note_cancel: "キャンセル",
-                target_paused_prefix: "[一時停止] ",
-                target_pause: "一時停止",
-                target_resume: "再開",
-                target_edit_note: "メモを編集",
-                target_ready: "待機中",
-                target_muted: "ミュート中",
-                target_excluded: "一時停止中",
-                first_run_window_title: "言語を選択",
-                first_run_start: "開始",
-                dialog_ok: "OK",
-                dialog_copy_details: "詳細をコピー",
-                dialog_ignore: "無視",
-                startup_error: "UnfocusMute を起動できませんでした。",
-                startup_error_explanation: "アプリは起動していません。問題を報告するときは、下の詳細をコピーしてください。",
-                first_run_startup_tray_notice: "Windowsを再起動してもUnfocusMuteは自動的に起動し、トレイに表示されます。トレイアイコンをダブルクリックするとウィンドウを開けます。",
-                status_issue: "要確認",
-                issue_details: "詳細",
-                issue_ignored_explanation: "このエラーはアプリを終了するまで表示されません。無視しても問題は解決されず、アプリの動作も変わりません。",
-                action_failed: "操作を完了できませんでした",
-                action_failed_explanation: "アプリは動作を続けます。しばらくしてからもう一度お試しください。",
-                audio_unavailable: "オーディオデバイスを使用できません",
-                audio_unavailable_explanation: "現在は自動ミュートを適用できません。アプリは動作を続け、オーディオ接続を自動的に再試行します。",
-                audio_update_failed: "ミュート状態を変更できませんでした",
-                audio_update_failed_explanation: "一部のアプリだけミュート状態が変わっていない可能性があります。監視は続行され、次の更新時に再試行します。",
-                config_save_failed: "設定を保存できませんでした",
-                config_save_failed_explanation: "アプリは現在の設定で動作を続けますが、保存できなかった変更は再起動後に失われる可能性があります。",
-                config_load_failed: "設定を読み込めませんでした",
-                config_load_failed_explanation: "保存済みの設定を適用できませんでした。アプリは現在適用中の設定で動作を続け、設定ファイルが変更されると再読み込みします。登録済みのアプリと設定を確認してください。",
-                config_recovered: "破損した設定をリセットしました",
-                config_recovered_explanation: "破損した設定ファイルをバックアップし、既定の設定を適用しました。登録済みアプリと設定を確認してください。",
-                startup_update_failed: "自動起動設定を変更できませんでした",
-                startup_update_failed_explanation: "現在の自動ミュートには影響しません。指定した自動起動設定が適用されていない可能性があります。",
-                timer_setup_failed: "定期チェックを開始できませんでした",
-                timer_setup_failed_explanation: "アプリは動作を続けますが、一部の予備監視と設定ファイルの自動反映が機能しない可能性があります。",
-                tray_icon_unavailable: "トレイアイコンを表示できませんでした",
-                tray_icon_unavailable_explanation: "自動ミュートは動作を続けます。トレイ操作が使えないため、メインウィンドウを利用できる状態に保ちます。",
-                exit_restore_failed_explanation: "アプリは終了しますが、UnfocusMute がミュートした一部の音声がミュートのまま残る可能性があります。",
-                open_config_failed: "設定フォルダーを開けませんでした",
-                foreground_hook_failed: "前面ウィンドウの変更通知を登録できませんでした。",
-                foreground_hook_failed_explanation: "自動ミュートは定期チェックで引き続き動作します。",
-            },
-            Language::ZhHans => &Strings {
-                status_running: "监控中",
-                status_paused: "已暂停",
-                registered_processes: "已添加应用",
-                pid_details_help_title: "关于按 PID 添加",
-                pid_details_help: "按 PID 添加后，只有当前正在运行的这个进程实例会被自动静音。\n\n关闭并重新打开应用后，PID 会发生变化，需要重新添加。\n\n有些应用的窗口 PID 和音频会话 PID 不同；为避免误判，当同名可执行文件的窗口回到前台时，应用可能会被解除静音。\n\n如果要持续监控整个应用，请在名称视图中添加。",
-                process_search_placeholder: "从列表中选择或输入可执行文件名",
-                show_pid_details: "PID 视图",
-                hide_pid_details: "名称视图",
-                show_all_processes: "所有进程",
-                show_audio_sessions: "仅音频会话",
-                add_selected: "添加",
-                remove_selected: "移除",
-                pause: "暂停",
-                resume: "恢复",
-                start_minimized: "启动时最小化到托盘",
-                launch_on_startup: "Windows 登录时自动启动",
-                hide_to_tray_on_close: "关闭窗口时隐藏到托盘",
-                quit: "退出",
-                show: "打开",
-                hide: "隐藏到托盘",
-                settings_title: "设置",
-                switch_to_dark_theme: "切换到深色模式",
-                switch_to_light_theme: "切换到浅色模式",
-                settings_theme: "主题",
-                settings_behavior: "行为",
-                settings_general: "语言",
-                target_count: label_first_tight_count!("已添加应用："),
-                muted_count: label_first_tight_count!("已静音："),
-                open_config: "打开设置文件夹",
-                github_repository: "GitHub 仓库",
-                open_github_failed: "无法打开 GitHub 页面",
-                target_note_window_title: "应用备注",
-                target_note_label: "输入备注，方便之后识别此应用。",
-                target_note_save: "保存",
-                target_note_clear: "清空",
-                target_note_cancel: "取消",
-                target_paused_prefix: "[已暂停] ",
-                target_pause: "暂停",
-                target_resume: "恢复",
-                target_edit_note: "编辑备注",
-                target_ready: "等待中",
-                target_muted: "静音中",
-                target_excluded: "已暂停",
-                first_run_window_title: "选择语言",
-                first_run_start: "开始",
-                dialog_ok: "确定",
-                dialog_copy_details: "复制详情",
-                dialog_ignore: "忽略",
-                startup_error: "无法启动 UnfocusMute。",
-                startup_error_explanation: "应用未能启动。报告问题时请复制下方详情。",
-                first_run_startup_tray_notice: "重启 Windows 后，UnfocusMute 会自动启动并驻留在托盘中。双击托盘图标即可重新打开窗口。",
-                status_issue: "需要注意",
-                issue_details: "详情",
-                issue_ignored_explanation: "退出应用前，此错误将保持隐藏。忽略不会解决问题，也不会改变应用的工作方式。",
-                action_failed: "无法完成请求的操作",
-                action_failed_explanation: "应用会继续运行。请稍后重试。",
-                audio_unavailable: "音频设备不可用",
-                audio_unavailable_explanation: "目前无法应用自动静音。应用会继续运行并自动重试音频连接。",
-                audio_update_failed: "无法更改静音状态",
-                audio_update_failed_explanation: "部分应用的静音状态可能未更改。监控会继续，并在下次更新时重试。",
-                config_save_failed: "无法保存设置",
-                config_save_failed_explanation: "应用会按当前设置继续运行，但未保存的更改可能在重启后丢失。",
-                config_load_failed: "无法读取设置",
-                config_load_failed_explanation: "无法应用已保存的设置。应用会使用当前生效的设置继续运行，并在设置文件发生变化时重新读取。请检查已添加的应用和设置。",
-                config_recovered: "已重置损坏的设置",
-                config_recovered_explanation: "已备份损坏的设置文件并应用默认设置。请检查已添加的应用和设置。",
-                startup_update_failed: "无法更新自动启动设置",
-                startup_update_failed_explanation: "当前自动静音不受影响。请求的自动启动设置可能尚未应用。",
-                timer_setup_failed: "无法启动定期检查",
-                timer_setup_failed_explanation: "应用会继续运行，但部分备用监控和设置文件自动重新加载可能无法工作。",
-                tray_icon_unavailable: "无法显示托盘图标",
-                tray_icon_unavailable_explanation: "自动静音会继续工作。由于无法使用托盘控制，主窗口会保持可用。",
-                exit_restore_failed_explanation: "应用将退出，但 UnfocusMute 静音的部分声音可能仍保持静音。",
-                open_config_failed: "无法打开设置文件夹",
-                foreground_hook_failed: "无法注册前台窗口变化通知。",
-                foreground_hook_failed_explanation: "自动静音仍会通过定期检查继续运行。",
-            },
-            Language::Es => &Strings {
-                status_running: "Supervisando",
-                status_paused: "En pausa",
-                registered_processes: "Aplicaciones registradas",
-                pid_details_help_title: "Acerca del registro por PID",
-                pid_details_help: "Al registrar por PID, solo esa instancia en ejecución se silenciará automáticamente.\n\nSi cierras y vuelves a abrir la aplicación, el PID cambia y tendrás que registrarla otra vez.\n\nAlgunas aplicaciones usan PID distintos para la ventana y la sesión de audio; para evitar un comportamiento incorrecto, la aplicación puede dejar de estar silenciada cuando una ventana del mismo ejecutable pasa al primer plano.\n\nRegístrala desde la vista por nombre si quieres supervisar toda la aplicación.",
-                process_search_placeholder: "Elige una app o escribe el nombre del archivo",
-                show_pid_details: "Vista PID",
-                hide_pid_details: "Por nombre",
-                show_all_processes: "Todos los procesos",
-                show_audio_sessions: "Solo sesiones de audio",
-                add_selected: "Registrar",
-                remove_selected: "Quitar",
-                pause: "Pausar",
-                resume: "Reanudar",
-                start_minimized: "Iniciar minimizado en la bandeja",
-                launch_on_startup: "Ejecutar al iniciar sesión en Windows",
-                hide_to_tray_on_close: "Ocultar en la bandeja al cerrar la ventana",
-                quit: "Salir",
-                show: "Abrir",
-                hide: "Ocultar en la bandeja",
-                settings_title: "Configuración",
-                switch_to_dark_theme: "Cambiar al modo oscuro",
-                switch_to_light_theme: "Cambiar al modo claro",
-                settings_theme: "Tema",
-                settings_behavior: "Comportamiento",
-                settings_general: "Idioma",
-                target_count: count_first_count!("app registrada", "apps registradas"),
-                muted_count: count_first_count!("app silenciada", "apps silenciadas"),
-                open_config: "Abrir carpeta de configuración",
-                // 스페인어 라벨은 설정 화면 버튼 폭에서 잘리지 않도록 의도적으로 짧게 둔다.
-                github_repository: "GitHub",
-                open_github_failed: "No se pudo abrir la página de GitHub",
-                target_note_window_title: "Nota de la aplicación",
-                target_note_label: "Agrega una nota para identificar esta aplicación más tarde.",
-                target_note_save: "Guardar",
-                target_note_clear: "Borrar",
-                target_note_cancel: "Cancelar",
-                target_paused_prefix: "[En pausa] ",
-                target_pause: "Pausar",
-                target_resume: "Reanudar",
-                target_edit_note: "Editar nota",
-                target_ready: "En espera",
-                target_muted: "Silenciada",
-                target_excluded: "En pausa",
-                first_run_window_title: "Seleccionar idioma",
-                first_run_start: "Comenzar",
-                dialog_ok: "Aceptar",
-                dialog_copy_details: "Copiar detalles",
-                dialog_ignore: "Ignorar",
-                startup_error: "No se pudo iniciar UnfocusMute.",
-                startup_error_explanation: "La aplicación no se inició. Copia los detalles de abajo al informar del problema.",
-                first_run_startup_tray_notice: "Al reiniciar Windows, UnfocusMute se iniciará automáticamente y quedará en la bandeja del sistema. Haz doble clic en el icono de la bandeja para volver a abrir la ventana.",
-                status_issue: "Requiere atención",
-                issue_details: "Detalles",
-                issue_ignored_explanation: "Este error permanecerá oculto hasta que cierres la aplicación. Ignorarlo no corrige el problema ni cambia el funcionamiento de la aplicación.",
-                action_failed: "No se pudo completar la acción solicitada",
-                action_failed_explanation: "La aplicación seguirá funcionando. Inténtalo de nuevo en unos instantes.",
-                audio_unavailable: "Dispositivo de audio no disponible",
-                audio_unavailable_explanation: "El silenciamiento automático no puede aplicarse ahora. La aplicación seguirá funcionando y reintentará la conexión de audio automáticamente.",
-                audio_update_failed: "No se pudo cambiar el estado de silencio",
-                audio_update_failed_explanation: "Es posible que algunas aplicaciones no hayan cambiado su estado de silencio. La supervisión continúa y se reintentará en la próxima actualización.",
-                config_save_failed: "No se pudo guardar la configuración",
-                config_save_failed_explanation: "La aplicación seguirá funcionando con la configuración actual, pero los cambios no guardados pueden perderse al reiniciar.",
-                config_load_failed: "No se pudo leer la configuración",
-                config_load_failed_explanation: "No se pudo aplicar la configuración guardada. La aplicación seguirá funcionando con la configuración actual y volverá a leer el archivo cuando cambie. Revisa las aplicaciones registradas y la configuración.",
-                config_recovered: "Se restableció la configuración dañada",
-                config_recovered_explanation: "Se creó una copia de seguridad del archivo dañado y se aplicó la configuración predeterminada. Revisa las aplicaciones registradas y la configuración.",
-                startup_update_failed: "No se pudo cambiar el inicio automático",
-                startup_update_failed_explanation: "El silenciamiento automático no se ve afectado. Es posible que no se haya aplicado el inicio automático solicitado.",
-                timer_setup_failed: "No se pudieron iniciar las verificaciones periódicas",
-                timer_setup_failed_explanation: "La aplicación seguirá funcionando, pero parte de la supervisión de respaldo y la recarga automática de ajustes pueden no funcionar.",
-                tray_icon_unavailable: "No se pudo mostrar el icono en la bandeja",
-                tray_icon_unavailable_explanation: "El silenciamiento automático sigue funcionando. La ventana principal permanece disponible porque no se pueden usar los controles de la bandeja.",
-                exit_restore_failed_explanation: "La aplicación se cerrará, pero parte del audio silenciado por UnfocusMute puede permanecer silenciado.",
-                open_config_failed: "No se pudo abrir la carpeta de configuración",
-                foreground_hook_failed: "No se pudieron registrar las notificaciones de cambio de ventana activa.",
-                foreground_hook_failed_explanation: "El silenciamiento automático seguirá funcionando mediante verificaciones periódicas.",
-            },
-            Language::Fr => &Strings {
-                status_running: "Surveillance en cours",
-                status_paused: "En pause",
-                registered_processes: "Applications ajoutées",
-                pid_details_help_title: "À propos de l’ajout par PID",
-                pid_details_help: "Lorsque vous ajoutez une application par PID, seule l’instance en cours d’exécution correspondante est concernée par la coupure automatique du son.\n\nSi vous fermez puis relancez l’application, son PID change et vous devez l’ajouter à nouveau.\n\nCertaines applications utilisent des PID différents pour leur fenêtre et leur session audio ; pour éviter un comportement incorrect, le son peut être réactivé lorsqu’une fenêtre portant le même nom d’exécutable passe au premier plan.\n\nAjoutez-la dans la vue par nom pour continuer à surveiller toute l’application.",
-                process_search_placeholder: "Choisir ou saisir le nom du fichier",
-                show_pid_details: "Vue PID",
-                hide_pid_details: "Par nom",
-                show_all_processes: "Tous les processus",
-                show_audio_sessions: "Sessions audio uniquement",
-                add_selected: "Ajouter",
-                remove_selected: "Retirer",
-                pause: "Mettre en pause",
-                resume: "Reprendre",
-                start_minimized: "Démarrer réduit dans la zone de notification",
-                launch_on_startup: "Lancer à l’ouverture de session Windows",
-                hide_to_tray_on_close: "Masquer dans la zone de notification à la fermeture",
-                quit: "Quitter",
-                show: "Ouvrir",
-                hide: "Masquer dans la zone de notification",
-                settings_title: "Paramètres",
-                switch_to_dark_theme: "Passer en mode sombre",
-                switch_to_light_theme: "Passer en mode clair",
-                settings_theme: "Thème",
-                settings_behavior: "Comportement",
-                settings_general: "Langue",
-                target_count: count_first_count!("application ajoutée", "applications ajoutées"),
-                muted_count: count_first_count!(
-                    "application au son coupé",
-                    "applications au son coupé"
-                ),
-                open_config: "Ouvrir le dossier des paramètres",
-                github_repository: "Dépôt GitHub",
-                open_github_failed: "Impossible d’ouvrir la page GitHub",
-                target_note_window_title: "Note de l’application",
-                target_note_label: "Ajoutez une note pour identifier cette application plus tard.",
-                target_note_save: "Enregistrer",
-                target_note_clear: "Effacer",
-                target_note_cancel: "Annuler",
-                target_paused_prefix: "[En pause] ",
-                target_pause: "Mettre en pause",
-                target_resume: "Reprendre",
-                target_edit_note: "Modifier la note",
-                target_ready: "En attente",
-                target_muted: "Son coupé",
-                target_excluded: "En pause",
-                first_run_window_title: "Choisir la langue",
-                first_run_start: "Commencer",
-                dialog_ok: "OK",
-                dialog_copy_details: "Copier les détails",
-                dialog_ignore: "Ignorer",
-                startup_error: "Impossible de démarrer UnfocusMute.",
-                startup_error_explanation: "L’application n’a pas démarré. Copiez les détails ci-dessous pour signaler le problème.",
-                first_run_startup_tray_notice: "Après le redémarrage de Windows, UnfocusMute démarrera automatiquement et restera dans la zone de notification. Double-cliquez sur son icône pour rouvrir la fenêtre.",
-                status_issue: "Attention requise",
-                issue_details: "Détails",
-                issue_ignored_explanation: "Cette erreur restera masquée jusqu’à la fermeture de l’application. L’ignorer ne résout pas le problème et ne change pas le fonctionnement de l’application.",
-                action_failed: "Impossible d’effectuer l’action demandée",
-                action_failed_explanation: "L’application reste active. Réessayez dans quelques instants.",
-                audio_unavailable: "Périphérique audio indisponible",
-                audio_unavailable_explanation: "La coupure automatique du son ne peut pas être appliquée pour le moment. L’application reste active et retentera automatiquement la connexion audio.",
-                audio_update_failed: "Impossible de couper ou de réactiver le son",
-                audio_update_failed_explanation: "Le son de certaines applications n’a peut-être pas changé. La surveillance continue et une nouvelle tentative aura lieu à la prochaine mise à jour.",
-                config_save_failed: "Impossible d’enregistrer les paramètres",
-                config_save_failed_explanation: "L’application continue avec les paramètres actuels, mais les modifications non enregistrées peuvent être perdues après un redémarrage.",
-                config_load_failed: "Impossible de lire les paramètres",
-                config_load_failed_explanation: "Les paramètres enregistrés n’ont pas pu être appliqués. L’application continue avec les paramètres actuellement actifs et relira le fichier lorsqu’il changera. Vérifiez les applications enregistrées et les paramètres.",
-                config_recovered: "Les paramètres endommagés ont été réinitialisés",
-                config_recovered_explanation: "Le fichier de paramètres endommagé a été sauvegardé et les paramètres par défaut ont été appliqués. Vérifiez les applications enregistrées et les paramètres.",
-                startup_update_failed: "Impossible de modifier le démarrage automatique",
-                startup_update_failed_explanation: "La coupure automatique du son n’est pas affectée. Le démarrage automatique demandé n’a peut-être pas été appliqué.",
-                timer_setup_failed: "Impossible de démarrer les vérifications périodiques",
-                timer_setup_failed_explanation: "L’application continue, mais une partie de la surveillance de secours et du rechargement automatique des paramètres peut ne pas fonctionner.",
-                tray_icon_unavailable: "Impossible d’afficher l’icône dans la zone de notification",
-                tray_icon_unavailable_explanation: "La coupure automatique du son continue. La fenêtre principale reste accessible car les commandes de la zone de notification sont indisponibles.",
-                exit_restore_failed_explanation: "L’application va se fermer, mais certains sons coupés par UnfocusMute peuvent rester coupés.",
-                open_config_failed: "Impossible d’ouvrir le dossier des paramètres",
-                foreground_hook_failed: "Impossible d’enregistrer les notifications de changement de fenêtre au premier plan.",
-                foreground_hook_failed_explanation: "La coupure automatique du son continuera de fonctionner avec des vérifications périodiques.",
-            },
-            Language::Pt => &Strings {
-                status_running: "Monitorando",
-                status_paused: "Pausado",
-                registered_processes: "Apps registrados",
-                pid_details_help_title: "Sobre o registro por PID",
-                pid_details_help: "Ao registrar por PID, apenas essa instância em execução será silenciada automaticamente.\n\nSe o app for fechado e aberto de novo, o PID muda e será preciso registrá-lo novamente.\n\nAlguns apps usam PIDs diferentes para a janela e a sessão de áudio; para evitar comportamento incorreto, o som do app pode ser reativado quando uma janela com o mesmo nome de executável voltar ao primeiro plano.\n\nUse a visualização por nome para registrar e monitorar o app inteiro.",
-                process_search_placeholder: "Escolha ou digite o nome do arquivo",
-                show_pid_details: "Ver por PID",
-                hide_pid_details: "Ver por nome",
-                show_all_processes: "Todos os processos",
-                show_audio_sessions: "Apenas sessões de áudio",
-                add_selected: "Registrar",
-                remove_selected: "Remover",
-                pause: "Pausar",
-                resume: "Retomar",
-                start_minimized: "Iniciar minimizado na bandeja",
-                launch_on_startup: "Iniciar automaticamente ao fazer login no Windows",
-                hide_to_tray_on_close: "Ocultar na bandeja ao fechar a janela",
-                quit: "Sair",
-                show: "Abrir",
-                hide: "Ocultar na bandeja do sistema",
-                settings_title: "Configurações",
-                switch_to_dark_theme: "Mudar para o modo escuro",
-                switch_to_light_theme: "Mudar para o modo claro",
-                settings_theme: "Tema",
-                settings_behavior: "Comportamento",
-                settings_general: "Idioma",
-                target_count: count_first_count!("app registrado", "apps registrados"),
-                muted_count: count_first_count!("app silenciado", "apps silenciados"),
-                open_config: "Abrir pasta de configurações",
-                github_repository: "Repositório GitHub",
-                open_github_failed: "Não foi possível abrir a página do GitHub",
-                target_note_window_title: "Nota do app",
-                target_note_label: "Adicione uma nota para identificar este app depois.",
-                target_note_save: "Salvar",
-                target_note_clear: "Limpar",
-                target_note_cancel: "Cancelar",
-                target_paused_prefix: "[Pausado] ",
-                target_pause: "Pausar",
-                target_resume: "Retomar",
-                target_edit_note: "Editar nota",
-                target_ready: "Aguardando",
-                target_muted: "Silenciado",
-                target_excluded: "Pausado",
-                first_run_window_title: "Escolher idioma",
-                first_run_start: "Começar",
-                dialog_ok: "OK",
-                dialog_copy_details: "Copiar detalhes",
-                dialog_ignore: "Ignorar",
-                startup_error: "Não foi possível iniciar o UnfocusMute.",
-                startup_error_explanation: "O aplicativo não foi iniciado. Copie os detalhes abaixo ao relatar o problema.",
-                first_run_startup_tray_notice: "Depois de reiniciar o Windows, o UnfocusMute será iniciado automaticamente e ficará na bandeja do sistema. Clique duas vezes no ícone da bandeja para reabrir a janela.",
-                status_issue: "Atenção",
-                issue_details: "Detalhes",
-                issue_ignored_explanation: "Este erro ficará oculto até o aplicativo ser encerrado. Ignorá-lo não corrige o problema nem altera o funcionamento do aplicativo.",
-                action_failed: "Não foi possível concluir a ação solicitada",
-                action_failed_explanation: "O aplicativo continuará funcionando. Tente novamente em instantes.",
-                audio_unavailable: "Dispositivo de áudio indisponível",
-                audio_unavailable_explanation: "O silenciamento automático não pode ser aplicado agora. O aplicativo continuará funcionando e tentará reconectar o áudio automaticamente.",
-                audio_update_failed: "Não foi possível alterar o silenciamento",
-                audio_update_failed_explanation: "Talvez o silenciamento de alguns aplicativos não tenha mudado. O monitoramento continua e haverá nova tentativa na próxima atualização.",
-                config_save_failed: "Não foi possível salvar as configurações",
-                config_save_failed_explanation: "O aplicativo continuará com as configurações atuais, mas alterações não salvas podem ser perdidas após reiniciar.",
-                config_load_failed: "Não foi possível ler as configurações",
-                config_load_failed_explanation: "Não foi possível aplicar as configurações salvas. O aplicativo continuará com as configurações atuais e relerá o arquivo quando ele mudar. Revise os aplicativos registrados e as configurações.",
-                config_recovered: "As configurações danificadas foram redefinidas",
-                config_recovered_explanation: "O arquivo de configurações danificado foi copiado e as configurações padrão foram aplicadas. Revise os aplicativos registrados e as configurações.",
-                startup_update_failed: "Não foi possível alterar o início automático",
-                startup_update_failed_explanation: "O silenciamento automático não será afetado. A configuração de início automático solicitada pode não ter sido aplicada.",
-                timer_setup_failed: "Não foi possível iniciar as verificações periódicas",
-                timer_setup_failed_explanation: "O aplicativo continuará funcionando, mas parte do monitoramento alternativo e da recarga automática das configurações pode não funcionar.",
-                tray_icon_unavailable: "Não foi possível exibir o ícone na bandeja",
-                tray_icon_unavailable_explanation: "O silenciamento automático continua funcionando. A janela principal permanece disponível porque os controles da bandeja não podem ser usados.",
-                exit_restore_failed_explanation: "O aplicativo será encerrado, mas parte do áudio silenciado pelo UnfocusMute pode continuar sem som.",
-                open_config_failed: "Não foi possível abrir a pasta de configurações",
-                foreground_hook_failed: "Não foi possível registrar notificações de mudança da janela em primeiro plano.",
-                foreground_hook_failed_explanation: "O silenciamento automático continuará funcionando com verificações periódicas.",
-            },
-            Language::Hi => &Strings {
-                status_running: "निगरानी जारी",
-                status_paused: "पॉज़ किया गया",
-                registered_processes: "रजिस्टर किए गए ऐप्स",
-                pid_details_help_title: "PID से रजिस्टर करने के बारे में",
-                pid_details_help: "PID से रजिस्टर करने पर सिर्फ वही चल रही प्रक्रिया अपने-आप म्यूट होगी।\n\nऐप बंद करके फिर खोलने पर PID बदल जाता है, इसलिए उसे फिर से रजिस्टर करना होगा।\n\nकुछ ऐप में विंडो और ऑडियो सेशन के PID अलग हो सकते हैं; गलत म्यूट/अनम्यूट से बचने के लिए, उसी नाम की निष्पादन योग्य फ़ाइल की कोई विंडो फ़ोरग्राउंड में आने पर ऐप अनम्यूट हो सकता है।\n\nपूरे ऐप की लगातार निगरानी करनी हो तो नाम व्यू से रजिस्टर करें।",
-                process_search_placeholder: "सूची से चुनें या फ़ाइल का नाम लिखें",
-                show_pid_details: "PID व्यू",
-                hide_pid_details: "नाम व्यू",
-                show_all_processes: "सभी प्रक्रियाएँ",
-                show_audio_sessions: "केवल ऑडियो सेशन",
-                add_selected: "रजिस्टर करें",
-                remove_selected: "हटाएँ",
-                pause: "पॉज़ करें",
-                resume: "फिर शुरू करें",
-                start_minimized: "ट्रे में मिनिमाइज़ होकर शुरू करें",
-                launch_on_startup: "Windows साइन-इन पर ऑटो-स्टार्ट",
-                hide_to_tray_on_close: "बंद करने पर ट्रे में छिपाएँ",
-                quit: "बाहर निकलें",
-                show: "खोलें",
-                hide: "ट्रे में छिपाएँ",
-                settings_title: "सेटिंग्स",
-                switch_to_dark_theme: "डार्क मोड पर जाएँ",
-                switch_to_light_theme: "लाइट मोड पर जाएँ",
-                settings_theme: "थीम",
-                settings_behavior: "व्यवहार",
-                settings_general: "भाषा",
-                target_count: count_first_count!("रजिस्टर किया गया ऐप", "रजिस्टर किए गए ऐप"),
-                muted_count: count_first_count!("म्यूट किया गया ऐप", "म्यूट किए गए ऐप"),
-                open_config: "सेटिंग्स फ़ोल्डर खोलें",
-                github_repository: "GitHub रिपॉज़िटरी",
-                open_github_failed: "GitHub पेज नहीं खुल सका",
-                target_note_window_title: "ऐप का नोट",
-                target_note_label: "इस ऐप को बाद में पहचानने के लिए नोट लिखें।",
-                target_note_save: "सहेजें",
-                target_note_clear: "साफ़ करें",
-                target_note_cancel: "रद्द करें",
-                target_paused_prefix: "[पॉज़ किया गया] ",
-                target_pause: "पॉज़ करें",
-                target_resume: "फिर शुरू करें",
-                target_edit_note: "नोट संपादित करें",
-                target_ready: "प्रतीक्षा में",
-                target_muted: "म्यूट",
-                target_excluded: "पॉज़ किया गया",
-                first_run_window_title: "भाषा चुनें",
-                first_run_start: "शुरू करें",
-                dialog_ok: "ठीक है",
-                dialog_copy_details: "विवरण कॉपी करें",
-                dialog_ignore: "अनदेखा करें",
-                startup_error: "UnfocusMute शुरू नहीं हो सका।",
-                startup_error_explanation: "ऐप शुरू नहीं हुआ। समस्या की रिपोर्ट करते समय नीचे दिए गए विवरण कॉपी करें।",
-                first_run_startup_tray_notice: "Windows रीस्टार्ट होने पर UnfocusMute अपने-आप शुरू होकर ट्रे में रहेगा। विंडो खोलने के लिए ट्रे आइकन पर डबल-क्लिक करें।",
-                status_issue: "ध्यान दें",
-                issue_details: "विवरण",
-                issue_ignored_explanation: "ऐप बंद होने तक यह त्रुटि छिपी रहेगी। इसे अनदेखा करने से समस्या ठीक नहीं होगी और ऐप के काम करने का तरीका नहीं बदलेगा।",
-                action_failed: "अनुरोधित कार्रवाई पूरी नहीं हो सकी",
-                action_failed_explanation: "ऐप चलता रहेगा। थोड़ी देर बाद फिर कोशिश करें।",
-                audio_unavailable: "ऑडियो डिवाइस उपलब्ध नहीं है",
-                audio_unavailable_explanation: "अभी ऑटो-म्यूट लागू नहीं हो सकता। ऐप चलता रहेगा और ऑडियो कनेक्शन अपने-आप दोबारा आज़माएगा।",
-                audio_update_failed: "म्यूट की स्थिति नहीं बदली जा सकी",
-                audio_update_failed_explanation: "कुछ ऐप्स की म्यूट स्थिति नहीं बदली हो सकती है। निगरानी जारी रहेगी और अगली अपडेट पर फिर कोशिश होगी।",
-                config_save_failed: "सेटिंग्स सहेजी नहीं जा सकीं",
-                config_save_failed_explanation: "ऐप मौजूदा सेटिंग्स के साथ चलता रहेगा, लेकिन सहेजे न गए बदलाव रीस्टार्ट के बाद खो सकते हैं।",
-                config_load_failed: "सेटिंग्स पढ़ी नहीं जा सकीं",
-                config_load_failed_explanation: "सहेजी गई सेटिंग्स लागू नहीं की जा सकीं। ऐप अभी लागू सेटिंग्स के साथ चलता रहेगा और फ़ाइल बदलने पर उसे फिर पढ़ेगा। रजिस्टर किए गए ऐप्स और सेटिंग्स जाँचें।",
-                config_recovered: "खराब सेटिंग्स रीसेट कर दी गईं",
-                config_recovered_explanation: "खराब सेटिंग्स फ़ाइल का बैकअप लेकर डिफ़ॉल्ट सेटिंग्स लागू की गई हैं। रजिस्टर किए गए ऐप्स और सेटिंग्स जाँचें।",
-                startup_update_failed: "ऑटो-स्टार्ट सेटिंग बदली नहीं जा सकी",
-                startup_update_failed_explanation: "ऑटो-म्यूट पर कोई असर नहीं पड़ेगा। माँगी गई ऑटो-स्टार्ट सेटिंग शायद लागू नहीं हुई है।",
-                timer_setup_failed: "नियमित जाँच शुरू नहीं हो सकी",
-                timer_setup_failed_explanation: "ऐप चलता रहेगा, लेकिन कुछ वैकल्पिक निगरानी और सेटिंग्स की अपने-आप रीलोडिंग काम नहीं कर सकती है।",
-                tray_icon_unavailable: "ट्रे आइकन नहीं दिखाया जा सका",
-                tray_icon_unavailable_explanation: "ऑटो-म्यूट चलता रहेगा। ट्रे नियंत्रण उपलब्ध न होने के कारण मुख्य विंडो उपलब्ध रखी जाएगी।",
-                exit_restore_failed_explanation: "ऐप बंद हो जाएगा, लेकिन UnfocusMute द्वारा म्यूट किया गया कुछ ऑडियो म्यूट रह सकता है।",
-                open_config_failed: "सेटिंग्स फ़ोल्डर नहीं खुल सका",
-                foreground_hook_failed: "फ़ोरग्राउंड विंडो बदलने की सूचनाएँ रजिस्टर नहीं की जा सकीं।",
-                foreground_hook_failed_explanation: "ऑटो-म्यूट नियमित जाँच के ज़रिए काम करता रहेगा।",
-            },
-            Language::Ar => &Strings {
-                status_running: "المراقبة نشطة",
-                status_paused: "متوقف مؤقتًا",
-                registered_processes: "التطبيقات المسجلة",
-                pid_details_help_title: "حول التسجيل باستخدام PID",
-                pid_details_help: "عند التسجيل باستخدام PID، لا يشمل الكتم التلقائي إلا تلك العملية الجارية.\n\nإذا أغلقت التطبيق ثم فتحته من جديد، فسيتغير PID ويجب تسجيله مرة أخرى.\n\nقد يختلف PID الخاص بالنافذة عن PID الخاص بالجلسة الصوتية في بعض التطبيقات؛ ولتجنب السلوك غير الصحيح، قد يُلغى كتم الصوت عندما تنتقل نافذة من ملف تنفيذي يحمل الاسم نفسه إلى المقدمة.\n\nسجّل التطبيق من العرض حسب الاسم لمواصلة مراقبته بالكامل.",
-                process_search_placeholder: "اختر تطبيقًا أو أدخل اسم الملف التنفيذي",
-                show_pid_details: "عرض PID",
-                hide_pid_details: "العرض حسب الاسم",
-                show_all_processes: "كل العمليات",
-                show_audio_sessions: "الجلسات الصوتية فقط",
-                add_selected: "تسجيل",
-                remove_selected: "إزالة",
-                pause: "إيقاف مؤقت",
-                resume: "استئناف",
-                start_minimized: "تشغيل مصغّر في علبة النظام",
-                launch_on_startup: "التشغيل تلقائيًا مع \u{200e}Windows",
-                hide_to_tray_on_close: "الإخفاء في علبة النظام عند الإغلاق",
-                quit: "إنهاء",
-                show: "فتح",
-                hide: "إخفاء إلى علبة النظام",
-                settings_title: "الإعدادات",
-                switch_to_dark_theme: "التبديل إلى الوضع الداكن",
-                switch_to_light_theme: "التبديل إلى الوضع الفاتح",
-                settings_theme: "السمة",
-                settings_behavior: "السلوك",
-                settings_general: "اللغة",
-                target_count: label_first_count!("التطبيقات المسجلة:"),
-                muted_count: label_first_count!("التطبيقات المكتومة:"),
-                open_config: "فتح مجلد الإعدادات",
-                github_repository: "مستودع \u{200e}GitHub",
-                open_github_failed: "تعذر فتح صفحة \u{200e}GitHub",
-                target_note_window_title: "ملاحظة التطبيق",
-                target_note_label: "أضف ملاحظة تساعدك على تمييز هذا التطبيق لاحقًا.",
-                target_note_save: "حفظ",
-                target_note_clear: "مسح",
-                target_note_cancel: "إلغاء",
-                target_paused_prefix: "[متوقف مؤقتًا] ",
-                target_pause: "إيقاف مؤقت",
-                target_resume: "استئناف",
-                target_edit_note: "تعديل الملاحظة",
-                target_ready: "في الانتظار",
-                target_muted: "مكتوم",
-                target_excluded: "متوقف مؤقتًا",
-                first_run_window_title: "اختيار اللغة",
-                first_run_start: "ابدأ",
-                dialog_ok: "موافق",
-                dialog_copy_details: "نسخ التفاصيل",
-                dialog_ignore: "تجاهل",
-                startup_error: "تعذر بدء UnfocusMute.",
-                startup_error_explanation: "لم يبدأ التطبيق. انسخ التفاصيل أدناه عند الإبلاغ عن المشكلة.",
-                first_run_startup_tray_notice: "بعد إعادة تشغيل \u{200e}Windows، سيعمل \u{200e}UnfocusMute تلقائيًا ويظل في علبة النظام. انقر نقرًا مزدوجًا على أيقونته لإعادة فتح النافذة.",
-                status_issue: "تنبيه",
-                issue_details: "التفاصيل",
-                issue_ignored_explanation: "سيظل هذا الخطأ مخفيًا حتى إغلاق التطبيق. تجاهله لا يحل المشكلة ولا يغير طريقة عمل التطبيق.",
-                action_failed: "تعذر إكمال الإجراء المطلوب",
-                action_failed_explanation: "سيستمر التطبيق في العمل. حاول مرة أخرى بعد قليل.",
-                audio_unavailable: "جهاز الصوت غير متاح",
-                audio_unavailable_explanation: "لا يمكن تطبيق الكتم التلقائي الآن. سيستمر التطبيق في العمل وسيعيد محاولة الاتصال بالصوت تلقائيًا.",
-                audio_update_failed: "تعذر تغيير حالة كتم الصوت",
-                audio_update_failed_explanation: "ربما لم تتغير حالة الكتم لبعض التطبيقات. ستستمر المراقبة وستتم إعادة المحاولة عند التحديث التالي.",
-                config_save_failed: "تعذر حفظ الإعدادات",
-                config_save_failed_explanation: "سيستمر التطبيق بالإعدادات الحالية، لكن قد تضيع التغييرات غير المحفوظة بعد إعادة التشغيل.",
-                config_load_failed: "تعذر قراءة الإعدادات",
-                config_load_failed_explanation: "تعذر تطبيق الإعدادات المحفوظة. سيستمر التطبيق بالإعدادات السارية حاليًا وسيعيد قراءة الملف عند تغيّره. راجع التطبيقات المسجلة والإعدادات.",
-                config_recovered: "تمت إعادة ضبط الإعدادات التالفة",
-                config_recovered_explanation: "تم نسخ ملف الإعدادات التالف احتياطيًا وتطبيق الإعدادات الافتراضية. راجع التطبيقات المسجلة والإعدادات.",
-                startup_update_failed: "تعذر تغيير إعداد التشغيل التلقائي",
-                startup_update_failed_explanation: "لن يتأثر الكتم التلقائي. ربما لم يُطبّق إعداد التشغيل التلقائي المطلوب.",
-                timer_setup_failed: "تعذر بدء الفحوصات الدورية",
-                timer_setup_failed_explanation: "سيستمر التطبيق في العمل، لكن قد لا يعمل بعض الرصد الاحتياطي وإعادة تحميل الإعدادات تلقائيًا.",
-                tray_icon_unavailable: "تعذر عرض أيقونة علبة النظام",
-                tray_icon_unavailable_explanation: "سيستمر الكتم التلقائي في العمل. ستظل النافذة الرئيسية متاحة لتعذر استخدام عناصر تحكم علبة النظام.",
-                exit_restore_failed_explanation: "سيتم إغلاق التطبيق، لكن قد يبقى بعض الصوت الذي كتمه UnfocusMute مكتومًا.",
-                open_config_failed: "تعذر فتح مجلد الإعدادات",
-                foreground_hook_failed: "تعذر تسجيل إشعارات تغيير النافذة الموجودة في المقدمة.",
-                foreground_hook_failed_explanation: "سيواصل الكتم التلقائي العمل عبر فحوصات دورية.",
-            },
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CountTextOrder {
-    LabelFirst,
-    LabelFirstTight,
-    CountFirst,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CountText {
-    pub singular: &'static str,
-    pub plural: &'static str,
-    pub order: CountTextOrder,
-}
-
-#[cfg(test)]
-impl CountText {
-    pub const fn label_first(label: &'static str) -> Self {
-        Self {
-            singular: label,
-            plural: label,
-            order: CountTextOrder::LabelFirst,
-        }
-    }
-
-    pub const fn label_first_tight(label: &'static str) -> Self {
-        Self {
-            singular: label,
-            plural: label,
-            order: CountTextOrder::LabelFirstTight,
-        }
-    }
-
-    pub const fn count_first(singular: &'static str, plural: &'static str) -> Self {
-        Self {
-            singular,
-            plural,
-            order: CountTextOrder::CountFirst,
-        }
-    }
-}
-
-impl CountText {
-    pub fn label(self, count: usize) -> &'static str {
-        if count == 1 {
-            self.singular
-        } else {
-            self.plural
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Strings {
-    pub status_running: &'static str,
-    pub status_paused: &'static str,
-    pub registered_processes: &'static str,
-    pub pid_details_help_title: &'static str,
-    pub pid_details_help: &'static str,
-    pub process_search_placeholder: &'static str,
-    pub show_pid_details: &'static str,
-    pub hide_pid_details: &'static str,
-    pub show_all_processes: &'static str,
-    pub show_audio_sessions: &'static str,
-    pub add_selected: &'static str,
-    pub remove_selected: &'static str,
-    pub pause: &'static str,
-    pub resume: &'static str,
-    pub start_minimized: &'static str,
-    pub launch_on_startup: &'static str,
-    pub hide_to_tray_on_close: &'static str,
-    pub quit: &'static str,
-    pub show: &'static str,
-    pub hide: &'static str,
-    pub settings_title: &'static str,
-    pub switch_to_dark_theme: &'static str,
-    pub switch_to_light_theme: &'static str,
-    pub settings_theme: &'static str,
-    pub settings_behavior: &'static str,
-    pub settings_general: &'static str,
-    pub target_count: CountText,
-    pub muted_count: CountText,
-    pub open_config: &'static str,
-    pub github_repository: &'static str,
-    pub open_github_failed: &'static str,
-    pub target_note_window_title: &'static str,
-    pub target_note_label: &'static str,
-    pub target_note_save: &'static str,
-    pub target_note_clear: &'static str,
-    pub target_note_cancel: &'static str,
-    pub target_paused_prefix: &'static str,
-    pub target_pause: &'static str,
-    pub target_resume: &'static str,
-    pub target_edit_note: &'static str,
-    pub target_ready: &'static str,
-    pub target_muted: &'static str,
-    pub target_excluded: &'static str,
-    pub first_run_window_title: &'static str,
-    pub first_run_start: &'static str,
-    pub dialog_ok: &'static str,
-    pub dialog_copy_details: &'static str,
-    pub dialog_ignore: &'static str,
-    pub startup_error: &'static str,
-    pub startup_error_explanation: &'static str,
-    pub first_run_startup_tray_notice: &'static str,
-    pub status_issue: &'static str,
-    pub issue_details: &'static str,
-    pub issue_ignored_explanation: &'static str,
-    pub action_failed: &'static str,
-    pub action_failed_explanation: &'static str,
-    pub audio_unavailable: &'static str,
-    pub audio_unavailable_explanation: &'static str,
-    pub audio_update_failed: &'static str,
-    pub audio_update_failed_explanation: &'static str,
-    pub config_save_failed: &'static str,
-    pub config_save_failed_explanation: &'static str,
-    pub config_load_failed: &'static str,
-    pub config_load_failed_explanation: &'static str,
-    pub config_recovered: &'static str,
-    pub config_recovered_explanation: &'static str,
-    pub startup_update_failed: &'static str,
-    pub startup_update_failed_explanation: &'static str,
-    pub timer_setup_failed: &'static str,
-    pub timer_setup_failed_explanation: &'static str,
-    pub tray_icon_unavailable: &'static str,
-    pub tray_icon_unavailable_explanation: &'static str,
-    pub exit_restore_failed_explanation: &'static str,
-    pub open_config_failed: &'static str,
-    pub foreground_hook_failed: &'static str,
-    pub foreground_hook_failed_explanation: &'static str,
 }
 
 #[cfg(test)]
@@ -927,157 +128,17 @@ mod tests {
 
     #[test]
     fn every_language_has_complete_ui_text() {
-        for language in Language::ALL {
+        for (index, language) in Language::ALL.into_iter().enumerate() {
+            assert_eq!(language.list_index(), index);
             for text in language.strings().all_text() {
                 assert!(!text.is_empty());
             }
-            assert!(!language.native_name().is_empty());
+            assert!(!Language::NATIVE_NAMES[index].is_empty());
         }
     }
 
     #[test]
     fn default_language_is_english() {
         assert_eq!(Language::default(), Language::En);
-    }
-
-    #[test]
-    fn localized_status_summary_labels_match_count_context() {
-        let cases = [
-            (
-                Language::Ko,
-                CountText::label_first("등록 앱"),
-                CountText::label_first("음소거 중"),
-            ),
-            (
-                Language::En,
-                CountText::label_first("Registered apps:"),
-                CountText::label_first("Muted:"),
-            ),
-            (
-                Language::Ja,
-                CountText::label_first("登録アプリ"),
-                CountText::label_first("ミュート中"),
-            ),
-            (
-                Language::ZhHans,
-                CountText::label_first_tight("已添加应用："),
-                CountText::label_first_tight("已静音："),
-            ),
-            (
-                Language::Es,
-                CountText::count_first("app registrada", "apps registradas"),
-                CountText::count_first("app silenciada", "apps silenciadas"),
-            ),
-            (
-                Language::Fr,
-                CountText::count_first("application ajoutée", "applications ajoutées"),
-                CountText::count_first("application au son coupé", "applications au son coupé"),
-            ),
-            (
-                Language::Pt,
-                CountText::count_first("app registrado", "apps registrados"),
-                CountText::count_first("app silenciado", "apps silenciados"),
-            ),
-            (
-                Language::Hi,
-                CountText::count_first("रजिस्टर किया गया ऐप", "रजिस्टर किए गए ऐप"),
-                CountText::count_first("म्यूट किया गया ऐप", "म्यूट किए गए ऐप"),
-            ),
-            (
-                Language::Ar,
-                CountText::label_first("التطبيقات المسجلة:"),
-                CountText::label_first("التطبيقات المكتومة:"),
-            ),
-        ];
-
-        for (language, target_count, muted_count) in cases {
-            assert_eq!(language.strings().target_count, target_count);
-            assert_eq!(language.strings().muted_count, muted_count);
-        }
-    }
-
-    impl Strings {
-        fn all_text(self) -> [&'static str; 78] {
-            [
-                self.status_running,
-                self.status_paused,
-                self.registered_processes,
-                self.pid_details_help_title,
-                self.pid_details_help,
-                self.process_search_placeholder,
-                self.show_pid_details,
-                self.hide_pid_details,
-                self.show_all_processes,
-                self.show_audio_sessions,
-                self.add_selected,
-                self.remove_selected,
-                self.pause,
-                self.resume,
-                self.start_minimized,
-                self.launch_on_startup,
-                self.hide_to_tray_on_close,
-                self.quit,
-                self.show,
-                self.hide,
-                self.settings_title,
-                self.switch_to_dark_theme,
-                self.switch_to_light_theme,
-                self.settings_theme,
-                self.settings_behavior,
-                self.settings_general,
-                self.target_count.singular,
-                self.target_count.plural,
-                self.muted_count.singular,
-                self.muted_count.plural,
-                self.open_config,
-                self.github_repository,
-                self.open_github_failed,
-                self.target_note_window_title,
-                self.target_note_label,
-                self.target_note_save,
-                self.target_note_clear,
-                self.target_note_cancel,
-                self.target_paused_prefix,
-                self.target_pause,
-                self.target_resume,
-                self.target_edit_note,
-                self.target_ready,
-                self.target_muted,
-                self.target_excluded,
-                self.first_run_window_title,
-                self.first_run_start,
-                self.dialog_ok,
-                self.dialog_copy_details,
-                self.dialog_ignore,
-                self.startup_error,
-                self.startup_error_explanation,
-                self.first_run_startup_tray_notice,
-                self.status_issue,
-                self.issue_details,
-                self.issue_ignored_explanation,
-                self.action_failed,
-                self.action_failed_explanation,
-                self.audio_unavailable,
-                self.audio_unavailable_explanation,
-                self.audio_update_failed,
-                self.audio_update_failed_explanation,
-                self.config_save_failed,
-                self.config_save_failed_explanation,
-                self.config_load_failed,
-                self.config_load_failed_explanation,
-                self.config_recovered,
-                self.config_recovered_explanation,
-                self.startup_update_failed,
-                self.startup_update_failed_explanation,
-                self.timer_setup_failed,
-                self.timer_setup_failed_explanation,
-                self.tray_icon_unavailable,
-                self.tray_icon_unavailable_explanation,
-                self.exit_restore_failed_explanation,
-                self.open_config_failed,
-                self.foreground_hook_failed,
-                self.foreground_hook_failed_explanation,
-            ]
-        }
     }
 }

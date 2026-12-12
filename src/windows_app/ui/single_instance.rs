@@ -1,139 +1,182 @@
-use super::constants::{MAIN_WINDOW_CLASS_NAME_PREFIX, WM_REQUEST_HANDOFF_STATE};
-use super::handoff;
-use super::win32::to_wide;
-use super::window_position::should_start_hidden;
-use crate::config::config_dir;
-use crate::windows_app::error::{Context, Result, message_error};
-use crate::windows_app::process;
-use std::ffi::c_void;
+mod handoff;
+
+pub(super) use handoff::{
+    MONITOR_PAUSED, MONITOR_RUNNING, handoff_successor_is_valid, request_monitor_state,
+    update_legacy_pause,
+};
+use handoff::{ReleaseVersion, check_existing_window_response, handoff_version, monitor_pause};
+
+use super::constants::{ID_QUIT, MAIN_WINDOW_CLASS_NAME_PREFIX};
+use super::win32::{dispatch_message, post_command, to_wide};
+use crate::config::cached_config_file_path;
+use crate::fingerprint::fnv1a;
+use crate::windows_app::error::{AppError, Context, Result};
+use crate::windows_app::process::{self, ProcessLifetime};
+use std::cmp::Ordering;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HWND, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::{
-    CreateMutexW, OpenProcess, PROCESS_SYNCHRONIZE, ReleaseMutex, WaitForSingleObject,
+    CreateMutexW, OpenMutexW, ReleaseMutex, SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO,
-    GetGUIThreadInfo, GetWindowThreadProcessId, PostThreadMessageW, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-    SMTO_ERRORONEXIT, SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
-    ShowWindowAsync, WM_COPYDATA, WM_NULL, WM_QUIT,
+    FindWindowExW, FindWindowW, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE,
+    GW_ENABLEDPOPUP, GetLastActivePopup, GetWindow, GetWindowThreadProcessId, IsWindowVisible, MSG,
+    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SW_RESTORE,
+    SetForegroundWindow, ShowWindow, ShowWindowAsync, WM_QUIT,
 };
-use windows::core::PCWSTR;
+use windows::core::{Owned, PCWSTR, w};
 
-const MUTEX_NAME_PREFIX: &str = "Local\\UnfocusMute.SingleInstance.";
 const HANDOFF_TIMEOUT_MS: u32 = 5_000;
+
+pub(super) struct InstanceNames {
+    mutex: Vec<u16>,
+    pub(super) main_window: Vec<u16>,
+    pub(super) first_run_window: Vec<u16>,
+}
+
+impl InstanceNames {
+    pub(super) fn current() -> Self {
+        Self::new(
+            cached_config_file_path()
+                .ok()
+                .and_then(Path::parent)
+                .map_or_else(|| fnv1a("default".bytes()), hash_path),
+        )
+    }
+
+    fn new(scope: u64) -> Self {
+        let name = |prefix: &str| to_wide(&format!("{prefix}{scope:016x}"));
+        Self {
+            mutex: name("Local\\UnfocusMute.SingleInstance."),
+            main_window: name(MAIN_WINDOW_CLASS_NAME_PREFIX),
+            first_run_window: name("UnfocusMuteLanguagePrompt."),
+        }
+    }
+}
 
 struct ExistingInstance {
     hwnd: HWND,
     thread_id: u32,
-    process: ProcessExitWait,
+    process: ProcessLifetime,
+    version: ReleaseVersion,
+}
+
+impl ExistingInstance {
+    fn owns_window(&self) -> bool {
+        unsafe { GetWindowThreadProcessId(self.hwnd, None) == self.thread_id }
+    }
+
+    fn can_request_quit(&self) -> bool {
+        self.owns_window()
+            && !self.process.has_exited()
+            && existing_ui_allows_handoff(self).unwrap_or(false)
+    }
 }
 
 pub(super) struct StartupLease {
-    mutex: HANDLE,
+    mutex: Owned<HANDLE>,
     owns_startup_lock: bool,
     replacement: Option<ExistingInstance>,
 }
 
+pub(super) enum Startup {
+    Ready(StartupLease),
+    Handled,
+    InProgress,
+}
+
+pub(super) enum Handoff {
+    Fresh,
+    Replaced(bool),
+    Blocked(HWND),
+}
+
 impl StartupLease {
-    fn new(mutex: HANDLE) -> Self {
-        Self {
-            mutex,
-            owns_startup_lock: false,
-            replacement: None,
-        }
-    }
-
-    fn acquire_startup_lock(&mut self) -> Result<()> {
-        let wait_result = unsafe { WaitForSingleObject(self.mutex, HANDOFF_TIMEOUT_MS) };
-        if wait_result == WAIT_OBJECT_0 || wait_result == WAIT_ABANDONED {
-            self.owns_startup_lock = true;
-            return Ok(());
-        }
-        if wait_result == WAIT_TIMEOUT {
-            return Err(message_error(
-                "another app startup did not finish within 5 seconds",
-            ));
-        }
-        Err(message_error(format!(
-            "wait for app startup lock failed with WIN32 result {}",
-            wait_result.0
-        )))
-    }
-
-    pub(super) fn replacement_pending(&self) -> bool {
-        self.replacement.is_some()
-    }
-
-    pub(super) fn preflight_replacement(&self) -> Result<()> {
-        let Some(existing) = &self.replacement else {
-            return Ok(());
+    fn check_existing_instance(
+        mut self,
+        main_window_class: &[u16],
+        legacy_setup_possible: bool,
+    ) -> Result<Startup> {
+        let Some(hwnd) = find_window_by_class(main_window_class) else {
+            return Ok(if legacy_setup_possible {
+                Startup::InProgress
+            } else {
+                Startup::Ready(self)
+            });
         };
-        if existing_process_has_exited(existing) {
-            return Ok(());
+        if let Some((thread_id, process_id)) = process::window_process(hwnd)
+            && let Some(version) = handoff_version(process_id, Ordering::Less)
+        {
+            let process = ProcessLifetime::open(process_id).context("open existing app process")?;
+            self.replacement = Some(ExistingInstance {
+                hwnd,
+                thread_id,
+                process,
+                version,
+            });
+            return Ok(Startup::Ready(self));
         }
-        if !existing_ui_allows_handoff(existing) {
-            show_existing_window(existing.hwnd);
-            return Err(message_error(
-                "the running older version has an open dialog or menu; close it, then start this version again",
-            ));
+        show_existing_window(hwnd);
+        Ok(Startup::Handled)
+    }
+
+    pub(super) fn ready_for_replacement(&self) -> Result<bool> {
+        if let Some(existing) = &self.replacement
+            && !existing.process.has_exited()
+        {
+            if !existing_ui_allows_handoff(existing)? {
+                show_existing_window(existing.hwnd);
+                return Ok(false);
+            }
+            check_existing_window_response(existing)?;
         }
-        if !existing_window_is_responsive(existing) && !existing_process_has_exited(existing) {
-            return Err(message_error(
-                "the running older version is not responding; close it, then start this version again",
-            ));
-        }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn replacement_window(&self) -> Option<HWND> {
         self.replacement.as_ref().map(|existing| existing.hwnd)
     }
 
-    pub(super) fn request_handoff_snapshot(&self, successor: HWND) {
-        let Some(existing) = &self.replacement else {
-            return;
-        };
-        if existing_process_has_exited(existing) {
-            return;
-        }
-
-        unsafe {
-            let _ = SendMessageTimeoutW(
-                existing.hwnd,
-                WM_REQUEST_HANDOFF_STATE,
-                WPARAM(successor.0 as usize),
-                LPARAM(0),
-                SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
-                HANDOFF_TIMEOUT_MS,
-                None,
-            );
-        }
-    }
-
-    pub(super) fn finish_replacement(&mut self, handoff_transferred: bool) -> bool {
+    pub(super) fn finish_replacement(
+        &mut self,
+        mut monitor_state: impl FnMut(HWND) -> (Option<usize>, Option<bool>),
+    ) -> Result<Handoff> {
         let Some(existing) = self.replacement.take() else {
-            return true;
+            return Ok(Handoff::Fresh);
         };
-        if !handoff_transferred && !existing_ui_allows_handoff(&existing) {
-            if existing_process_has_exited(&existing) {
-                return true;
+        let mut paused = false;
+        let mut request_quit = || {
+            if !existing.can_request_quit() {
+                return false;
             }
-            show_existing_window(existing.hwnd);
-            return false;
-        }
-        replace_existing_instance(existing, handoff_transferred)
+            let (reply, legacy_pause) = monitor_state(existing.hwnd);
+            let Some(value) = monitor_pause(existing.version, reply, legacy_pause) else {
+                return false;
+            };
+            paused = value;
+            reply.is_some()
+                && existing.can_request_quit()
+                && post_command(existing.hwnd, ID_QUIT).is_ok()
+        };
+        let exited = if request_quit() {
+            wait_for_exit(&existing, request_quit)?
+        } else {
+            existing.process.has_exited()
+        };
+        Ok(if exited {
+            Handoff::Replaced(paused)
+        } else {
+            Handoff::Blocked(existing.hwnd)
+        })
     }
 
     pub(super) fn release_startup_lock(&mut self) {
-        if !self.owns_startup_lock {
-            return;
-        }
-        if unsafe { ReleaseMutex(self.mutex) }.is_ok() {
+        if self.owns_startup_lock && unsafe { ReleaseMutex(*self.mutex) }.is_ok() {
             self.owns_startup_lock = false;
         }
     }
@@ -141,70 +184,68 @@ impl StartupLease {
 
 impl Drop for StartupLease {
     fn drop(&mut self) {
-        unsafe {
-            if self.owns_startup_lock {
-                let _ = ReleaseMutex(self.mutex);
-            }
-            let _ = CloseHandle(self.mutex);
-        }
+        self.release_startup_lock();
     }
 }
 
-struct ProcessExitWait(HANDLE);
-
-impl Drop for ProcessExitWait {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
-pub(super) fn acquire(scope: u64) -> Result<Option<StartupLease>> {
-    let mutex_name = mutex_name(scope);
+pub(super) fn acquire(names: &InstanceNames) -> Result<Startup> {
     let mutex = unsafe {
-        CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())).context("create app mutex")?
+        CreateMutexW(None, false, PCWSTR(names.mutex.as_ptr())).context("create app mutex")?
     };
-    let mut lease = StartupLease::new(mutex);
-    lease.acquire_startup_lock()?;
-
-    let Some(hwnd) = find_existing_window(scope) else {
-        return Ok(Some(lease));
+    let mutex_existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let mutex = unsafe { Owned::new(mutex) };
+    let deadline = Instant::now() + Duration::from_millis(u64::from(HANDOFF_TIMEOUT_MS));
+    let legacy_setup_possible = loop {
+        match unsafe { WaitForSingleObject(*mutex, 200) } {
+            // v1.2와 v1.3은 초기 설정 중에 뮤텍스를 잠그지 않고 핸들만 보관
+            WAIT_OBJECT_0 => break mutex_existed,
+            WAIT_ABANDONED => break false,
+            WAIT_TIMEOUT => {
+                if let Some(prompt) = find_window_by_class(&names.first_run_window) {
+                    show_existing_window(unsafe { GetLastActivePopup(prompt) });
+                    return Ok(Startup::Handled);
+                }
+                if let Some(dialog) = find_handoff_dialog(&names.main_window) {
+                    show_existing_window(dialog);
+                    return Ok(Startup::Handled);
+                }
+                if Instant::now() >= deadline {
+                    // 구판 초기 설정 창에는 설정 경로 표시가 없어 직접 활성화하지 않고 안내
+                    if find_window_by_class(&names.main_window).is_none() {
+                        return Ok(Startup::InProgress);
+                    }
+                    return Err(AppError::from(
+                        "another app startup did not finish within 5 seconds",
+                    ));
+                }
+            }
+            other => {
+                return Err(AppError::from(format!(
+                    "wait for app startup lock failed with WIN32 result {}",
+                    other.0
+                )));
+            }
+        }
     };
-    let mut process_id = 0;
-    let thread_id = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)) };
-    if thread_id == 0 || process_id == 0 || !running_instance_is_older(process_id) {
-        show_existing_window(hwnd);
-        return Ok(None);
+    StartupLease {
+        mutex,
+        owns_startup_lock: true,
+        replacement: None,
     }
-
-    let process = ProcessExitWait(
-        unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process_id) }
-            .context("open existing app process")?,
-    );
-    lease.replacement = Some(ExistingInstance {
-        hwnd,
-        thread_id,
-        process,
-    });
-    Ok(Some(lease))
+    .check_existing_instance(&names.main_window, legacy_setup_possible)
 }
 
-pub(super) fn scope() -> u64 {
-    config_dir()
-        .map(|path| hash_path(&path))
-        .unwrap_or_else(|_| hash_text("default"))
-}
-
-#[cfg(debug_assertions)]
-pub(super) fn scope_with_discriminator(scope: u64, discriminator: &str) -> u64 {
-    scope ^ hash_text(discriminator)
-}
-
-pub(super) fn main_window_class_name(scope: u64) -> Vec<u16> {
-    let mut name = String::from(MAIN_WINDOW_CLASS_NAME_PREFIX);
-    push_hex_u64(&mut name, scope);
-    to_wide(&name)
+pub(super) fn first_release_running() -> bool {
+    // v1.0.0은 설정 폴더가 달라도 같은 뮤텍스를 사용. 어느 폴더의 앱인지 구분할 수 없어 자동 종료 대상에서 제외
+    unsafe {
+        OpenMutexW(
+            SYNCHRONIZATION_SYNCHRONIZE,
+            false,
+            w!(r"Local\UnfocusMute.SingleInstance"),
+        )
+        .map(|mutex| drop(Owned::new(mutex)))
+        .is_ok()
+    }
 }
 
 pub(super) fn should_hide_window(
@@ -213,274 +254,114 @@ pub(super) fn should_hide_window(
     forced_minimized: bool,
     start_minimized: bool,
 ) -> bool {
-    !replacement_pending && should_start_hidden(first_run, forced_minimized, start_minimized)
+    !replacement_pending && !first_run && (forced_minimized || start_minimized)
 }
 
 pub(super) fn show_main_window(hwnd: HWND) {
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_RESTORE);
-        let _ = SetForegroundWindow(hwnd);
-    }
+    activate_window(hwnd, |hwnd| unsafe { ShowWindow(hwnd, SW_RESTORE) });
 }
 
-fn running_instance_is_older(process_id: u32) -> bool {
-    let Some(existing_executable) = process::process_name(process_id) else {
-        return false;
-    };
-    release_is_newer_than_executable(env!("CARGO_PKG_VERSION"), &existing_executable)
-}
-
-fn release_is_newer_than_executable(current_version: &str, existing_executable: &str) -> bool {
-    let Some(existing_version) = version_from_executable_name(existing_executable) else {
-        return false;
-    };
-    let Some(current_version) = parse_release_version(current_version) else {
-        return false;
-    };
-    current_version > existing_version
-}
-
-fn executable_is_newer_than_release(executable: &str, current_version: &str) -> bool {
-    let Some(executable_version) = version_from_executable_name(executable) else {
-        return false;
-    };
-    let Some(current_version) = parse_release_version(current_version) else {
-        return false;
-    };
-    executable_version > current_version
-}
-
-fn version_from_executable_name(file_name: &str) -> Option<(u32, u32, u32)> {
-    let file_name = file_name.to_ascii_lowercase();
-    let version = file_name
-        .strip_prefix("unfocusmute-v")?
-        .strip_suffix(".exe")?;
-    parse_release_version(version)
-}
-
-fn parse_release_version(version: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = version.split('.');
-    let parsed = (
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-    );
-    parts.next().is_none().then_some(parsed)
-}
-
-fn replace_existing_instance(existing: ExistingInstance, handoff_transferred: bool) -> bool {
-    let current_state = unsafe { WaitForSingleObject(existing.process.0, 0) };
-    if current_state == WAIT_OBJECT_0 {
-        return true;
-    }
-    if current_state != WAIT_TIMEOUT {
-        show_existing_window(existing.hwnd);
-        return false;
-    }
-
-    if handoff_transferred {
-        // The old runtime is already quiescent and its exit is queued. The successor can start
-        // immediately without overlapping audio work or depending on teardown latency.
-        return true;
-    }
-
-    // Older releases cannot transfer exact ownership. Stop their message loop without unmuting;
-    // the successor recovers the persisted target-level mute state on its first tick.
-    if unsafe { PostThreadMessageW(existing.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) }.is_err() {
-        if unsafe { WaitForSingleObject(existing.process.0, 0) } == WAIT_OBJECT_0 {
-            return true;
+fn wait_for_exit(
+    existing: &ExistingInstance,
+    mut retry_quit: impl FnMut() -> bool,
+) -> Result<bool> {
+    let interval = Duration::from_millis(u64::from(HANDOFF_TIMEOUT_MS));
+    let mut retry_at = Instant::now() + interval;
+    let mut message = MSG::default();
+    loop {
+        let remaining = retry_at.saturating_duration_since(Instant::now());
+        let wait = unsafe {
+            MsgWaitForMultipleObjects(
+                Some(&[existing.process.handle()]),
+                false,
+                remaining.as_millis() as u32 + 1,
+                QS_ALLINPUT,
+            )
+        };
+        if wait == WAIT_OBJECT_0 {
+            return Ok(true);
         }
-        show_existing_window(existing.hwnd);
-        return false;
+        if wait != WAIT_TIMEOUT && wait.0 != WAIT_OBJECT_0.0 + 1 {
+            return Err(AppError::from("wait for the previous app to exit failed"));
+        }
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            if message.message == WM_QUIT {
+                return Ok(false);
+            }
+            dispatch_message(&message);
+        }
+        if Instant::now() >= retry_at {
+            // 대화상자가 열린 이전 버전은 종료 요청을 놓칠 수 있어 창이 응답하는 동안만 재시도
+            if !retry_quit() {
+                check_existing_window_response(existing)?;
+            }
+            retry_at = Instant::now() + interval;
+        }
     }
-
-    // WM_QUIT cannot be rolled back. Wait briefly for normal teardown, then let the prepared
-    // successor continue rather than leaving startup blocked or risking both versions exiting.
-    let _ = unsafe { WaitForSingleObject(existing.process.0, HANDOFF_TIMEOUT_MS) };
-    true
 }
 
-pub(super) fn send_handoff_snapshot(sender: HWND, successor: HWND, bytes: &[u8]) -> bool {
-    let Ok(byte_count) = u32::try_from(bytes.len()) else {
-        return false;
-    };
-    if byte_count == 0 || bytes.len() > handoff::MAX_BYTES || !handoff_successor_is_valid(successor)
-    {
-        return false;
-    }
-
-    let data = COPYDATASTRUCT {
-        dwData: handoff::COPYDATA_ID,
-        cbData: byte_count,
-        lpData: bytes.as_ptr().cast::<c_void>().cast_mut(),
-    };
-    let mut result = 0;
-    let sent = unsafe {
-        SendMessageTimeoutW(
-            successor,
-            WM_COPYDATA,
-            WPARAM(sender.0 as usize),
-            LPARAM((&raw const data).cast::<c_void>() as isize),
-            SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
-            HANDOFF_TIMEOUT_MS,
-            Some(&mut result),
-        )
-    };
-    sent.0 != 0 && result != 0
-}
-
-pub(super) fn handoff_successor_is_valid(hwnd: HWND) -> bool {
-    let mut process_id = 0;
-    if unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)) } == 0 || process_id == 0 {
-        return false;
-    }
-    process::process_name(process_id).is_some_and(|executable| {
-        executable_is_newer_than_release(&executable, env!("CARGO_PKG_VERSION"))
-    })
-}
-
-fn existing_window_is_responsive(existing: &ExistingInstance) -> bool {
-    let mut ignored_result = 0;
-    let sent = unsafe {
-        SendMessageTimeoutW(
-            existing.hwnd,
-            WM_NULL,
-            WPARAM(0),
-            LPARAM(0),
-            SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            HANDOFF_TIMEOUT_MS,
-            Some(&mut ignored_result),
-        )
-    };
-    sent.0 != 0
-}
-
-fn existing_ui_allows_handoff(existing: &ExistingInstance) -> bool {
+fn existing_ui_allows_handoff(existing: &ExistingInstance) -> Result<bool> {
     if !unsafe { IsWindowEnabled(existing.hwnd).as_bool() } {
-        return false;
+        return Ok(false);
     }
 
-    let mut info = GUITHREADINFO {
-        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-        ..Default::default()
-    };
-    if unsafe { GetGUIThreadInfo(existing.thread_id, &mut info) }.is_err() {
-        return false;
-    }
-
+    let info =
+        process::gui_thread_info(existing.thread_id).context("read existing window state")?;
     let blocked_modes = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE;
-    info.flags.0 & blocked_modes.0 == 0
+    Ok(info.flags.0 & blocked_modes.0 == 0)
 }
 
-fn existing_process_has_exited(existing: &ExistingInstance) -> bool {
-    (unsafe { WaitForSingleObject(existing.process.0, 0) }) == WAIT_OBJECT_0
+pub(super) fn show_existing_window(hwnd: HWND) {
+    activate_window(hwnd, |hwnd| unsafe { ShowWindowAsync(hwnd, SW_RESTORE) });
 }
 
-fn show_existing_window(hwnd: HWND) {
+fn activate_window(hwnd: HWND, restore: impl FnOnce(HWND) -> windows::core::BOOL) {
+    let hwnd = active_window_to_show(hwnd);
+    let _ = restore(hwnd);
     unsafe {
-        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         let _ = SetForegroundWindow(hwnd);
     }
 }
 
-fn find_existing_window(scope: u64) -> Option<HWND> {
-    let class_name = main_window_class_name(scope);
+fn active_window_to_show(hwnd: HWND) -> HWND {
+    unsafe {
+        if !IsWindowEnabled(hwnd).as_bool() {
+            let mut popup = GetLastActivePopup(hwnd);
+            if !popup.is_invalid() && !IsWindowEnabled(popup).as_bool() {
+                // 설정 위에 오류 창을 띄운 동안에는 설정 창도 입력을 받을 수 없음
+                popup = GetWindow(popup, GW_ENABLEDPOPUP).unwrap_or(popup);
+            }
+            if IsWindowVisible(popup).as_bool() && IsWindowEnabled(popup).as_bool() {
+                return popup;
+            }
+        }
+    }
+    hwnd
+}
+
+fn find_window_by_class(class_name: &[u16]) -> Option<HWND> {
     unsafe { FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR::null()) }.ok()
 }
 
-fn mutex_name(scope: u64) -> Vec<u16> {
-    let mut name = String::from(MUTEX_NAME_PREFIX);
-    push_hex_u64(&mut name, scope);
-    to_wide(&name)
+fn find_handoff_dialog(class: &[u16]) -> Option<HWND> {
+    let mut previous = None;
+    // 인계 중에는 숨은 새 창과 종료 경고를 띄운 이전 창이 같은 클래스를 사용
+    while let Ok(hwnd) =
+        unsafe { FindWindowExW(None, previous, PCWSTR(class.as_ptr()), PCWSTR::null()) }
+    {
+        let popup = active_window_to_show(hwnd);
+        if popup != hwnd {
+            return Some(popup);
+        }
+        previous = Some(hwnd);
+    }
+    None
 }
 
+// 구판과 같은 창과 잠금을 찾으려면 설정 경로를 UTF-16 LE 바이트로 해시해야 함
 fn hash_path(path: &Path) -> u64 {
-    let mut hash = fnv_offset_basis();
-    for code_unit in path.as_os_str().encode_wide() {
-        hash = fnv1a_update(hash, &code_unit.to_ne_bytes());
-    }
-    hash
-}
-
-fn hash_text(text: &str) -> u64 {
-    fnv1a_update(fnv_offset_basis(), text.as_bytes())
-}
-
-fn fnv_offset_basis() -> u64 {
-    0xcbf2_9ce4_8422_2325
-}
-
-fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash
-}
-
-fn push_hex_u64(output: &mut String, value: u64) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    for shift in (0..16).rev() {
-        let nibble = ((value >> (shift * 4)) & 0x0f) as usize;
-        output.push(HEX[nibble] as char);
-    }
+    fnv1a(path.as_os_str().encode_wide().flat_map(u16::to_le_bytes))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn window_class_uses_same_scope_as_mutex() {
-        let scope = 0x0123_4567_89ab_cdef;
-
-        assert_eq!(
-            wide_to_string(&mutex_name(scope)),
-            "Local\\UnfocusMute.SingleInstance.0123456789abcdef"
-        );
-        assert_eq!(
-            wide_to_string(&main_window_class_name(scope)),
-            "UnfocusMuteWindow.0123456789abcdef"
-        );
-    }
-
-    #[test]
-    fn versioned_executable_name_parses_release_version_case_insensitively() {
-        assert_eq!(
-            version_from_executable_name("UNFOCUSMUTE-v1.5.0.EXE"),
-            Some((1, 5, 0)),
-        );
-        assert_eq!(version_from_executable_name("UnfocusMute.exe"), None);
-        assert_eq!(parse_release_version("1.5.0.1"), None);
-    }
-
-    #[test]
-    fn only_a_newer_release_replaces_the_running_version() {
-        let running = "UnfocusMute-v1.4.0.exe";
-
-        assert!(release_is_newer_than_executable("1.5.0", running));
-        assert!(!release_is_newer_than_executable("1.4.0", running));
-        assert!(!release_is_newer_than_executable("1.3.5", running));
-        assert!(executable_is_newer_than_release(
-            "UnfocusMute-v1.5.0.exe",
-            "1.4.0"
-        ));
-        assert!(!executable_is_newer_than_release(
-            "UnfocusMute-v1.4.0.exe",
-            "1.4.0"
-        ));
-    }
-
-    #[test]
-    fn replacement_instance_always_starts_visible() {
-        assert!(!should_hide_window(true, false, true, true));
-        assert!(!should_hide_window(true, false, false, true));
-        assert!(should_hide_window(false, false, false, true));
-    }
-
-    fn wide_to_string(value: &[u16]) -> String {
-        assert_eq!(value.last(), Some(&0));
-        String::from_utf16(&value[..value.len() - 1]).unwrap()
-    }
-}
+mod tests;
