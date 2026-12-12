@@ -29,11 +29,6 @@ use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, LoadCursorW, MSG, SW_SH
 use windows::core::PCWSTR;
 
 pub fn run() -> Result<()> {
-    // 예전 미리 보기 명령으로 실제 설정을 건드리지 않도록 여기서 종료
-    #[cfg(debug_assertions)]
-    if args_os().skip(1).any(|arg| arg == "--preview-issue") {
-        return Ok(());
-    }
     let _com = ComApartment::sta().context("initialize COM apartment")?;
     // Windows 종료 시 대상 앱보다 먼저 음소거를 풀 수 있도록 기본 종료 우선순위(0x280)보다 한 단계 높임
     // 대상 앱이 먼저 끝나 세션에 접근할 수 없으면 음소거가 남을 수 있음
