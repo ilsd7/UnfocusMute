@@ -37,7 +37,7 @@ impl MutePass<'_> {
                 .track_game(name, control.pid)
                 .remember_independent(&control, output);
         }
-        let reading = control.read_volume(name, identity);
+        let reading = control.read_volume(identity);
         let reading = if retain {
             reading.ok()
         } else {
@@ -88,7 +88,7 @@ impl MutePass<'_> {
         known: bool,
         reading: Option<VolumeReading>,
     ) -> PlaybackRestore {
-        let read = || reading.unwrap_or_else(|| control.read_volume(name, identity));
+        let read = || reading.unwrap_or_else(|| control.read_volume(identity));
         if self.planner.foreground.name.is_none()
             && self.planner.playback_mode(name, control.pid) == PlaybackMode::UnknownFocus
         {

@@ -74,7 +74,15 @@ pub(super) fn json_error_to_io(error: serde_json::Error) -> io::Error {
     if error.is_syntax() || error.is_eof() {
         return io::Error::new(io::ErrorKind::InvalidData, format!("config.json: {error}"));
     }
-    io::Error::new(io::ErrorKind::InvalidData, error)
+    // Serde의 자료형 오류에는 사용자가 입력한 문자열이 그대로 들어갈 수 있음
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "config.json: invalid value at line {} column {}",
+            error.line(),
+            error.column()
+        ),
+    )
 }
 
 pub(super) struct SerializedConfig {

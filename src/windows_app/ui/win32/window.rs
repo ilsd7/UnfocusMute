@@ -1,5 +1,5 @@
 use crate::windows_app::{
-    error::{AppError, Result},
+    error::{AppError, Result, last_error},
     ui::geometry::place_after,
 };
 use std::ffi::c_void;
@@ -54,7 +54,7 @@ pub(crate) fn test_message(hwnd: HWND, message: u32, wparam: usize, lparam: isiz
 pub(in crate::windows_app::ui) unsafe fn get_message(msg: &mut MSG) -> Result<bool> {
     let result = unsafe { GetMessageW(msg, None, 0, 0).0 };
     match result {
-        -1 => Err(AppError::from("get window message")),
+        -1 => Err(last_error("GetMessageW")),
         0 => Ok(false),
         _ => Ok(true),
     }

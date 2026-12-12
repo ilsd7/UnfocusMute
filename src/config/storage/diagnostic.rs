@@ -3,7 +3,7 @@ use crate::config::{AppConfig, ThemePreference};
 use crate::i18n::Language;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::{borrow::Cow, fmt, io};
+use std::{fmt, io};
 
 type Record = (&'static [&'static str], &'static str);
 const WINDOW_SIZE: Record = (
@@ -112,11 +112,15 @@ fn integer_fits<T: TryFrom<i64>>(value: &Value) -> bool {
 }
 
 fn invalid(path: fmt::Arguments<'_>, value: Option<&Value>, expected: &str) -> io::Error {
+    // 잘못 입력한 값에도 경로나 메모가 섞일 수 있어 진단 정보에는 자료형만 표시
     let actual = match value {
-        None => Cow::Borrowed("<missing>"),
-        Some(Value::Object(_)) => Cow::Borrowed("an object"),
-        Some(Value::Array(_)) => Cow::Borrowed("an array"),
-        Some(scalar) => Cow::Owned(serde_json::to_string(scalar).expect("JSON scalar")),
+        None => "<missing>",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "a boolean",
+        Some(Value::Number(_)) => "a number",
+        Some(Value::String(_)) => "a string",
+        Some(Value::Object(_)) => "an object",
+        Some(Value::Array(_)) => "an array",
     };
     io::Error::new(
         io::ErrorKind::InvalidData,

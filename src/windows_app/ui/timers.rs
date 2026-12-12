@@ -3,7 +3,7 @@ use super::constants::{
     AUDIO_FALLBACK_TIMER_ID, CONFIG_RELOAD_TIMER_ID, CONFIG_RELOAD_TIMER_INTERVAL_MS,
 };
 use super::state::StatusIssue;
-use windows::Win32::Foundation::GetLastError;
+use crate::windows_app::error::last_error;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -105,7 +105,7 @@ impl AppWindow {
             return true;
         }
 
-        let error = unsafe { GetLastError() }.0;
+        let error = last_error("SetTimer");
         let timer = if timer_id == CONFIG_RELOAD_TIMER_ID {
             "settings reload"
         } else {
@@ -113,7 +113,7 @@ impl AppWindow {
         };
         self.issues.record_detail(
             StatusIssue::TimerSetupFailed,
-            format!("SetTimer ({timer}, {interval_ms} ms) failed with Win32 error {error}"),
+            format!("{error} ({timer}, {interval_ms} ms)"),
         );
 
         false

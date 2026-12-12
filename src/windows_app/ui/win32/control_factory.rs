@@ -1,6 +1,6 @@
 use super::control_geometry::scaled_control_rect;
 use super::{install_hover_feedback, with_wide_text};
-use crate::windows_app::error::{Context, Result};
+use crate::windows_app::error::{Result, windows_error};
 use std::ffi::c_void;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -118,7 +118,9 @@ impl ControlParent {
             _ => WINDOW_EX_STYLE(0),
         };
         self.create_pixels(class, Some(text), style, extended, bounds, Some(id))
-            .context("create child control")
+            .map_err(|error| {
+                windows_error(format_args!("CreateWindowExW (control {id})"), error).into()
+            })
     }
 
     pub(crate) fn popup(

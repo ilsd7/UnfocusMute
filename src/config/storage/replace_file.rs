@@ -51,7 +51,10 @@ pub(super) fn commit_file(
         return match move_file(temp, path, flags) {
             Ok(()) => Ok(true),
             Err(error) if occupied.contains(&error.code()) => Ok(false),
-            Err(error) => Err(io::Error::other(error.to_string())),
+            Err(error) => Err(io::Error::other(format!(
+                "MoveFileExW: HRESULT 0x{:08X}",
+                error.code().0
+            ))),
         };
     };
     // 파일에 직접 쓰는 건 막아도 다른 편집기가 파일을 통째로 바꿀 수 있음
@@ -140,15 +143,16 @@ pub(super) fn exchange_file(destination: &Path, replacement: &Path) -> io::Resul
         )
     };
     if let Err(error) = result {
+        let detail = format!("ReplaceFileW: HRESULT 0x{:08X}", error.code().0);
         if error.code() == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2.to_hresult() {
             // 이 오류가 나면 원본은 이미 백업 경로에 있는 상태
             if move_file(&previous, destination, MOVEFILE_WRITE_THROUGH).is_err() {
-                return Err(previous_config_preserved(error, &previous));
+                return Err(previous_config_preserved(detail, &previous));
             }
         } else {
             let _ = fs::remove_file(&previous);
         }
-        return Err(io::Error::other(error.to_string()));
+        return Err(io::Error::other(detail));
     }
     Ok(previous)
 }

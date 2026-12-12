@@ -134,11 +134,9 @@ impl RecoveryTarget {
     }
 
     pub(super) fn pending_detail(&self) -> Option<String> {
-        let pid = self.held.first()?.session.control.pid;
-        Some(format!(
-            "could not verify pending muted session for {} (PID {pid})",
-            self.scope.name
-        ))
+        self.held
+            .first()
+            .map(|_| "could not identify the owner of a pending muted session".to_owned())
     }
 
     fn transfer_pid(&mut self, pid: u32, next: &mut Self) {

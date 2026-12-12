@@ -1,5 +1,5 @@
 use super::keep_available;
-use super::session::{SessionSource, SessionVisit, SessionVisitor, unavailable_process_name};
+use super::session::{PROCESS_NAME_UNAVAILABLE, SessionSource, SessionVisit, SessionVisitor};
 use super::{AppError, AudioController, Context, Result};
 use crate::windows_app::process::{ProcessInfo, ProcessNameResolver};
 
@@ -38,7 +38,7 @@ fn collect_session_processes(
                 name: name.to_owned(),
             });
         } else {
-            failure.get_or_insert_with(|| AppError::from(unavailable_process_name(control.pid)));
+            failure.get_or_insert(AppError::from(PROCESS_NAME_UNAVAILABLE));
         }
     });
     match failure.or(enumeration.err()) {
@@ -123,11 +123,7 @@ mod tests {
             scan(&mut rows, unavailable, true).unwrap_err().to_string(),
             "output activation failed"
         );
-        assert!(
-            scan(&mut rows, Ok(()), false)
-                .unwrap_err()
-                .to_string()
-                .contains("PID 42")
-        );
+        let error = scan(&mut rows, Ok(()), false).unwrap_err();
+        assert!(error.contains("process name") && !error.contains("42"));
     }
 }

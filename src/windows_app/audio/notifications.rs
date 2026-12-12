@@ -337,9 +337,8 @@ mod tests {
                         SessionVisit::Session(control, None) => {
                             assert_eq!(control.instance_id().as_deref(), Some("new-session"));
                             if paired {
-                                let (volume, muted) = control
-                                    .read_volume("game.exe", std::convert::identity)
-                                    .unwrap();
+                                let (volume, muted) =
+                                    control.read_volume(std::convert::identity).unwrap();
                                 assert!(!muted);
                                 control
                                     .with_volume(&volume, |v| unsafe {

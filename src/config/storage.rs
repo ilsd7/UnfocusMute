@@ -54,6 +54,10 @@ pub(crate) enum ConfigWriteMode {
     MuteMarkersOnly,
 }
 
+fn save_error(step: &'static str) -> impl FnOnce(io::Error) -> io::Error {
+    move |error| io::Error::new(error.kind(), format!("{step}: {error}"))
+}
+
 impl AppConfig {
     pub fn load_at_startup() -> io::Result<Option<AppConfigLoad>> {
         load_at_startup_from_path(cached_config_file_path()?)
@@ -87,17 +91,21 @@ impl AppConfig {
         mode: ConfigWriteMode,
     ) -> io::Result<Option<ConfigSourceStamp>> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent).map_err(save_error("create settings folder"))?;
         }
 
         let serialized = serialize_config(self, mode)?;
-        let temp = write_pending_config(path, &serialized.bytes, mode)?;
-        if try_config_file_stamp(path)? != expected {
+        let temp = write_pending_config(path, &serialized.bytes, mode)
+            .map_err(save_error("write temporary settings"))?;
+        if try_config_file_stamp(path).map_err(save_error("recheck settings before saving"))?
+            != expected
+        {
             return Ok(None);
         }
         let backup = invalid_bytes
             .map(|bytes| backup_invalid_config_bytes(path, bytes))
-            .transpose()?;
+            .transpose()
+            .map_err(save_error("back up invalid settings"))?;
         // 쓰기 핸들이 닫힌 임시 파일의 시간과 직접 쓴 바이트만 저장본의 기준으로 사용
         let modified = if serialized.can_reuse_snapshot {
             fs::metadata(temp.path())
@@ -106,7 +114,9 @@ impl AppConfig {
         } else {
             None
         };
-        if !commit_file(temp.path(), path, expected, &serialized.bytes, mode)? {
+        if !commit_file(temp.path(), path, expected, &serialized.bytes, mode)
+            .map_err(save_error("replace settings"))?
+        {
             return Ok(None);
         }
         for artifact in backup.into_iter().chain([temp]) {

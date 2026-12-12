@@ -50,7 +50,7 @@ impl MutePass<'_> {
                 control = control
                     .untried_handle(&session.record.control)
                     .ok_or(error)?;
-                let (volume, muted) = control.read_volume(&session.name, std::convert::identity)?;
+                let (volume, muted) = control.read_volume(std::convert::identity)?;
                 if muted {
                     return Ok(self.live.contains(session.record.token));
                 }

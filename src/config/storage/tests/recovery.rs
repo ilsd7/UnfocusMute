@@ -82,27 +82,29 @@ fn invalid_config_load_reports_recovery() {
 }
 
 #[test]
-fn recovery_keeps_the_invalid_setting_in_its_diagnostic() {
+fn recovery_identifies_the_setting_without_disclosing_its_value() {
     let original = "{\n  \"theme\": \"ocean\",\n  \"targets\": [{\"name\": \"unrelated.exe\", \"note\": \"other settings\"}]\n}";
     let dir = TestDir::containing(original);
     let loaded = dir.startup_load();
     let detail = loaded.recovered_error.unwrap().to_string();
-    for expected in [r#"theme = "ocean""#, "\"light\"", "\"dark\"", "\"system\""] {
+    for expected in ["theme = a string", "\"light\"", "\"dark\"", "\"system\""] {
         assert!(detail.contains(expected), "{detail}");
     }
     assert!(
-        !detail.contains("unrelated.exe") && !detail.contains("other settings"),
+        !detail.contains("ocean")
+            && !detail.contains("unrelated.exe")
+            && !detail.contains("other settings"),
         "{detail}"
     );
     dir.assert_recovered(original);
 }
 
 #[test]
-fn setting_details_identify_the_bad_value_without_including_siblings() {
+fn setting_details_identify_the_field_and_type_without_quoting_input() {
     for (input, field, expected) in [
         (
             r#"{"start_minimized":"yes","launch_on_startup":"no"}"#,
-            r#"launch_on_startup = "no""#,
+            "launch_on_startup = a string",
             "true or false",
         ),
         (
@@ -112,15 +114,19 @@ fn setting_details_identify_the_bad_value_without_including_siblings() {
         ),
         (
             r#"{"targets":[null],"language":0}"#,
-            "language = 0",
+            "language = a number",
             "\"zh-hans\"",
         ),
         (
             r#"{"start_minimized":"no"}"#,
-            r#"start_minimized = "no""#,
+            "start_minimized = a string",
             "true or false",
         ),
-        (r#"{"language":false}"#, "language = false", "\"zh-hans\""),
+        (
+            r#"{"language":false}"#,
+            "language = a boolean",
+            "\"zh-hans\"",
+        ),
         (
             r#"{"language":{"en":true}}"#,
             "language = an object",
@@ -128,17 +134,17 @@ fn setting_details_identify_the_bad_value_without_including_siblings() {
         ),
         (
             r#"{"language":{"ko":null},"theme":{"dark":null},"window_size":1.5}"#,
-            "window_size = 1.5",
+            "window_size = a number",
             "width",
         ),
         (
             r#"{"theme":"red","theme":"ocean"}"#,
-            r#"theme = "ocean""#,
+            "theme = a string",
             "\"dark\"",
         ),
         (
             r#"{"targets":[{"name":"unrelated.exe","note":"other settings"},{"name":"two.exe","pid":"42"}]}"#,
-            r#"targets[1].pid = "42""#,
+            "targets[1].pid = a string",
             "32-bit integer",
         ),
         (
@@ -148,7 +154,7 @@ fn setting_details_identify_the_bad_value_without_including_siblings() {
         ),
         (
             r#"{"window_size":{"width":800,"height":"large"}}"#,
-            r#"window_size.height = "large""#,
+            "window_size.height = a string",
             "integer",
         ),
         (
@@ -163,12 +169,12 @@ fn setting_details_identify_the_bad_value_without_including_siblings() {
         ),
         (
             r#"{"window_size":"wide"}"#,
-            r#"window_size = "wide""#,
+            "window_size = a string",
             r#"{"width":800,"height":600}, or null"#,
         ),
         (
             r#"{"window_position":42}"#,
-            "window_position = 42",
+            "window_position = a number",
             r#"{"x":100,"y":100}, or null"#,
         ),
     ] {

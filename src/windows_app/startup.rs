@@ -1,5 +1,5 @@
 use crate::config::AppConfig;
-use crate::windows_app::error::{AppError, Context, Result};
+use crate::windows_app::error::{AppError, Result};
 use std::env;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -36,7 +36,8 @@ impl From<&AppConfig> for StartupSetting {
 pub(super) fn set_launch_on_startup(setting: StartupSetting) -> Result<()> {
     let enabled = setting != StartupSetting::Disabled;
     let command = if enabled {
-        let exe = env::current_exe().context("resolve current executable")?;
+        let exe =
+            env::current_exe().map_err(|error| format!("resolve current executable: {error}"))?;
         Some(startup_command(&exe, setting == StartupSetting::Minimized)?)
     } else {
         None

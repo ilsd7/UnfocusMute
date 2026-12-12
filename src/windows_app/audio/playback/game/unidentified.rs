@@ -48,7 +48,7 @@ impl GamePlayback {
                 continue;
             }
             let Some(control) = &s.control else { continue };
-            let read = || control.read_volume(&self.name, identity);
+            let read = || control.read_volume(identity);
             // 실패한 조회만 다시 시도하고, 성공한 값은 해제할 때도 그대로 사용
             match read().or_else(|_| read()) {
                 Ok((_, false)) => {

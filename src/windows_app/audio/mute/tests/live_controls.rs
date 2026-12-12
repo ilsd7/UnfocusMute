@@ -85,6 +85,9 @@ fn a_failed_background_mute_rechecks_the_other_handle_before_writing() {
         assert_eq!(other.state.mute_writes.load(Relaxed), usize::from(claimed));
         assert_eq!(app.config.has_mute_recovery(), claimed);
         assert_eq!(error.is_some(), !readable);
+        if let Some(error) = error {
+            assert!(error.contains("GetMute"), "{error}");
+        }
         assert_eq!(other.muted(), muted || claimed);
         app.scan(&[&other], Mode::Foreground);
         assert_eq!(other.muted(), muted);
@@ -146,14 +149,10 @@ fn failed_restore_uses_a_new_control_only_for_the_owned_instance() {
     app.config.set_target_enabled_at(0, false);
 
     let error = app.scan(&[], Mode::Background).unwrap();
-    let pid = old.control.pid;
-    assert!(
-        error.contains(&format!(
-            "ISimpleAudioVolume::SetMute(false) for game.exe (PID {pid})"
-        )),
-        "{error}"
+    assert_eq!(
+        error,
+        "ISimpleAudioVolume::SetMute(false): HRESULT 0xFFFFFFFF"
     );
-    assert!(error.to_ascii_uppercase().contains("FFFFFFFF"), "{error}");
     assert!(app.scan(&[&manual], Mode::Paused).is_some());
     assert!(app.config.has_mute_recovery() && app.recovery.is_empty());
 

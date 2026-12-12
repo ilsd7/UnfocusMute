@@ -1,4 +1,5 @@
 use super::Context;
+use crate::windows_app::error::windows_error;
 use crate::windows_app::process::ProcessNameResolver;
 use std::cell::{Cell, OnceCell};
 use windows::Win32::Media::Audio::{
@@ -130,9 +131,7 @@ pub(super) fn session_snapshot(
     Ok((sessions, count))
 }
 
-pub(super) fn unavailable_process_name(pid: u32) -> String {
-    format!("audio process name unavailable for PID {pid}")
-}
+pub(super) const PROCESS_NAME_UNAVAILABLE: &str = "audio session process name unavailable";
 
 impl SessionControl {
     pub(super) fn new(interface: IAudioSessionControl2, pid: u32) -> Self {
@@ -209,11 +208,11 @@ impl SessionControl {
             .or_else(|error| self.alternate.as_ref().ok_or(error)?.cast())
     }
 
-    pub(super) fn with_volume<T>(
+    pub(super) fn with_volume<T, E>(
         &self,
         volume: &ISimpleAudioVolume,
-        apply: impl Fn(&ISimpleAudioVolume) -> windows::core::Result<T>,
-    ) -> windows::core::Result<T> {
+        apply: impl Fn(&ISimpleAudioVolume) -> Result<T, E>,
+    ) -> Result<T, E> {
         apply(volume).or_else(|error| {
             let other = self
                 .alternate
@@ -227,15 +226,13 @@ impl SessionControl {
 
     pub(super) fn read_volume<T>(
         &self,
-        name: &str,
         resolve_mute: impl FnOnce(windows::core::Result<bool>) -> windows::core::Result<T>,
     ) -> Result<(ISimpleAudioVolume, T), String> {
-        let detail = |op, err| format!("{op} for {name} (PID {}): {err}", self.pid);
         let volume = self
             .volume()
-            .map_err(|e| detail("QueryInterface(ISimpleAudioVolume)", e))?;
+            .map_err(|e| windows_error("QueryInterface(ISimpleAudioVolume)", e))?;
         let muted = resolve_mute(self.with_volume(&volume, session_muted))
-            .map_err(|e| detail("ISimpleAudioVolume::GetMute", e))?;
+            .map_err(|e| windows_error("ISimpleAudioVolume::GetMute", e))?;
         Ok((volume, muted))
     }
 

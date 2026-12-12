@@ -146,13 +146,9 @@ fn run_window() -> Result<()> {
             &state,
         )
     }
-    .map_err(|error| {
-        let detail = app
-            .borrow_mut()
-            .create_error
-            .take()
-            .unwrap_or_else(|| error.to_string());
-        AppError::from(format!("create main window: {detail}"))
+    .map_err(|error| match app.borrow_mut().create_error.take() {
+        Some(detail) => format!("create main window: {detail}"),
+        None => crate::windows_app::error::windows_error("CreateWindowExW (main window)", error),
     })?;
 
     if !state.start_dispatch() {

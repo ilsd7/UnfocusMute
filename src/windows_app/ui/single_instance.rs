@@ -10,7 +10,7 @@ use super::constants::{ID_QUIT, MAIN_WINDOW_CLASS_NAME_PREFIX};
 use super::win32::{dispatch_message, post_command, to_wide};
 use crate::config::cached_config_file_path;
 use crate::fingerprint::fnv1a;
-use crate::windows_app::error::{AppError, Context, Result};
+use crate::windows_app::error::{AppError, Context, Result, last_error};
 use crate::windows_app::process::{self, ProcessLifetime};
 use std::cmp::Ordering;
 use std::os::windows::ffi::OsStrExt;
@@ -219,12 +219,7 @@ pub(super) fn acquire(names: &InstanceNames) -> Result<Startup> {
                     ));
                 }
             }
-            other => {
-                return Err(AppError::from(format!(
-                    "wait for app startup lock failed with WIN32 result {}",
-                    other.0
-                )));
-            }
+            _ => return Err(last_error("WaitForSingleObject (startup lock)")),
         }
     };
     StartupLease {
@@ -282,7 +277,7 @@ fn wait_for_exit(
             return Ok(true);
         }
         if wait != WAIT_TIMEOUT && wait.0 != WAIT_OBJECT_0.0 + 1 {
-            return Err(AppError::from("wait for the previous app to exit failed"));
+            return Err(last_error("MsgWaitForMultipleObjects (previous instance)"));
         }
         while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
             if message.message == WM_QUIT {

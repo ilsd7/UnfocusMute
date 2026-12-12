@@ -35,7 +35,7 @@ fn long_diagnostics_shrink_only_the_scrollable_detail_to_fit_the_actions() {
 #[test]
 fn copyable_config_detail_contains_the_bad_setting_and_its_expected_value() {
     let bytes =
-        br#"{"launch_on_startup":"yes","targets":[{"name":"other.exe","note":"unrelated memo"}]}"#;
+        br#"{"launch_on_startup":"C:\\Users\\Private","targets":[{"name":"other.exe","note":"unrelated memo"}]}"#;
     let error = crate::config::AppConfig::from_file_bytes(bytes)
         .unwrap_err()
         .to_string();
@@ -45,10 +45,12 @@ fn copyable_config_detail_contains_the_bad_setting_and_its_expected_value() {
         format!("{DIAGNOSTIC_APP_VERSION}\r\nissue=config-invalid\r\ndetail={error}")
     );
     assert!(
-        detail.contains(r#"launch_on_startup = "yes" (expected true or false)"#),
+        detail.contains("launch_on_startup = a string (expected true or false)"),
         "{detail}"
     );
-    assert!(!detail.contains("other.exe") && !detail.contains("unrelated memo"));
+    for private in ["Private", "other.exe", "unrelated memo"] {
+        assert!(!detail.contains(private));
+    }
 }
 
 #[test]

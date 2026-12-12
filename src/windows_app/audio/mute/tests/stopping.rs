@@ -565,7 +565,9 @@ fn removal_reports_only_still_unidentified_sessions_after_the_first_matching_sca
         );
         drop(held);
         assert_eq!(
-            detail.as_deref().is_some_and(|s| s.contains("game.exe")),
+            detail
+                .as_deref()
+                .is_some_and(|s| s.contains("pending muted session") && !s.contains("game.exe")),
             !found
         );
         assert_eq!(detail.is_none(), found);

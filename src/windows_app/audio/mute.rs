@@ -2,7 +2,7 @@ use super::SessionSource;
 use super::live::{LiveMutes, OwnedSession, sessions_for_pid};
 use super::playback::{BackgroundMutes, PlaybackMode};
 use super::recovery::{MuteRecovery, RecoveryInventory};
-use super::session::{SessionControl, SessionVisit, unavailable_process_name};
+use super::session::{PROCESS_NAME_UNAVAILABLE, SessionControl, SessionVisit};
 use crate::config::{TargetLookup, TargetProcess};
 use crate::engine::MutePlanner;
 use crate::windows_app::process::ProcessNameResolver;
@@ -353,7 +353,7 @@ impl<'a> MutePass<'a> {
             let needs_restore = pending && control.muted().unwrap_or(true);
             if (needs_restore && self.release_only.is_none()) || registered_pid {
                 self.failure
-                    .get_or_insert_with(|| unavailable_process_name(pid));
+                    .get_or_insert_with(|| PROCESS_NAME_UNAVAILABLE.to_owned());
             }
             if needs_restore {
                 self.startup.unidentified.push((output.into(), control));

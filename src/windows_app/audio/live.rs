@@ -1,5 +1,6 @@
 use super::session::{SessionControl, SessionRecord, session_muted};
 use crate::config::{TargetId, TargetLookup, TargetProcess};
+use crate::windows_app::error::windows_error;
 use crate::windows_app::process::ProcessLifetime;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -36,7 +37,7 @@ impl OwnedSession {
         &self,
         control: &SessionControl,
     ) -> Result<(ISimpleAudioVolume, Option<bool>), String> {
-        control.read_volume(&self.name, |reading| match reading {
+        control.read_volume(|reading| match reading {
             // 이미 관리 중인 세션은 새 핸들에서 상태를 읽지 못해도 해제 가능
             Err(_) if self.has_confirmed_mute() => Ok(None),
             reading => reading.map(Some),
@@ -200,19 +201,26 @@ impl LiveMutes {
             }
         };
         let set_mute = |muted| {
+            let op = if muted {
+                "SetMute(true)"
+            } else {
+                "SetMute(false)"
+            };
             control
                 .with_volume(volume, |v| {
                     // 첫 시도가 실패한 사이 이미 음소거됐다면 UnfocusMute가 끈 소리로 기록하지 않음
-                    if muted && v.as_raw() != volume.as_raw() && session_muted(v)? {
+                    if muted
+                        && v.as_raw() != volume.as_raw()
+                        && session_muted(v).map_err(|e| ("GetMute", e))?
+                    {
                         return Ok(false);
                     }
-                    unsafe { v.SetMute(muted, std::ptr::null()) }.map(|()| true)
+                    unsafe { v.SetMute(muted, std::ptr::null()) }
+                        .map(|()| true)
+                        .map_err(|e| (op, e))
                 })
-                .map_err(|err| {
-                    format!(
-                        "ISimpleAudioVolume::SetMute({muted}) for {} (PID {}): {err}",
-                        session.name, control.pid
-                    )
+                .map_err(|(op, error)| {
+                    windows_error(format_args!("ISimpleAudioVolume::{op}"), error)
                 })
         };
         let mut restore = current != Some(false);
