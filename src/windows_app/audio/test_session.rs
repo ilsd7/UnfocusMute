@@ -140,6 +140,7 @@ impl SessionSource for Outputs<'_> {
 
 #[derive(Default)]
 pub(super) struct SessionState {
+    pub(super) id_reads: AtomicUsize,
     pub(super) state_reads: AtomicUsize,
     pub(super) mute_writes: AtomicUsize,
     pub(super) muted: Arc<Flag>,
@@ -266,6 +267,7 @@ impl IAudioSessionControl2_Impl for TestSession_Impl {
         self.GetSessionInstanceIdentifier()
     }
     fn GetSessionInstanceIdentifier(&self) -> Result<PWSTR> {
+        self.state.id_reads.fetch_add(1, Ordering::Relaxed);
         if self.state.hidden_id.get() {
             return Err(windows::core::Error::from_hresult(HRESULT(-1)));
         }

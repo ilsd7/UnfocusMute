@@ -1,11 +1,14 @@
+mod replacements;
 mod stream;
 mod unidentified;
-use super::{OwnedSession, PlaybackMode, PlaybackRestore, RestoreStream, SessionControl};
+use super::{
+    OwnedSession, PlaybackMode, PlaybackRestore, RestoreBlock, RestoreStream, SessionControl,
+};
 use crate::engine::{Foreground, MutePlanner};
 use crate::windows_app::process::ProcessLifetime;
+use replacements::Replacements;
 use std::rc::Rc;
 use stream::{Observation, PlaybackStream, ScanTally, StreamKind, StreamSource};
-use unidentified::HeldSlots;
 
 // 장치 전환, 앱 재실행, Windows 재부팅 뒤에는 같은 소리도 세션 인스턴스 ID가 달라질 수 있음
 // 모든 세션의 이력을 추적해도 어느 세션이 이전 소리를 이어받았는지 확실히 알 수 없어
@@ -26,55 +29,9 @@ pub(in crate::windows_app::audio) struct GamePlayback {
     pub(super) phase: PlaybackPhase,
     pub(super) restore_failed: bool,
     sources: usize,
-    manual_mutes: usize,
     replacements: Replacements,
     streams: Vec<PlaybackStream>,
     next_stream_key: usize,
-}
-
-#[derive(Default)]
-struct Replacements {
-    covered_originals: usize,
-    missing: usize,
-    overlap: usize,
-    checking_id: bool,
-}
-
-impl Replacements {
-    fn account_for_remutes(&mut self, tally: &ScanTally, limit: usize) -> usize {
-        // 원본이 돌아오면 아직 채우지 못한 자리부터 줄이고, 이미 풀어 준 대체 세션의 몫은 남겨 둠
-        self.covered_originals = self.covered_originals.min(tally.missing_originals);
-        let waiting = tally.missing_originals - self.covered_originals;
-        // 원본과 대체 세션이 겹칠 때는 한쪽을 직접 꺼도 다른 쪽의 복구 몫은 남겨 둠
-        let surplus = (tally.returned + waiting + self.missing).saturating_sub(limit);
-        let shared = tally.remuted_others.min(surplus);
-        self.overlap = self.overlap.saturating_sub(tally.lost_returns + shared);
-        (tally.remuted - shared).min(limit)
-    }
-
-    fn slot_for(
-        &self,
-        previous: Option<StreamSource>,
-        free: usize,
-        held: HeldSlots,
-    ) -> Option<StreamSource> {
-        let originals = free.saturating_sub(self.missing);
-        match previous {
-            Some(source) if source.is_original() => (originals != 0).then_some(source),
-            Some(_) if self.missing != 0 => Some(StreamSource::ContinuedReplacement),
-            _ => held.open_slot(originals, self.missing),
-        }
-    }
-
-    fn returning_slot(&self, source: StreamSource, free: usize) -> Option<StreamSource> {
-        self.slot_for(Some(source), free, HeldSlots::default())
-    }
-
-    fn occupy(&mut self, source: &mut StreamSource, slot: StreamSource, free: usize) {
-        self.covered_originals += usize::from(free != 0 && !source.is_original());
-        self.missing -= usize::from(slot == StreamSource::ContinuedReplacement);
-        *source = slot;
-    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -97,34 +54,53 @@ impl PlaybackPhase {
 }
 
 impl GamePlayback {
-    pub(in crate::windows_app::audio) fn record_existing_mute(&mut self, token: usize) {
-        let Some(i) = self.find_token(token) else {
-            return;
-        };
-        let kind = &mut self.streams[i].kind;
+    pub(in crate::windows_app::audio) fn preserve_existing_mute(&mut self, token: usize) {
         // 전면에서 이미 본 세션은 장치를 바꾼 뒤에야 음소거를 확인해도 사용자가 끈 것으로 봄
-        // 처음부터 꺼져 있던 세션을 조회 순서와 무관하게 구별하려고 sources는 조회가 끝난 뒤에 갱신
-        if *kind == StreamKind::Independent || (*kind == StreamKind::Candidate && self.sources == 0)
+        if let Some(i) = self.find_token(token)
+            && self.streams[i].kind == StreamKind::Independent
         {
-            *kind = StreamKind::UserMuted;
+            self.streams[i].kind = StreamKind::PreservedMute;
         }
     }
 
-    pub(in crate::windows_app::audio) fn is_user_muted(
+    pub(in crate::windows_app::audio) fn preserves_mute(
         &mut self,
+        output: &str,
         control: &SessionControl,
-    ) -> bool {
-        if !self.streams.iter().any(|s| s.kind == StreamKind::UserMuted) {
-            return false;
+    ) -> Result<bool, RestoreBlock> {
+        if !self
+            .streams
+            .iter()
+            .any(|s| s.kind == StreamKind::PreservedMute)
+        {
+            return Ok(false);
         }
-        self.find_token(control.identity_token())
-            .or_else(|| {
-                let id = control.instance_id()?;
-                // 수동 음소거를 확인할 때는 기존 핸들의 ID를 못 읽었을 수 있음
-                self.reconcile_instance_ids();
-                self.find_instance(&id)
-            })
-            .is_some_and(|i| self.streams[i].kind == StreamKind::UserMuted)
+        // 수동 음소거를 확인할 때는 기존 핸들의 ID를 못 읽었을 수 있음
+        self.reconcile_instance_ids();
+        let known = self
+            .find_token(control.identity_token())
+            .map(|i| &self.streams[i]);
+        if known.is_some_and(|s| s.kind == StreamKind::PreservedMute) {
+            return Ok(true);
+        }
+        let known_id = known.and_then(|s| s.instance.as_deref());
+        let fresh = known_id.is_none().then(|| control.instance_id()).flatten();
+        let id = known_id.or(fresh.as_deref());
+        let mut blocked = None;
+        for s in self
+            .streams
+            .iter()
+            .filter(|s| s.kind == StreamKind::PreservedMute)
+        {
+            if let (Some(previous), Some(current)) = (s.instance.as_deref(), id) {
+                if previous == current {
+                    return Ok(true);
+                }
+            } else if blocked.is_none() {
+                blocked = s.prior_mute_on(output);
+            }
+        }
+        blocked.map_or(Ok(false), Err)
     }
 
     pub(super) fn new(name: &str, pid: u32) -> Self {
@@ -154,7 +130,9 @@ impl GamePlayback {
         }
         self.advance_focus(planner.foreground, planner.targets.is_empty());
         for stream in &mut self.streams {
+            stream.checks = Default::default();
             if let Some(control) = &stream.control {
+                control.clear_failed_id();
                 stream.observed = if lost_output(&stream.output, control.output_generation) {
                     Observation::OutputRemoved
                 } else {
@@ -171,7 +149,7 @@ impl GamePlayback {
         output: &str,
         mode: PlaybackMode,
         active: Option<bool>,
-    ) -> Option<&str> {
+    ) -> Option<&Rc<str>> {
         if self.phase == PlaybackPhase::Observing {
             match mode {
                 PlaybackMode::Foreground => return self.remember_independent(control, output),
@@ -179,13 +157,19 @@ impl GamePlayback {
                 PlaybackMode::Restore | PlaybackMode::UnknownFocus => return None,
             }
         }
+        // 처음부터 꺼져 있던 세션을 조회 순서와 무관하게 구별하려고 sources는 조회가 끝난 뒤에 갱신
+        // 첫 조회에서 음소거 상태를 읽지 못해도 이미 있던 세션은 나중에 생긴 대체 세션과 구별
+        let before_first_mute = mode == PlaybackMode::Background && self.sources == 0;
         let stream = self.stream(control, output);
+        if before_first_mute && stream.kind == StreamKind::Candidate {
+            stream.kind = StreamKind::Independent;
+        }
         stream.observed = match active {
             Some(true) => Observation::Active,
             Some(false) => Observation::Idle,
             None => Observation::StateUnknown,
         };
-        stream.instance.as_deref()
+        stream.instance.as_ref()
     }
 
     pub(in crate::windows_app::audio) fn record_mute_state(
@@ -276,6 +260,7 @@ impl GamePlayback {
                 current.alternate = None;
             } else {
                 stream.control = Some(control.clone());
+                stream.checks = Default::default();
             }
             if stream.output != output {
                 output.clone_into(&mut stream.output);
@@ -292,6 +277,7 @@ impl GamePlayback {
             kind: StreamKind::Candidate,
             source: StreamSource::Other,
             observed: Observation::Missing,
+            checks: Default::default(),
             separate_handles: Vec::new(),
             covered_at_arrival: Vec::new(),
         })
@@ -301,21 +287,22 @@ impl GamePlayback {
         &mut self,
         control: &SessionControl,
         output: &str,
-    ) -> Option<&str> {
+    ) -> Option<&Rc<str>> {
         let stream = self.stream(control, output);
-        if stream.kind != StreamKind::UserMuted {
+        if stream.kind != StreamKind::PreservedMute {
             stream.kind = StreamKind::Independent;
         }
         stream.observed = Observation::Idle;
-        stream.instance.as_deref()
+        stream.instance.as_ref()
     }
 
     fn reconcile_instance_ids(&mut self) {
         for i in (0..self.streams.len()).rev() {
-            if self.streams[i].instance.is_some() {
+            let stream = &mut self.streams[i];
+            if stream.instance.is_some() {
                 continue;
             }
-            let Some(id) = self.streams[i]
+            let Some(id) = stream
                 .control
                 .as_ref()
                 .and_then(SessionControl::instance_id)
@@ -370,6 +357,7 @@ impl GamePlayback {
                 same.control = alias.control;
                 same.output = alias.output;
                 same.observed = alias.observed;
+                same.checks = alias.checks;
             }
             let key = same.key;
             for s in &mut self.streams {
@@ -390,7 +378,6 @@ impl GamePlayback {
 
     fn reset_tracking(&mut self, retry: bool) -> bool {
         self.phase = PlaybackPhase::Observing;
-        self.manual_mutes = 0;
         self.replacements = Replacements::default();
         let pending = |s: &PlaybackStream| {
             s.kind == StreamKind::Owned
@@ -417,43 +404,24 @@ impl GamePlayback {
             }
             // 재생을 기다리던 후보를 수동 음소거로 보면 다음 복귀 때도 소리가 나지 않을 수 있음
             let waiting = s.kind == StreamKind::Candidate && self.sources != 0;
-            if !waiting && s.kind != StreamKind::UserMuted {
+            if !waiting && s.kind != StreamKind::PreservedMute {
                 s.kind = StreamKind::Independent;
             }
             s.source = StreamSource::Other;
             s.control.is_some()
                 || (self.process.is_some()
-                    && (s.kind == StreamKind::UserMuted
+                    && (s.kind == StreamKind::PreservedMute
                         || s.observed == Observation::OutputRemoved))
         });
         self.restore_failed &= self.phase == PlaybackPhase::Background;
         !self.streams.is_empty()
     }
 
-    fn finish_replacements(&mut self, occupied: usize) -> bool {
-        let limit = self.replacement_limit();
-        if occupied < limit {
-            return false;
-        }
-        let mut pending = false;
-        // 장치를 되돌리면 원래 세션이 다시 나타날 수 있어 UnfocusMute가 음소거한 원본은 이번 복귀가 끝날 때까지 기억
-        self.streams.retain(|s| {
-            pending |= s.control.is_some() && s.kind == StreamKind::Owned;
-            s.kind != StreamKind::Previous
-                || (limit != 0 && (s.source.is_original() || self.replacements.missing != 0))
-        });
-        !pending
-    }
-
-    fn replacement_limit(&self) -> usize {
-        self.sources.saturating_sub(self.manual_mutes)
-    }
-
     pub(super) fn finish_scan(
         &mut self,
         planner: &MutePlanner<'_>,
         restore: &mut RestoreStream<'_>,
-    ) -> bool {
+    ) -> Result<bool, RestoreBlock> {
         self.reconcile_instance_ids();
         let mut tally = ScanTally::default();
         let mut incomplete_ids = false;
@@ -469,155 +437,21 @@ impl GamePlayback {
             self.streams.retain(|s| !s.is_expired_candidate());
         }
         if self.phase == PlaybackPhase::Observing {
-            return !self.streams.is_empty();
+            return Ok(!self.streams.is_empty());
         }
         self.sources = self.sources.max(tally.originals);
-        if self.phase == PlaybackPhase::Background {
+        let error = if self.phase == PlaybackPhase::Background {
             if self.sources == 0 {
-                return self.keep_independent_streams();
+                return Ok(self.keep_independent_streams());
             }
             self.finish_replacements(tally.originals);
+            None
         } else {
-            self.finish_return(tally, planner, incomplete_ids, restore);
-        }
+            self.finish_return(tally, planner, incomplete_ids, restore)
+        };
         if incomplete_ids {
             self.remember_separate_outputs();
         }
-        true
-    }
-
-    fn restore_known(
-        &mut self,
-        tally: ScanTally,
-        restore: &mut RestoreStream<'_>,
-    ) -> (usize, usize) {
-        self.manual_mutes += self
-            .replacements
-            .account_for_remutes(&tally, self.replacement_limit());
-        let limit = self.replacement_limit();
-        self.replacements.missing = (self.replacements.missing + tally.lost_replacements)
-            .min(limit.saturating_sub(tally.replacements));
-
-        let occupied =
-            tally.originals.saturating_sub(self.replacements.overlap) + tally.replacements;
-        let open = limit.saturating_sub(occupied + self.replacements.missing);
-        let mut audible = 0usize;
-        let mut unknown = 0;
-        let mut remuted = 0;
-        for s in &mut self.streams {
-            if !s.observed.present() {
-                continue;
-            }
-            if s.kind == StreamKind::Owned {
-                s.restore(&self.name, restore, true, None);
-            } else if s.previous_original() {
-                // 이미 풀어 준 원본이 다시 꺼져 있으면 사용자가 끈 것으로 봄
-                let Some(control) = &s.control else { continue };
-                match control.muted() {
-                    Ok(true) => {
-                        s.kind = StreamKind::UserMuted;
-                        remuted += 1;
-                    }
-                    Ok(false) if open != 0 => {
-                        s.kind = StreamKind::Returned;
-                        audible += 1;
-                    }
-                    Ok(false) => s.kind = StreamKind::WasAudible,
-                    Err(_) => unknown += 1,
-                }
-            }
-        }
-        // 여럿이 함께 돌아오면 어느 원본을 대신했는지 정하지 않고 다음 조회에서도 겹치는 수만큼만 제외
-        self.replacements.overlap += audible.saturating_sub(open);
-        (occupied + open.min(audible + unknown), remuted)
-    }
-
-    fn finish_return(
-        &mut self,
-        tally: ScanTally,
-        planner: &MutePlanner<'_>,
-        incomplete_ids: bool,
-        restore: &mut RestoreStream<'_>,
-    ) {
-        let (mut occupied, remuted) = self.restore_known(tally, restore);
-        let free = self.replacement_limit().saturating_sub(occupied);
-        let needs_slot = free != 0 || self.replacements.missing != 0;
-        if needs_slot {
-            self.streams
-                .sort_unstable_by(|a, b| a.replacement_order().cmp(&b.replacement_order()));
-        }
-        let mut readings = Default::default();
-        let mut held = HeldSlots::default();
-        if incomplete_ids {
-            readings = self.read_candidate_volumes(free);
-            if needs_slot {
-                held = self.held_slots();
-            }
-        }
-        // 열거 순서에 따라 복구할 개수가 달라지지 않도록 이미 들리는 원본과 ID 확인을 기다리는 핸들부터 반영
-        let unfilled = free.saturating_sub(self.replacements.missing + held.originals);
-        self.manual_mutes += remuted.min(unfilled);
-        let mut limit = self.replacement_limit();
-        let releasing = planner.targets.is_empty();
-        let check_id = incomplete_ids
-            && !releasing
-            && !self.replacements.checking_id
-            && planner.foreground.matches(&self.name, self.pid);
-        for i in 0..self.streams.len() {
-            let reading = readings
-                .pop_front_if(|(index, _)| *index == i)
-                .map(|(_, value)| value);
-            let s = &self.streams[i];
-            if !s.observed.present()
-                || s.source.is_original()
-                || !matches!(s.kind, StreamKind::Previous | StreamKind::Candidate)
-            {
-                continue;
-            }
-            let free = limit.saturating_sub(occupied);
-            let returning = s.kind == StreamKind::Previous;
-            let slot = self
-                .replacements
-                .slot_for(returning.then_some(s.source), free, held);
-            if slot.is_some() && incomplete_ids && !returning {
-                if self.may_be_user_muted(s) {
-                    continue;
-                }
-                // 이미 풀어 준 원본이 같은 출력에 다시 나타났을 수 있어 해제를 한 차례 미룸
-                if check_id && free != 0 && self.may_be_original(s) {
-                    self.replacements.checking_id = true;
-                    limit -= 1;
-                    continue;
-                }
-            }
-            let s = &mut self.streams[i];
-            let Some(control) = &s.control else { continue };
-            // 대체 세션은 다시 연결되면 복구를 이어 가고, 처음 보는 후보는 재생을 시작할 때까지 대기
-            if let Some(slot) = slot
-                && (releasing || returning || s.observed == Observation::Active)
-            {
-                let restored = s.restore(&self.name, restore, returning, reading);
-                if s.kind.occupies_slot() {
-                    self.replacements.occupy(&mut s.source, slot, free);
-                    occupied += 1;
-                }
-                if restored && !readings.is_empty() {
-                    // 같은 세션의 다른 핸들이라면 방금 음소거를 풀면서 그쪽의 값도 바뀌었을 수 있음
-                    let restored = &self.streams[i];
-                    readings.retain(|(j, value)| {
-                        value.is_err() || !restored.could_alias(&self.streams[*j])
-                    });
-                }
-            } else if reading.is_none() && control.muted() == Ok(false) {
-                s.kind = StreamKind::WasAudible;
-            }
-        }
-        self.phase = if self.finish_replacements(occupied) {
-            self.replacements.checking_id = false;
-            self.restore_failed = false;
-            PlaybackPhase::Audible
-        } else {
-            PlaybackPhase::Returning
-        };
+        error.map_or(Ok(true), Err)
     }
 }

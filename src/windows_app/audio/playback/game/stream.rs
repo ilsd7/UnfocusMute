@@ -1,15 +1,21 @@
-use super::{OwnedSession, PlaybackPhase, PlaybackRestore, RestoreStream, SessionControl};
+use super::{
+    OwnedSession, PlaybackPhase, PlaybackRestore, RestoreBlock, RestoreStream, SessionControl,
+};
 use crate::windows_app::audio::session::VolumeReading;
+use std::cell::OnceCell;
+use std::rc::Rc;
+use windows::core::HRESULT;
 
 pub(super) struct PlaybackStream {
     pub(super) control: Option<SessionControl>,
     // 같은 세션의 COM 핸들이 바뀌어도 다른 출력에서 함께 봤던 기록은 유지
     pub(super) key: usize,
-    pub(super) instance: Option<String>,
+    pub(super) instance: Option<Rc<str>>,
     pub(super) output: String,
     pub(super) kind: StreamKind,
     pub(super) source: StreamSource,
     pub(super) observed: Observation,
+    pub(super) checks: HandleChecks,
     pub(super) separate_handles: Vec<usize>,
     // 이 핸들에서 소리를 처음 확인했을 때 이미 다른 세션으로 채워져 있던 자리
     pub(super) covered_at_arrival: Vec<usize>,
@@ -49,7 +55,47 @@ impl Observation {
     }
 }
 
+// 같은 출력에 ID를 모르는 후보가 여러 개 있어도 이전 핸들은 감시 주기마다 한 번만 확인
+#[derive(Default)]
+pub(super) struct HandleChecks {
+    expired: OnceCell<bool>,
+    muted: OnceCell<Result<bool, HRESULT>>,
+}
+
 impl PlaybackStream {
+    fn expired(&self, control: &SessionControl) -> bool {
+        *self
+            .checks
+            .expired
+            .get_or_init(|| control.expired() == Ok(true))
+    }
+
+    pub(super) fn prior_mute_on(&self, output: &str) -> Option<RestoreBlock> {
+        let control = self.control.as_ref()?;
+        if self.output != output
+            || self.observed == Observation::OutputRemoved
+            || (!self.observed.confirmed() && self.expired(control))
+        {
+            return None;
+        }
+        // 이전 핸들에서 소리가 켜진 걸 확인해야 지금 꺼져 있는 후보와 구별 가능
+        match self
+            .checks
+            .muted
+            .get_or_init(|| control.muted().map_err(|e| e.code()))
+        {
+            Ok(false) => None,
+            Ok(true) => Some(RestoreBlock::MissingId),
+            Err(code) => Some(RestoreBlock::MuteRead(*code)),
+        }
+    }
+
+    pub(super) fn can_replace(&self) -> bool {
+        self.observed.present()
+            && !self.source.is_original()
+            && matches!(self.kind, StreamKind::Previous | StreamKind::Candidate)
+    }
+
     pub(super) fn is_expired_candidate(&self) -> bool {
         self.kind == StreamKind::Candidate
             && self.control.is_none()
@@ -146,7 +192,8 @@ pub(super) enum StreamKind {
     Independent,
     Previous,
     MissingOriginal,
-    UserMuted,
+    // 사용자가 끈 세션과 첫 조회에 실패해 앱이 음소거하지 않은 기존 세션
+    PreservedMute,
     Owned,
     Returned,
 }
@@ -192,7 +239,7 @@ impl PlaybackStream {
                 .as_ref()
                 .is_some_and(|control| match self.observed {
                     Observation::OutputRemoved => true,
-                    Observation::Missing => control.expired() == Ok(true),
+                    Observation::Missing => self.expired(control),
                     _ => false,
                 });
         // 장치가 끊겨도 기존 핸들이 응답하면 사용자가 마지막에 다시 끈 소리를 확인할 수 있음
@@ -200,9 +247,10 @@ impl PlaybackStream {
             && phase.in_foreground()
             && let Some(control) = &self.control
             && control.muted() == Ok(true)
-            && (self.observed != Observation::Unverified || control.expired() != Ok(true))
+            && (self.observed != Observation::Unverified || !self.expired(control))
         {
-            self.kind = StreamKind::UserMuted;
+            let _ = self.checks.muted.set(Ok(true));
+            self.kind = StreamKind::PreservedMute;
             tally.remuted += 1;
             tally.remuted_others += usize::from(self.source != StreamSource::ContinuousOriginal);
             if self.source == StreamSource::ContinuedReplacement {
@@ -226,7 +274,8 @@ impl PlaybackStream {
         let keep_independent = if self.observed == Observation::OutputRemoved {
             phase != PlaybackPhase::Observing || process_tracked
         } else {
-            self.instance.is_some() && (phase.in_foreground() || self.kind == StreamKind::UserMuted)
+            self.instance.is_some()
+                && (phase.in_foreground() || self.kind == StreamKind::PreservedMute)
         };
         self.keep_after_disconnect(keep_independent)
     }

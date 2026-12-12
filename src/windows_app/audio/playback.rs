@@ -19,6 +19,24 @@ pub(super) enum PlaybackMode {
     Restore,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum RestoreBlock {
+    MissingId,
+    MuteRead(windows::core::HRESULT),
+}
+
+impl RestoreBlock {
+    pub(super) fn detail(self) -> String {
+        let why = "restore deferred: GetSessionInstanceIdentifier unavailable";
+        match self {
+            Self::MissingId => format!("{why}, possible manual mute"),
+            Self::MuteRead(code) => {
+                format!("{why}, previous GetMute failed (HRESULT 0x{:08X})", code.0)
+            }
+        }
+    }
+}
+
 impl MutePlanner<'_> {
     pub(super) fn playback_mode(&self, name: &str, pid: u32) -> PlaybackMode {
         if !self.targets.matches(name, pid) {
@@ -186,14 +204,22 @@ impl BackgroundMutes {
         retry: &mut Vec<(String, Option<u32>)>,
         mut matches_name: impl FnMut(u32, &str) -> Option<bool>,
         restore: &mut RestoreStream<'_>,
-    ) {
+    ) -> Option<RestoreBlock> {
+        let mut failure = None;
         self.0.retain_mut(|game| {
             let mut unreadable = false;
-            let keep = game.finish_scan(planner, &mut |name, output, control, known, reading| {
+            let result = game.finish_scan(planner, &mut |name, output, control, known, reading| {
                 let result = restore(name, output, control, known, reading);
                 unreadable |= result == PlaybackRestore::Unavailable;
                 result
             });
+            let keep = match result {
+                Ok(keep) => keep,
+                Err(detail) => {
+                    failure.get_or_insert(detail);
+                    return true;
+                }
+            };
             if keep && final_inventory && !unreadable && game.restore_failed {
                 let running = game.process.as_ref().map_or_else(
                     || matches_name(game.pid, &game.name) == Some(true),
@@ -203,5 +229,6 @@ impl BackgroundMutes {
             }
             keep && (!final_inventory || unreadable)
         });
+        failure
     }
 }

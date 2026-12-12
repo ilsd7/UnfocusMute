@@ -1,4 +1,4 @@
-use super::{GamePlayback, Observation, PlaybackStream, StreamKind, StreamSource};
+use super::{GamePlayback, Observation, PlaybackStream, RestoreBlock, StreamKind, StreamSource};
 use crate::windows_app::audio::session::VolumeReading;
 use std::collections::VecDeque;
 use std::convert::identity;
@@ -63,11 +63,12 @@ impl GamePlayback {
     }
 
     // 생성 알림과 목록에서 같은 세션이 서로 다른 핸들로 들어올 수 있음
-    // 이미 수동 음소거로 확인한 세션과 구별되지 않으면 해제 보류
-    pub(super) fn may_be_user_muted(&self, candidate: &PlaybackStream) -> bool {
-        self.streams.iter().any(|s| {
-            s.kind == StreamKind::UserMuted && s.observed.present() && candidate.could_alias(s)
-        })
+    // 기존 세션과 구별할 수 없으면 사용자가 끈 소리일 수 있어 해제 보류
+    pub(super) fn manual_mute_conflict(&self, candidate: &PlaybackStream) -> Option<RestoreBlock> {
+        self.streams
+            .iter()
+            .filter(|s| s.kind == StreamKind::PreservedMute && candidate.could_alias(s))
+            .find_map(|s| s.prior_mute_on(&candidate.output))
     }
 
     pub(super) fn may_be_original(&self, candidate: &PlaybackStream) -> bool {

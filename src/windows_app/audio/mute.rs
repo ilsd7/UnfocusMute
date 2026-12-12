@@ -1,6 +1,6 @@
 use super::SessionSource;
 use super::live::{LiveMutes, OwnedSession, sessions_for_pid};
-use super::playback::{BackgroundMutes, PlaybackMode};
+use super::playback::{BackgroundMutes, PlaybackMode, RestoreBlock};
 use super::recovery::{MuteRecovery, RecoveryInventory};
 use super::session::{PROCESS_NAME_UNAVAILABLE, SessionControl, SessionVisit};
 use crate::config::{TargetLookup, TargetProcess};
@@ -112,6 +112,7 @@ impl<'a> MutePass<'a> {
         };
         // 창 전환이나 프로세스 종료로 기존 추적을 정리하기 전에 마지막 해제 실패를 반영
         for session in self.previous {
+            session.record.control.clear_failed_id();
             if lost_output(&session.output, session.record.control.output_generation) {
                 self.retire_session(session.record.token, true, recovery);
             }
@@ -246,12 +247,27 @@ impl<'a> MutePass<'a> {
         let target = name.map_or(PlaybackMode::Restore, |n| {
             self.planner.playback_mode(n, pid)
         });
+        let mut state = None;
         let startup = name
             .and_then(|n| recovery.identify(output, Some(n), &control, &mut self.startup))
             .filter(|n| {
-                self.background
-                    .find_game(n, pid)
-                    .is_none_or(|game| !game.is_user_muted(&control))
+                let Some(game) = self.background.find_game(n, pid) else {
+                    return true;
+                };
+                match game.preserves_mute(output, &control) {
+                    Ok(preserve) => !preserve,
+                    Err(reason) => {
+                        if matches!(target, PlaybackMode::Restore | PlaybackMode::Foreground) {
+                            state = control.state().ok();
+                            if state != Some(AudioSessionStateExpired)
+                                && control.muted() != Ok(false)
+                            {
+                                self.startup.blocked.push((Rc::clone(n), pid, reason));
+                            }
+                        }
+                        false
+                    }
+                }
             });
         let mode = if self.live.ending()
             || (target == PlaybackMode::Foreground && (startup.is_some() || owned_pid))
@@ -261,14 +277,13 @@ impl<'a> MutePass<'a> {
             target
         };
         let manage = startup.is_some() || mode == PlaybackMode::Background;
-        let mut state = None;
         let mut observed_id = None;
         if let Some(name) = name
             && (startup.is_some()
                 || target != PlaybackMode::Restore
                 || (matcher.is_empty() && self.background.pending().any(|(_, p)| p == pid)))
         {
-            state = control.state().ok();
+            state = state.or_else(|| control.state().ok());
             if state == Some(AudioSessionStateExpired) {
                 return;
             }
@@ -312,7 +327,7 @@ impl<'a> MutePass<'a> {
             .then(|| control.instance_id())
             .flatten();
         if owned_pid
-            && let Some(id) = observed_id.or(fresh_id.as_deref())
+            && let Some(id) = observed_id.or(fresh_id.as_ref())
             && let Some(old) = held_sessions::previous_instance(self.previous, self.live, id, pid)
             && old.accepts_control(pid, name)
             && (self.live.contains(old.record.token) || self.seen.contains_key(&old.record.token))
@@ -331,7 +346,7 @@ impl<'a> MutePass<'a> {
             return self.missing_name(output, control, recovery);
         };
         if manage && !self.seen.contains_key(&token) {
-            let instance = fresh_id.or_else(|| observed_id.map(str::to_owned));
+            let instance = fresh_id.or_else(|| observed_id.cloned());
             self.apply_new(
                 name,
                 output,
@@ -441,14 +456,14 @@ impl<'a> MutePass<'a> {
         }
         let mut matches_name =
             |pid, expected: &str| S::process_name(names, pid).map(|name| name == expected);
-        recovery.finish_inventory(
+        let blocked = recovery.finish_inventory(
             std::mem::take(&mut self.startup),
             self.live,
             final_inventory,
             &mut matches_name,
         );
         let mut background = std::mem::take(&mut self.background);
-        background.finish_scan(
+        let deferred = background.finish_scan(
             self.planner,
             final_inventory,
             &mut recovery.retry_registrations,
@@ -459,6 +474,7 @@ impl<'a> MutePass<'a> {
         );
         recovery.background = background;
         self.failure
+            .or_else(|| deferred.or(blocked).map(RestoreBlock::detail))
     }
 }
 

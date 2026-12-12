@@ -5,6 +5,7 @@ use super::super::{
 };
 use super::{MutePass, PlaybackMode};
 use std::convert::identity;
+use std::rc::Rc;
 
 impl MutePass<'_> {
     pub(super) fn apply_new(
@@ -14,7 +15,7 @@ impl MutePass<'_> {
         control: SessionControl,
         token: usize,
         recovery_mode: Option<PlaybackMode>,
-        instance: Option<String>,
+        instance: Option<Rc<str>>,
     ) {
         let inherited = recovery_mode.is_some();
         let wanted =
@@ -45,9 +46,9 @@ impl MutePass<'_> {
         };
         let (volume, observed) = match reading {
             Some((volume, true)) if inherited => (Some(volume), Some(true)),
-            Some((_, true)) => {
+            Some((_, true)) | None if !inherited => {
                 if let Some(game) = self.background.find_game(name, control.pid) {
-                    game.record_existing_mute(token);
+                    game.preserve_existing_mute(token);
                 }
                 return;
             }

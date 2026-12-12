@@ -1,4 +1,156 @@
 use super::*;
+use std::sync::atomic::Ordering::Relaxed;
+
+#[test]
+fn a_missed_first_read_does_not_turn_a_manual_mute_into_a_replacement() {
+    for mode in [Mode::Foreground, Mode::Paused, Mode::Exit] {
+        for manual_first in [false, true] {
+            let (mut app, [game, manual]) = playback_case([("game", false), ("manual", true)]);
+            let mut rows = [&game, &manual];
+            if manual_first {
+                rows.reverse();
+            }
+            manual.state.fail_next_read.set(true);
+            assert!(app.scan(&rows, Mode::Background).is_some());
+            assert!(game.muted() && manual.muted());
+            assert!(app.scan(&rows, Mode::Background).is_none());
+
+            game.expire();
+            if matches!(mode, Mode::Exit) {
+                app.live.release_all();
+            }
+            assert!(app.scan(&[&manual], mode).is_none());
+            assert!(manual.muted());
+            if matches!(mode, Mode::Foreground) {
+                let replacement = audio_session("replacement", true);
+                app.scan(&[&manual, &replacement], mode);
+                assert!(manual.muted() && !replacement.muted());
+            }
+        }
+    }
+}
+
+#[test]
+fn monitoring_resumes_when_an_initially_unreadable_session_becomes_audible() {
+    for initially_muted in [false, true] {
+        let (mut app, [game]) = playback_case([("game", initially_muted)]);
+        game.state.fail_next_read.set(true);
+        assert!(app.scan(&[&game], Mode::Background).is_some());
+        assert_eq!(game.muted(), initially_muted);
+        assert!(!app.config.has_mute_recovery());
+
+        game.set_muted(false);
+        assert!(app.scan(&[&game], Mode::Background).is_none());
+        assert!(game.muted() && app.config.has_mute_recovery());
+        assert!(app.scan(&[&game], Mode::Foreground).is_none());
+        assert!(!game.muted() && !app.config.has_mute_recovery());
+    }
+}
+
+#[test]
+fn a_live_manual_mute_survives_a_new_handle_while_its_id_is_unavailable() {
+    for mode in [Mode::Foreground, Mode::Paused] {
+        for first_read_fails in [false, true] {
+            let (mut app, [game, manual, next]) =
+                playback_case([("game", false), ("manual", true), ("next", true)]);
+            manual.state.hidden_id.set(true);
+            manual.state.fail_next_read.set(first_read_fails);
+            app.config.add_target("other.exe");
+            let other = audio_session("other", false).with_process("other.exe", u32::MAX);
+            app.at_output(Mode::Background, "speakers", &[&game, &manual, &other]);
+            game.expire();
+            other.expire();
+            let alias = manual.fresh_handle("manual");
+            for _ in 0..2 {
+                app.at_output(mode, "speakers", &[&alias]);
+                assert!(manual.muted());
+            }
+            let error = app.outputs(mode, &[("speakers", &alias), ("usb", &next)]);
+            assert!(error.is_none() && manual.muted() && !next.muted());
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_manual_mute_is_not_a_replacement() {
+    for mode in [Mode::Foreground, Mode::Paused] {
+        for old_id_hidden in [true, false] {
+            let (mut app, [game, manual, next]) =
+                playback_case([("game", false), ("manual", true), ("next", true)]);
+            manual.state.hidden_id.set(old_id_hidden);
+            app.scan(&[&game, &manual], Mode::Background);
+            game.expire();
+            if matches!(mode, Mode::Paused) {
+                app.scan(&[], mode);
+                let audible = audio_session("audible", false);
+                audible.state.hidden_id.set(true);
+                assert!(app.scan(&[&audible], mode).is_none());
+            }
+            let alias = manual.fresh_handle("manual");
+            alias.state.hidden_id.set(!old_id_hidden);
+            next.state.hidden_id.set(!old_id_hidden);
+            manual.state.fail_next_read.set(true);
+            manual.state.state_reads.store(0, Relaxed);
+            manual.state.id_reads.store(0, Relaxed);
+            let rows = [&alias, &next];
+            let detail = app.scan(&rows, mode).unwrap();
+            assert!(manual.muted() && next.muted());
+            assert!(detail.contains("GetMute") && detail.contains("0xFFFFFFFF"));
+            assert_eq!(manual.state.state_reads.load(Relaxed), 1);
+            assert_eq!(
+                manual.state.id_reads.load(Relaxed),
+                usize::from(old_id_hidden)
+            );
+            assert_eq!(next.state.id_reads.load(Relaxed), 1);
+
+            manual.state.hidden_id.set(false);
+            alias.state.hidden_id.set(false);
+            next.state.hidden_id.set(false);
+            assert!(app.scan(&rows, mode).is_none());
+            assert!(manual.muted() && !next.muted());
+        }
+    }
+}
+
+#[test]
+fn an_audible_session_cannot_be_the_muted_candidate_even_without_an_id() {
+    for listed in [false, true] {
+        let (mut app, [game, manual, next]) =
+            playback_case([("game", false), ("manual", true), ("next", true)]);
+        manual.state.hidden_id.set(true);
+        app.scan(&[&game, &manual], Mode::Background);
+        game.expire();
+        let rows = [&next, &manual];
+        let visible = &rows[..1 + usize::from(listed)];
+        assert!(app.scan(visible, Mode::Foreground).is_some());
+        assert!(manual.muted() && next.muted());
+
+        manual.set_muted(false);
+        assert!(app.scan(visible, Mode::Foreground).is_none());
+        assert!(!next.muted() && !manual.muted());
+        assert_eq!(next.state.id_reads.load(Relaxed), 1);
+    }
+}
+
+#[test]
+fn a_distinct_stream_on_the_same_output_can_replace_the_missing_game() {
+    for expired in [false, true] {
+        let (mut app, [game, manual, next]) =
+            playback_case([("game", false), ("manual", true), ("next", true)]);
+        manual.state.hidden_id.set(true);
+        app.scan(&[&game, &manual], Mode::Background);
+        game.expire();
+        let blocked = app.scan(&[&next], Mode::Foreground).unwrap();
+        assert!(blocked.contains("GetSessionInstanceIdentifier") && next.muted());
+        if expired {
+            manual.expire();
+        } else {
+            manual.state.hidden_id.set(false);
+        }
+        assert!(app.scan(&[&next], Mode::Foreground).is_none());
+        assert!(manual.muted() && !next.muted());
+    }
+}
 
 #[test]
 fn a_manual_foreground_session_stays_muted_if_it_stops_playing_on_the_first_focus_loss() {

@@ -11,12 +11,14 @@ fn stable_polls_reuse_the_snapshot_and_read_each_session_state_once() {
         app.scan(&[&game], Mode::Background);
     }
     assert_eq!(game.state.state_reads.load(Relaxed), 100);
+    assert_eq!(game.state.id_reads.load(Relaxed), 1);
     assert!(game.muted());
     assert!(std::rc::Rc::ptr_eq(&snapshot, &app.live.snapshot()));
     game.expire();
     let alias = game.fresh_handle("owned");
     app.scan(&[&alias], Mode::Background);
     assert_eq!(alias.state.state_reads.load(Relaxed), 1);
+    assert_eq!(alias.state.id_reads.load(Relaxed), 1);
     app.scan(&[&alias], Mode::Foreground);
     assert!(app.live.snapshot().is_empty());
     assert_eq!(snapshot.len(), 1);

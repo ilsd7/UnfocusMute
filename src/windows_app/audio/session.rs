@@ -2,6 +2,7 @@ use super::Context;
 use crate::windows_app::error::windows_error;
 use crate::windows_app::process::ProcessNameResolver;
 use std::cell::{Cell, OnceCell};
+use std::rc::Rc;
 use windows::Win32::Media::Audio::{
     AUDCLNT_E_DEVICE_INVALIDATED, AudioSessionState, AudioSessionStateExpired,
     IAudioSessionControl, IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2,
@@ -17,24 +18,35 @@ pub(in crate::windows_app) struct SessionControl {
     pub(super) pid: u32,
     pub(super) output_generation: u64,
     identity: Cell<usize>,
+    instance: OnceCell<Rc<InstanceLookup>>,
+}
+
+// 음소거 기록과 재생 상태가 같은 핸들을 보관하므로 뒤늦게 확인한 ID도 공유
+#[derive(Default)]
+struct InstanceLookup {
+    value: OnceCell<Rc<str>>,
+    unavailable: Cell<bool>,
 }
 
 #[derive(Clone)]
 pub(super) struct SessionRecord {
     pub(super) control: SessionControl,
-    pub(super) instance: Option<String>,
+    // 나중에 ID를 알아내도 이진 탐색에 쓰는 정렬 키는 기록 당시 값으로 유지
+    pub(super) instance: Option<Rc<str>>,
     pub(super) token: usize,
 }
 
 impl SessionRecord {
     pub(super) fn new(control: SessionControl) -> Self {
-        Self::capture(control, None, None)
+        let record = Self::capture(control, None, None);
+        record.control.clear_failed_id();
+        record
     }
 
     pub(super) fn capture(
         control: SessionControl,
         token: Option<usize>,
-        instance: Option<String>,
+        instance: Option<Rc<str>>,
     ) -> Self {
         Self {
             token: token.unwrap_or_else(|| control.identity_token()),
@@ -44,7 +56,6 @@ impl SessionRecord {
     }
 
     pub(super) fn matching(current: &SessionControl) -> impl Fn(&SessionRecord) -> bool + '_ {
-        let instance = OnceCell::new();
         move |held| {
             if held.control.pid != current.pid {
                 return false;
@@ -52,13 +63,16 @@ impl SessionRecord {
             if held.token == current.identity_token() {
                 return true;
             }
-            let Some(id) = instance.get_or_init(|| current.instance_id()) else {
-                return false;
-            };
-            match &held.instance {
-                Some(original) => original == id,
-                None => held.control.instance_id().as_ref() == Some(id),
-            }
+            current
+                .instance_id()
+                .is_some_and(|id| held.matches_instance(&id))
+        }
+    }
+
+    pub(super) fn matches_instance(&self, id: &str) -> bool {
+        match &self.instance {
+            Some(original) => original.as_ref() == id,
+            None => self.control.read_instance_id().as_deref() == Some(id),
         }
     }
 
@@ -141,6 +155,7 @@ impl SessionControl {
             pid,
             output_generation: 0,
             identity: Cell::new(0),
+            instance: OnceCell::new(),
         }
     }
 
@@ -155,6 +170,7 @@ impl SessionControl {
 
     pub(super) fn with_alternate(mut self, other: Self) -> Self {
         if self.interface.as_raw() != other.interface.as_raw() {
+            self.clear_failed_id();
             self.alternate = Some(other.interface);
         }
         self
@@ -251,11 +267,34 @@ impl SessionControl {
             .or_else(|| self.muted().ok().map(|_| true))
     }
 
-    pub(super) fn instance_id(&self) -> Option<String> {
+    pub(super) fn instance_id(&self) -> Option<Rc<str>> {
+        let lookup = self.instance.get_or_init(Default::default);
+        if lookup.unavailable.get() {
+            return None;
+        }
+        let id = self.read_instance_id();
+        lookup.unavailable.set(id.is_none());
+        id
+    }
+
+    // 같은 핸들에서 확인한 ID는 유지하고, 실패했으면 다음 조회나 다른 핸들로 재시도
+    pub(super) fn clear_failed_id(&self) {
+        if let Some(lookup) = self.instance.get() {
+            lookup.unavailable.set(false);
+        }
+    }
+
+    fn read_instance_id(&self) -> Option<Rc<str>> {
+        let lookup = self.instance.get_or_init(Default::default);
+        if let Some(id) = lookup.value.get() {
+            return Some(id.clone());
+        }
         let read = |control: &IAudioSessionControl2| unsafe {
             co_task_mem_string(control.GetSessionInstanceIdentifier().ok()?)
         };
-        read(&self.interface).or_else(|| read(self.alternate.as_ref()?))
+        let id = read(&self.interface).or_else(|| read(self.alternate.as_ref()?))?;
+        lookup.unavailable.set(false);
+        Some(lookup.value.get_or_init(|| id.into()).clone())
     }
 
     pub(super) fn identity_token(&self) -> usize {

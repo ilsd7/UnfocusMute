@@ -1,7 +1,7 @@
 mod session;
 mod target;
 
-use super::playback::BackgroundMutes;
+use super::playback::{BackgroundMutes, RestoreBlock};
 use super::session::SessionControl;
 use super::{endpoints::endpoint_index, live::LiveMutes};
 use crate::config::{AppConfig, TargetId, TargetLookup, TargetProcess};
@@ -68,6 +68,7 @@ pub(super) struct RecoveryInventory {
     pub(super) identified: HashSet<usize>,
     pub(super) unidentified: Vec<(Rc<str>, SessionControl)>,
     pub(super) found: Vec<(Rc<str>, Rc<str>, SessionControl)>,
+    pub(super) blocked: Vec<(Rc<str>, u32, RestoreBlock)>,
 }
 
 impl RecoveryInventory {
@@ -168,12 +169,23 @@ impl MuteRecovery {
         live: &LiveMutes,
         final_complete: bool,
         mut matches_name: impl FnMut(u32, &str) -> Option<bool>,
-    ) {
+    ) -> Option<RestoreBlock> {
         for (output, control) in inventory.unidentified.drain(..) {
             self.hold_unidentified(&output, &control);
         }
         self.pending
             .retain_mut(|rule| rule.finish(&inventory, live, final_complete, &mut matches_name));
+
+        // 다른 출력에서 이미 복구한 앱은 별도의 등록이 대기 중이어도 경고하지 않음
+        inventory
+            .blocked
+            .into_iter()
+            .find_map(|(name, pid, reason)| {
+                self.pending
+                    .iter()
+                    .any(|r| r.scope.name == name && r.may_match_pid(pid))
+                    .then_some(reason)
+            })
     }
 
     pub(crate) fn reload(&mut self, config: &mut AppConfig, live: &LiveMutes) -> bool {
