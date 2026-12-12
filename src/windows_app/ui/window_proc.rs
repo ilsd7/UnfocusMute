@@ -83,6 +83,25 @@ impl WindowState {
         self.finish_requests(false);
     }
 
+    fn request_session_end(&self) -> bool {
+        if self.live.end_session() {
+            self.pending_end.set(true);
+        }
+        self.finish_session_end();
+        self.pending_end.get()
+    }
+
+    pub(super) fn finish_message_loop(&self, hwnd: HWND) {
+        if self.destroyed() {
+            self.finish_session_end();
+            return;
+        }
+        // WM_CLOSE 없이 WM_QUIT이 오거나 GetMessage가 실패해도 창이 살아 있을 때 복구
+        self.request_session_end();
+        self.app.borrow_mut().remove_tray_icon();
+        self.destroy_without_quit(hwnd);
+    }
+
     fn finish_requests(&self, include_tray: bool) {
         let restore_tray = include_tray && self.pending_tray_restore.get();
         if (restore_tray || self.pending_end.get())
@@ -229,12 +248,7 @@ impl WindowState {
 
     fn dispatch_lifecycle(&self, hwnd: HWND, message: u32) -> bool {
         let wake = match message {
-            WM_ENDSESSION if self.live.end_session() => {
-                self.pending_end.set(true);
-                self.finish_session_end();
-                self.pending_end.get()
-            }
-            WM_ENDSESSION => false,
+            WM_ENDSESSION => self.request_session_end(),
             WM_DESTROY => {
                 self.pending_tray_restore.set(false);
                 if self.phase.replace(MainWindowPhase::Destroyed) == MainWindowPhase::Dispatching {

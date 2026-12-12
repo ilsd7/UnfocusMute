@@ -66,14 +66,6 @@ impl OwnedSession {
     }
 }
 
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
-enum Shutdown {
-    #[default]
-    Running,
-    Restoring,
-    Ended,
-}
-
 type SessionSnapshot = Rc<Vec<Rc<OwnedSession>>>;
 
 pub(super) fn sessions_for_pid(
@@ -90,7 +82,7 @@ pub(super) fn sessions_for_pid(
 pub(crate) struct LiveMutes {
     controls: RefCell<HashMap<usize, Rc<OwnedSession>>>,
     ordered: RefCell<Option<SessionSnapshot>>,
-    shutdown: Cell<Shutdown>,
+    ending: Cell<bool>,
 }
 
 impl LiveMutes {
@@ -99,7 +91,7 @@ impl LiveMutes {
     }
 
     pub(crate) fn ending(&self) -> bool {
-        self.shutdown.get() != Shutdown::Running
+        self.ending.get()
     }
 
     // COM 호출 중 종료 메시지가 와도 순회 중인 세션을 계속 쓸 수 있도록 참조를 따로 보관
@@ -284,11 +276,11 @@ impl LiveMutes {
     }
 
     pub(crate) fn end_session(&self) -> bool {
-        if self.shutdown.replace(Shutdown::Restoring) == Shutdown::Restoring {
+        // SetMute 도중 종료 알림이 다시 와도 음소거 해제는 한 번만 시작
+        if self.ending.replace(true) {
             return false;
         }
         self.release_all();
-        self.shutdown.set(Shutdown::Ended);
         true
     }
 

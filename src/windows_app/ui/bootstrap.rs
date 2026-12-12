@@ -221,11 +221,8 @@ pub(super) fn run_messages(state: &window_proc::WindowState, hwnd: HWND) -> Resu
         match unsafe { get_message(&mut msg) } {
             Ok(true) => {}
             done => {
-                if done.is_ok() {
-                    state.finish_session_end();
-                }
-                // 메시지 루프가 먼저 끝나도 창에 state 포인터가 남지 않도록 창부터 정리
-                state.destroy_without_quit(hwnd);
+                // 창이 state의 주소를 보관하므로 state가 해제되기 전에 창을 파괴해야 함
+                state.finish_message_loop(hwnd);
                 return done.map(|_| ());
             }
         }

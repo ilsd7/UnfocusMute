@@ -67,10 +67,24 @@ fn startup_cleanup_leaves_the_error_dialog_queue_open_and_running_destruction_qu
         assert_eq!(take_quit(), !discard);
     }
 
-    let window = state();
-    let hwnd = create(&window).unwrap();
-    assert!(window.start_dispatch());
-    unsafe { PostQuitMessage(0) };
-    super::super::bootstrap::run_messages(&window, hwnd).unwrap();
-    assert!(window.destroyed() && !take_quit());
+    for pending_logoff in [false, true] {
+        let window = state();
+        let hwnd = create(&window).unwrap();
+        assert!(window.start_dispatch());
+        {
+            let mut app = window.app.borrow_mut();
+            app.hwnd = hwnd;
+            app.runtime.config_reload_timer_ready = true;
+            // 로그오프가 확정되면 다른 처리가 앱 상태를 사용 중이어도 음소거부터 해제
+            unsafe { win32::send(hwnd, WM_ENDSESSION, usize::from(pending_logoff), 0) };
+            assert_eq!(window.live.ending(), pending_logoff);
+            assert_eq!(window.pending_end.get(), pending_logoff);
+            assert!(app.runtime.config_reload_timer_ready);
+        }
+        unsafe { PostQuitMessage(0) };
+        super::super::bootstrap::run_messages(&window, hwnd).unwrap();
+        assert!(window.live.ending() && !window.pending_end.get());
+        assert!(!window.app.borrow().runtime.config_reload_timer_ready);
+        assert!(window.destroyed() && !take_quit());
+    }
 }

@@ -255,7 +255,8 @@ fn unresolved_sessions_warn_only_for_live_targets_that_need_audio() {
 fn confirmation_releases_live_controls_and_late_scans_cannot_reacquire_them() {
     let (mut app, [a, b]) = playback_case([("A", false), ("B", true)]);
     app.scan(&[&a, &b], Mode::Background);
-    app.live.end_session();
+    assert!(app.live.end_session());
+    assert!(!app.live.end_session());
     assert!(!a.muted() && b.muted());
     app.scan(&[&a, &b], Mode::Background);
     assert!(!a.muted() && b.muted());
