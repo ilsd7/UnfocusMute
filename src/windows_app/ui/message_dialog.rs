@@ -2,18 +2,21 @@ mod layout;
 
 use super::constants::{
     ID_ISSUE_DIALOG_COPY, ID_ISSUE_DIALOG_DETAIL, ID_ISSUE_DIALOG_IGNORE, INFO_DIALOG_CLASS_NAME,
-    ISSUE_DIALOG_CLASS_NAME, SS_NOPREFIX_STYLE,
+    ISSUE_DIALOG_CLASS_NAME, SS_NOPREFIX_STYLE, SS_OWNERDRAW_STYLE,
 };
 use super::dialog::{
     Command, Dialog, DialogButtons, DialogClass, DialogCommand, DialogIcons, DialogSurface,
     run_dialog,
 };
+use super::drawing::TextPainter;
 use super::geometry::place_after;
 use super::theme::{
-    UI_FONT_POINTS, UiFont, apply_native_control_theme, resolve_theme, set_active_theme,
+    UI_FONT_POINTS, UiFont, apply_native_control_theme, px, resolve_theme, set_active_theme,
 };
-use super::win32::ControlParent;
-use super::win32::{WindowResources, set_rtl_reading, themed_control_color, window_frame_size};
+use super::win32::{
+    ControlParent, WindowResources, rtl_text_format, set_rtl_reading, themed_control_color,
+    window_frame_size,
+};
 use crate::config::ThemePreference;
 use crate::i18n::Language;
 use crate::windows_app::error::{Context, Result};
@@ -21,8 +24,8 @@ use crate::windows_app::error_message_box;
 use layout::{DETAIL_INSET, MessageKind, MessageLayout};
 use std::{borrow::Cow, cell::RefCell};
 use windows::Win32::Foundation::{HWND, LRESULT};
-use windows::Win32::Graphics::Gdi::HDC;
-use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETSEL};
+use windows::Win32::Graphics::Gdi::{DT_NOCLIP, DT_NOPREFIX, DT_WORDBREAK, HDC};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODT_STATIC};
 use windows::Win32::UI::WindowsAndMessaging::{IDCANCEL, WINDOW_STYLE, WM_COPY, WS_VSCROLL};
 
 const EDIT_STYLE: WINDOW_STYLE = WINDOW_STYLE(0x0004 | 0x0040 | 0x0800);
@@ -42,13 +45,18 @@ impl IssueDialogContent<'_> {
         self.explanation.filter(|text| !text.trim().is_empty())
     }
 
-    fn fallback_body(&self) -> String {
-        let detail = self
-            .detail
-            .as_deref()
-            .filter(|text| !text.trim().is_empty());
+    fn diagnostic(&self) -> Option<String> {
+        self.diagnostic_code
+            .map(|code| diagnostic_detail_text(code, self.detail.as_deref()))
+    }
+
+    pub(super) fn fallback_body(&self) -> String {
+        let diagnostic = self.diagnostic();
         let mut body = self.summary.to_owned();
-        for text in [self.explanation(), detail].into_iter().flatten() {
+        for text in [self.explanation(), diagnostic.as_deref()]
+            .into_iter()
+            .flatten()
+        {
             body.push_str("\n\n");
             body.push_str(text);
         }
@@ -96,10 +104,6 @@ impl DialogOwner {
         self.show(MessageKind::Info, &content).map(|_| ())
     }
 
-    pub(super) fn issue(self, content: &IssueDialogContent) -> Result<IssueDialogResult> {
-        self.show(MessageKind::Issue, content)
-    }
-
     fn show(self, kind: MessageKind, content: &IssueDialogContent) -> Result<IssueDialogResult> {
         let Self {
             hwnd: parent,
@@ -108,9 +112,7 @@ impl DialogOwner {
             theme: preference,
         } = self;
         set_active_theme(resolve_theme(preference));
-        let detail = content
-            .diagnostic_code
-            .map(|code| diagnostic_detail_text(code, content.detail.as_deref()));
+        let detail = content.diagnostic();
         let owner = (!parent.is_invalid()).then_some(parent);
         let area = owner.map_or_else(
             super::window_position::primary_work_area_rect,
@@ -167,7 +169,7 @@ impl DialogOwner {
     }
 
     pub(super) fn report(self, content: &IssueDialogContent) -> IssueDialogResult {
-        self.issue(content).unwrap_or_else(|_| {
+        self.show(MessageKind::Issue, content).unwrap_or_else(|_| {
             error_message_box(Some(self.hwnd), content.title, &content.fallback_body());
             IssueDialogResult::Acknowledged
         })
@@ -199,8 +201,13 @@ impl Dialog for MessageDialog<'_> {
     unsafe fn create_controls(&mut self, controls: ControlParent) -> Result<()> {
         let layout = &self.layout;
         let font = self.surface.font.handle();
-        let label = |text, bounds| {
-            let label = controls.label(text, SS_NOPREFIX_STYLE, bounds)?;
+        // 힌디어처럼 양쪽으로 획이 뻗는 글꼴도 줄바꿈 위치는 유지하고 그릴 영역만 넓힘
+        let label = |text, [x, y, w, h]: [i32; 4]| {
+            let label = controls.label(
+                text,
+                SS_OWNERDRAW_STYLE | SS_NOPREFIX_STYLE,
+                [x - 1, y, w + 2, h],
+            )?;
             set_rtl_reading(label, self.language.is_rtl());
             super::win32::set_font(label, font, true);
             Ok::<_, crate::windows_app::error::AppError>(label)
@@ -238,6 +245,31 @@ impl Dialog for MessageDialog<'_> {
         let id = draw.CtlID as i32;
         if self.kind == MessageKind::Issue && draw.hwndItem == self.surface.frame {
             Some(self.surface.draw_edit_frame(draw))
+        } else if draw.CtlType == ODT_STATIC {
+            let colors = &self.surface.theme.palette;
+            let summary = draw.hwndItem == self.summary;
+            let (text, [x, _, width, _]) = if summary {
+                (self.content.summary, self.layout.summary)
+            } else {
+                (self.content.explanation()?, self.layout.explanation)
+            };
+            let color = if summary && self.kind == MessageKind::Issue {
+                colors.status_muted
+            } else {
+                colors.text
+            };
+            let mut bounds = draw.rcItem;
+            bounds.left += px(x) - px(x - 1);
+            bounds.right = bounds.left + px(x + width) - px(x);
+            super::shapes::fill(draw.hDC, &draw.rcItem, colors.page);
+            TextPainter::new(draw.hDC, self.surface.font.handle()).text(
+                text,
+                bounds,
+                color,
+                DT_WORDBREAK | DT_NOPREFIX | DT_NOCLIP | rtl_text_format(self.language.is_rtl()),
+                None,
+            );
+            Some(true)
         } else {
             (id == self.kind.ok_id()
                 || (self.kind == MessageKind::Issue
@@ -270,17 +302,12 @@ impl Dialog for MessageDialog<'_> {
         Some(&mut self.surface)
     }
 
-    fn control_color(&self, dc: HDC, child: HWND, is_edit: bool) -> Option<LRESULT> {
+    fn control_color(&self, dc: HDC, child: HWND, _: bool) -> Option<LRESULT> {
         let colors = &self.surface.theme.palette;
         if self.kind == MessageKind::Issue && child == self.surface.edit {
             return themed_control_color(dc, colors.text, colors.input);
         }
-        let color = if self.kind == MessageKind::Issue && child == self.summary {
-            colors.status_muted
-        } else {
-            colors.text
-        };
-        (!is_edit).then(|| super::win32::static_label_color(dc, color, colors.page))
+        None
     }
 }
 

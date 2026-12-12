@@ -8,22 +8,10 @@ use crate::wide;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
-pub(crate) use ui::run;
+pub(crate) use ui::{run, show_startup_error};
 
 pub(super) fn module_instance() -> windows::core::Result<HINSTANCE> {
     unsafe { GetModuleHandleW(None) }.map(Into::into)
-}
-
-pub fn show_startup_error(message: &str) {
-    use crate::i18n::APP_TITLE;
-
-    if ui::show_startup_error(message).is_err() {
-        error_message_box(
-            None,
-            APP_TITLE,
-            &format!("{APP_TITLE} failed to start.\n\n{message}"),
-        );
-    }
 }
 
 fn error_message_box(owner: Option<HWND>, title: &str, body: &str) {

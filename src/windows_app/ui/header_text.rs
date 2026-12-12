@@ -7,7 +7,7 @@ use super::{
 use std::cell::Cell;
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::{
-    DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, HDC, HGDIOBJ,
+    DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOCLIP, HDC, HGDIOBJ,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -61,7 +61,9 @@ pub(super) fn paint(
 ) -> (i32, RECT) {
     let row_center = rect.top + rect.bottom - 1;
     let (alignment, target, visible) = match part {
-        HeaderPart::Status { show_text } => (DT_LEFT | DT_END_ELLIPSIS, row_center, show_text),
+        HeaderPart::Status { show_text } => {
+            (DT_LEFT | DT_END_ELLIPSIS | DT_NOCLIP, row_center, show_text)
+        }
         HeaderPart::SettingsLabel => (DT_LEFT, row_center, true),
         HeaderPart::SettingsIcon { center_twice } => (DT_CENTER, center_twice, true),
     };

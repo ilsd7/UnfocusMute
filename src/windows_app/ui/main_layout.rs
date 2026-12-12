@@ -292,14 +292,15 @@ fn fit_header_row(
     let settings_x = (row.right - settings_width).max(row.left);
     let text_x = row.left + scale(HEADER_TEXT_OFFSET);
     let available = (settings_x - scale(HEADER_ITEM_GAP) - text_x).max(1);
+    let issue_x = text_x - scale(HEADER_STATUS_HORIZONTAL_PADDING);
     let text_end = text_x
         + text_width
             .saturating_add(scale(HEADER_STATUS_HORIZONTAL_PADDING))
             .clamp(1, available);
     let bounds = |x, end| edges(x, row.top, end, row.bottom);
     HeaderRowLayout {
-        status: bounds(row.left, if has_issue { text_x } else { text_end }),
-        issue: bounds(text_x, text_end),
+        status: bounds(row.left, if has_issue { issue_x } else { text_end }),
+        issue: bounds(issue_x, text_end),
         settings: bounds(settings_x, row.right),
     }
 }
@@ -316,10 +317,14 @@ mod tests {
             for text_width in [0, 74, 111] {
                 let normal = fit_header_row(text_width, 112, false, scale);
                 let error = fit_header_row(text_width, 112, true, scale);
-                assert_eq!((error.status.right, error.issue.left), (start, start));
+                assert_eq!(error.status.right, error.issue.left);
                 assert_eq!(
-                    error.issue.right - start,
-                    text_width + scale(HEADER_STATUS_HORIZONTAL_PADDING)
+                    error.issue.left + scale(HEADER_STATUS_HORIZONTAL_PADDING),
+                    start
+                );
+                assert_eq!(
+                    error.issue.right - error.issue.left,
+                    text_width + 2 * scale(HEADER_STATUS_HORIZONTAL_PADDING)
                 );
                 assert_eq!(error.issue.right, normal.status.right);
                 assert_eq!(normal.settings, error.settings);

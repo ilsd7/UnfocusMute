@@ -130,6 +130,7 @@ impl AppWindow {
                 StatusIssue::AudioUnavailable | StatusIssue::AudioUpdateFailed,
             ) => {
                 message.code = "exit-restore-failed";
+                message.summary = self.strings.mute_restore_incomplete();
                 Some(self.strings.mute_restore_help())
             }
             (IssueContext::Exit, StatusIssue::ConfigInvalid | StatusIssue::ConfigLoadFailed) => {

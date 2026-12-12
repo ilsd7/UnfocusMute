@@ -114,9 +114,9 @@ macro_rules! status_issues {
 
 // 오류가 여러 개면 먼저 선언된 항목을 메인 창에 표시
 status_issues! {
-    AudioUnavailable => ("audio-unavailable", audio_unavailable),
+    AudioUnavailable => ("audio-unavailable", audio_unavailable, audio_unavailable_explanation),
     AudioUpdateFailed => ("audio-update-failed", audio_update_failed, audio_update_failed_explanation),
-    MuteRestoreIncomplete => ("mute-restore-incomplete", audio_update_failed, mute_restore_help),
+    MuteRestoreIncomplete => ("mute-restore-incomplete", mute_restore_incomplete, mute_restore_help),
     TimerSetupFailed => ("timer-setup-failed", timer_setup_failed, timer_setup_failed_explanation),
     ForegroundHookUnavailable => ("foreground-hook-unavailable", foreground_hook_failed, foreground_hook_failed_explanation),
     ConfigUnsupported => ("config-unsupported", config_unsupported, config_unsupported_explanation),

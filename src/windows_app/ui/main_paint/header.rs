@@ -40,15 +40,17 @@ impl AppWindow {
         shapes::fill(draw.hDC, &rect, background);
         let mut text = rect;
         let show_text = message || !issue_visible;
-        if !show_text {
-            // 오류 문구는 옆 버튼에 그리므로 그 버튼의 폭으로 아이콘 중심을 계산
-            if let Some(issue) = win32::client_rect(self.controls.issue_message) {
-                text.right = text.left + issue.right;
-            }
-        } else if !message {
-            text.left += px(HEADER_TEXT_OFFSET);
+        let padding = px(HEADER_STATUS_HORIZONTAL_PADDING);
+        // 오류 문구는 옆 버튼에 그리므로 그 버튼의 폭으로 아이콘 중심을 계산
+        if !show_text && let Some(issue) = win32::client_rect(self.controls.issue_message) {
+            text.right = text.left + issue.right;
         }
-        text.right -= px(HEADER_STATUS_HORIZONTAL_PADDING);
+        text.left += if issue_visible {
+            padding
+        } else {
+            px(HEADER_TEXT_OFFSET)
+        };
+        text.right -= padding;
         let text_colors = if issue_visible {
             link.unwrap_or(normal)
         } else {
@@ -65,7 +67,7 @@ impl AppWindow {
             HeaderPart::Status { show_text },
         );
         if !message {
-            let left = rect.left + px(HEADER_STATUS_HORIZONTAL_PADDING);
+            let left = rect.left + padding;
             let icon = RECT {
                 left,
                 right: left + px(HEADER_STATUS_ICON_WIDTH),

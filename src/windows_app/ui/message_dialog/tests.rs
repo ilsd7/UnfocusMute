@@ -64,21 +64,25 @@ fn diagnostic_without_raw_detail_is_still_copyable() {
 }
 
 #[test]
-fn issue_message_body_includes_detail_when_available() {
+fn fallback_uses_the_same_diagnostics_as_the_copy_button() {
     let mut content = IssueDialogContent {
         title: "Issue",
         summary: "Could not change mute state",
         explanation: Some("Monitoring continues."),
         detail: Some("SetMute failed".into()),
-        diagnostic_code: None,
+        diagnostic_code: Some("audio-update-failed"),
         allow_ignore: false,
     };
     assert_eq!(
         content.fallback_body(),
-        "Could not change mute state\n\nMonitoring continues.\n\nSetMute failed"
+        format!(
+            "Could not change mute state\n\nMonitoring continues.\n\n{}",
+            content.diagnostic().unwrap()
+        )
     );
+    content.diagnostic_code = None;
     content.explanation = Some("  ");
-    content.detail = Some("  ".into());
+    content.detail = None;
     assert_eq!(content.fallback_body(), "Could not change mute state");
 }
 

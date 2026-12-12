@@ -36,22 +36,26 @@ pub fn run() -> Result<()> {
     run_window()
 }
 
-pub(crate) fn show_startup_error(message: &str) -> Result<()> {
-    initialize_common_controls()?;
-    let instance = module_instance().context("get startup error module handle")?;
-    let resources = unsafe { WindowResources::load(instance) };
-    let owner = startup_dialog_owner(resources);
+pub(crate) fn show_startup_error(message: &str) {
+    let resources = initialize_common_controls()
+        .ok()
+        .and_then(|_| module_instance().ok())
+        .map(|instance| unsafe { WindowResources::load(instance) });
+    let owner = startup_dialog_owner(resources.unwrap_or_default());
     let strings = owner.language.strings();
-    owner
-        .issue(&IssueDialogContent {
-            title: APP_TITLE,
-            summary: strings.startup_error(),
-            explanation: Some(strings.startup_error_explanation()),
-            detail: Some(message.into()),
-            diagnostic_code: Some("startup-failed"),
-            allow_ignore: false,
-        })
-        .map(|_| ())
+    let content = IssueDialogContent {
+        title: APP_TITLE,
+        summary: strings.startup_error(),
+        explanation: Some(strings.startup_error_explanation()),
+        detail: Some(message.into()),
+        diagnostic_code: Some("startup-failed"),
+        allow_ignore: false,
+    };
+    if resources.is_some() {
+        owner.report(&content);
+    } else {
+        crate::windows_app::error_message_box(None, APP_TITLE, &content.fallback_body());
+    }
 }
 
 fn startup_dialog_owner(resources: super::win32::WindowResources) -> DialogOwner {
