@@ -1,107 +1,111 @@
+<img align="left" src="../assets/app-icon.png" width="160" height="160" alt="">
+
+<div>
+  <summary><h1>UnfocusMute</h1></summary>
+  <p>Silencia automaticamente os jogos e apps selecionados quando você muda de janela<br>
+  e reativa o som quando você volta para eles.</p>
+</div>
+
+<br clear="left">
+
 <div align="center">
-  <img src="../assets/app-icon.png" alt="Ícone do UnfocusMute" width="96" height="96">
-
-  <h1>UnfocusMute</h1>
-
-  <p><strong>App leve que fica na bandeja do sistema do Windows e silencia automaticamente jogos e apps selecionados quando perdem o foco.</strong></p>
-
   <p>
-    <a href="../README.md">English</a> · <a href="README_ko.md">한국어</a> · <a href="README_ja.md">日本語</a> · <a href="README_zh-CN.md">简体中文</a> · <a href="README_es.md">Español</a> · <a href="README_fr.md">Français</a> · Português · <a href="README_hi.md">हिन्दी</a> · <a href="README_ar.md">العربية</a>
+    <a href="../README.md"><img src="https://img.shields.io/badge/English-485665?style=flat" alt="English"></a>
+    <a href="README_ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-485665?style=flat" alt="한국어"></a>
+    <a href="README_ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-485665?style=flat" alt="日本語"></a>
+    <a href="README_zh-CN.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-485665?style=flat" alt="简体中文"></a>
+    <a href="README_es.md"><img src="https://img.shields.io/badge/Espa%C3%B1ol-485665?style=flat" alt="Español"></a>
+    <a href="README_fr.md"><img src="https://img.shields.io/badge/Fran%C3%A7ais-485665?style=flat" alt="Français"></a>
+    <a href="README_pt.md"><img src="https://img.shields.io/badge/Portugu%C3%AAs-2563a1?style=flat" alt="Português"></a>
+    <a href="README_hi.md"><img src="https://img.shields.io/badge/Hindi-485665?style=flat" alt="Hindi"></a>
+    <a href="README_ar.md"><img src="https://img.shields.io/badge/Arabic-485665?style=flat" alt="Arabic"></a>
+  </p>
+  <p>
+    <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="Baixar UnfocusMute-windows-x64.zip"><img src="https://img.shields.io/github/downloads/ilsd7/UnfocusMute/UnfocusMute-windows-x64.zip?style=flat&amp;color=238636&amp;label=Downloads&amp;displayAssetName=false" alt="Baixar o ZIP mais recente para Windows x64"></a>
+    <a href="https://github.com/ilsd7/UnfocusMute/releases/latest"><img src="https://img.shields.io/github/v/release/ilsd7/UnfocusMute?style=flat&amp;label=Release&amp;color=0078D4" alt="Versão mais recente"></a>
+    <a href="../LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-7851a9?style=flat" alt="Licença Apache-2.0"></a>
   </p>
 
+  <br>
+  <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <a href="https://github.com/ilsd7/UnfocusMute/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ilsd7/UnfocusMute/ci.yml?branch=main&style=flat-square&label=Build&logo=githubactions&logoColor=white" alt="Build status"></a>
-    &nbsp;
-    <img src="https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11">
-    &nbsp;
-    <a href="../LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square" alt="Apache-2.0 license"></a>
-  </p>
-
-  <p>Totalmente local &nbsp;·&nbsp; Sem acesso à rede &nbsp;·&nbsp; Sem telemetria &nbsp;·&nbsp; Não requer instalação</p>
-
-  <p>
-    <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip">Baixar</a>
-    · <a href="#uso">Uso</a>
-    · <a href="#segurança-e-privacidade">Privacidade</a>
-    · <a href="../LICENSE">Apache-2.0</a>
+    <img src="images/screenshot_pt.png" width="600" alt="Janela principal do UnfocusMute">
   </p>
 </div>
 
 ---
 
-UnfocusMute é um app pequeno e leve que fica na bandeja do sistema do Windows, silencia automaticamente jogos e apps selecionados quando ficam em segundo plano e reativa o som quando voltam ao primeiro plano.
+<br>
 
-Se um jogo não tiver a opção de silenciar o som em segundo plano, você pode deixá-lo aberto e usar `Alt`+`Tab` para trabalhar em outra janela sem ouvir o jogo. O recurso também funciona com navegadores e reprodutores de mídia. Os apps que você silenciou manualmente continuam silenciados.
+## O que é o UnfocusMute?
 
-O executável nativo, escrito em Rust, ocupa cerca de 600 KB.
+O UnfocusMute é um app leve que fica na bandeja do sistema do Windows. Ele silencia automaticamente os jogos e apps que você escolher quando vão para segundo plano e reativa o som quando voltam ao primeiro plano.
 
-<p align="center">
-  <img src="../assets/screenshot_pt.png" width="600" alt="Janela principal do UnfocusMute">
-</p>
+O recurso é especialmente útil quando um jogo não tem opção de silenciar o som em segundo plano e você quer deixá-lo aberto enquanto usa `Alt`+`Tab` para fazer outra coisa. Você também pode usá-lo com qualquer outro app, inclusive o navegador.
 
----
+O UnfocusMute é um app nativo do Windows escrito em Rust. O executável tem cerca de 700 KB. Você pode abri-lo diretamente, sem instalar o app ou um ambiente de execução adicional.
 
-## Baixar e executar
+<br>
 
-A versão x64 funciona no Windows 10 a partir da versão 1703 e no Windows 11.
+## Download
 
-| Pacote mais recente |
-| --- |
-| [UnfocusMute-windows-x64.zip](https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip) |
-| [Arquivo de verificação SHA-256](https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip.sha256) · [Notas da versão](https://github.com/ilsd7/UnfocusMute/releases/latest) |
+Compatível com Windows 10 (versão 1703 ou posterior) e Windows 11.
 
-Depois de extrair o ZIP, mova a pasta `UnfocusMute-windows-x64` para o local de sua preferência e execute `UnfocusMute-v<version>.exe`. Não é necessário instalar o app nem ter um runtime adicional ou ferramentas de desenvolvimento.
+<a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="Baixar UnfocusMute-windows-x64.zip"><img src="images/download-windows-x64-pt.svg" alt="Baixar para Windows (x64)"></a>
 
-> **Observação:** Por questões de custo, o UnfocusMute é distribuído sem assinatura de código do Windows. Por isso, na primeira execução, pode aparecer um aviso do Windows SmartScreen ou de "editor desconhecido". Para verificar por conta própria a origem e a integridade do arquivo, consulte [Transparência e verificação dos arquivos de distribuição](#transparência-e-verificação-dos-arquivos-de-distribuição).
+Descompacte o arquivo ZIP que você baixou e mova a pasta `UnfocusMute-windows-x64` para onde quiser guardá-la.<br>
+Depois, execute o arquivo `.exe` dessa pasta (por exemplo, `UnfocusMute-v2.0.0.exe`).
+
+> **Observação:** Como a assinatura de código tem um custo alto, o executável do Windows é distribuído sem assinatura. Por isso, na primeira execução, pode aparecer um aviso do SmartScreen ou de “editor desconhecido”. Para verificar a origem e a integridade do arquivo, consulte [Transparência e verificação dos arquivos de distribuição](#transparência-e-verificação-dos-arquivos-de-distribuição).
 
 <br>
 
 ## Uso
 
-1. Abra o UnfocusMute. Na primeira execução, escolha o idioma e as opções de inicialização e clique em `Começar`.
-2. Abra o jogo ou app que deseja registrar e reproduza algum som para que ele apareça na lista.
-3. Volte ao UnfocusMute, selecione o app e clique em `Registrar`.
-4. Mude de janela com `Alt`+`Tab`. O som do app deve parar e voltar quando você retornar a ele.
+1. Abra o UnfocusMute.
+2. Abra o jogo ou app que deseja registrar e reproduza algum som para que ele apareça na lista `Áudio detectado`.
+3. Volte ao UnfocusMute, selecione o app na lista ou digite o nome do arquivo e clique em `Registrar`.
 
-> **O app não aparece na lista?** Clique em `Todos os processos` ou digite diretamente o nome exato do executável.
+Pronto!
 
-### Encontrar o nome do executável
+> **O app não aparece na lista?** Mude de `Áudio detectado` para `Todos os apps` para ver todos os apps em execução.<br>
+> Se não souber o nome do arquivo, [veja como encontrá-lo](#encontrar-o-nome-do-arquivo-do-app).
+
+### Encontrar o nome do arquivo do app
 
 1. Abra o jogo ou app que você quer registrar e depois abra o Gerenciador de Tarefas do Windows.
 2. Em `Processos`, ordene a lista pelo uso de `CPU`, do maior para o menor, depois clique com o botão direito no app e selecione `Propriedades`.
-3. Confira o nome do executável na janela de propriedades, incluindo a extensão, e registre o app no UnfocusMute.
+3. Na janela de propriedades, confira o nome do arquivo com a extensão, como `game.exe`.
 
-### Ações comuns
+### Dicas
 
-- Clique com o botão direito em um app da lista para pausar ou retomar o monitoramento dele ou removê-lo da lista.
-- Se for difícil reconhecer um app pelo nome do arquivo, use `Editar nota` para exibir uma descrição acima do nome na lista.
-- Clique no status `Monitorando`, na parte superior, para pausar ou retomar todo o monitoramento.
-- Em `Configurações`, você pode alterar a inicialização automática e o comportamento ao fechar a janela.
-- Por padrão, o UnfocusMute continua funcionando na bandeja do sistema quando você fecha a janela. Para sair completamente, clique com o botão direito no ícone da bandeja e selecione `Sair`.
-
-<br>
-
-## Comportamentos importantes
-
-**Registro por PID:** O registro pelo nome do executável inclui todas as sessões de áudio dos processos com esse nome. Para silenciar só uma das instâncias abertas, registre apenas o PID dela em `Ver por PID`. Se o PID tiver várias sessões de áudio, todas serão silenciadas juntas. Se o PID mudar ao reiniciar o app, registre o novo PID.
-
-No Windows, a sessão de áudio e a janela em primeiro plano podem ter PIDs diferentes. Por isso, nem sempre é possível identificar a janela que está reproduzindo o som apenas pelo PID. O UnfocusMute reativa o som quando você muda para qualquer janela com o mesmo nome de executável. Não é possível manter uma instância silenciada enquanto você usa outra janela desse executável. Ao trabalhar em outro app, você pode silenciar só o PID registrado e continuar ouvindo as outras instâncias.
-
-**Compatibilidade com sistemas antitrapaça:** O UnfocusMute consulta o Windows para identificar a janela em primeiro plano e usa o CoreAudio para controlar o som. Como funciona fora do jogo, esperamos que seja compatível com a maioria dos sistemas antitrapaça, mas não podemos garantir isso para todos os jogos.
+- Se for difícil distinguir os apps só pelo nome do arquivo, adicione sua própria nota! Na lista de apps registrados, você pode clicar duas vezes no app desejado ou clicar nele com o botão direito e escolher `Editar nota`.
+- Você pode navegar pelo app sem o mouse com `Tab`, as teclas de seta e `Enter`.
+- Você pode arrastar os apps registrados para mudar a ordem da lista. Pelo teclado, é possível mover o app selecionado uma posição para cima ou para baixo com `Ctrl+↑` ou `Ctrl+↓`.
+- Segure `Ctrl` e clique nos apps para selecioná-los um a um. Para selecionar vários em sequência, clique no primeiro e depois no último enquanto segura `Shift`.
+- Se você silenciar um app manualmente, o UnfocusMute o manterá silenciado. Quando o `Mixer de volume` do Windows mostrar as sessões de áudio de um app separadamente, você pode pausar o monitoramento, silenciar as sessões que não quer ouvir e retomar o monitoramento.
 
 <br>
 
 ## Solução de problemas
 
-- **O app está sem som:** Se o UnfocusMute fechar inesperadamente, o app pode continuar silenciado. Abra o `Mixer de volume` do Windows e reative o som desse app.
-- **O app não aparece na lista:** Reproduza algum som no app e abra a lista novamente. Se ele ainda não aparecer, [procure o nome do executável](#encontrar-o-nome-do-executável).
-- **O app não é silenciado:** Verifique se o status na parte superior é `Monitorando` e se o app registrado não está `Pausado`. O recurso também pode não funcionar se um driver, uma configuração de permissão ou um programa de segurança limitar o acesso às sessões de áudio do Windows.
-- **O registro por PID não funciona como esperado:** Confira o [comportamento do registro por PID](#comportamentos-importantes).
-- **O status muda para `Atenção`:** Clique em `Detalhes`, ao lado do indicador de status, para ver o erro.
+**O app está sem som:** Se o UnfocusMute fechar inesperadamente, o app pode continuar silenciado. Abra o `Mixer de volume` do Windows e reative o som desse app.
+
+**Se aparecer uma mensagem de erro na parte superior da janela principal**, clique nela para ver a explicação e os dados de diagnóstico.
 
 Se o problema continuar, [abra uma issue no GitHub](https://github.com/ilsd7/UnfocusMute/issues/new/choose).
 
-Se você suspeitar de uma vulnerabilidade de segurança, não publique detalhes em uma issue pública. Use o canal de relato privado e consulte [SECURITY.md](../SECURITY.md) para mais informações.
+Se você suspeitar de uma vulnerabilidade de segurança, não publique os detalhes em uma issue pública. Siga as instruções em [SECURITY.md](../SECURITY.md) para relatá-la em privado.
+
+<br>
+
+## Vale saber
+
+**Compatibilidade com sistemas antitrapaça:** O UnfocusMute consulta o Windows para identificar a janela em primeiro plano e usa o Core Audio para controlar o som. Como funciona fora do jogo, esperamos que seja compatível com a maioria dos sistemas antitrapaça, mas não podemos garantir isso para todos os jogos.
+
+**Registro por PID:** Por padrão, o registro vale para todos os processos com o mesmo nome de arquivo. Para silenciar apenas um deles, marque `PID` e selecione o processo na lista. Se o PID mudar ao reiniciar o app, será preciso registrar o novo PID.
+
+No Windows, a sessão de áudio e a janela em primeiro plano podem ter PIDs diferentes. Por isso, nem sempre é possível identificar a janela que está reproduzindo o som apenas pelo PID. Se você mudar para a janela de outro processo com o mesmo nome de arquivo, o UnfocusMute entende que você voltou ao app registrado e reativa o som. Não é possível manter uma instância silenciada enquanto você usa outra janela desse executável. Ao trabalhar em outro app, você pode silenciar só o PID registrado e continuar ouvindo as outras instâncias.
 
 <br>
 
@@ -109,7 +113,7 @@ Se você suspeitar de uma vulnerabilidade de segurança, não publique detalhes 
 
 Se precisar verificar ou fazer backup do arquivo de configuração diretamente, clique em `Abrir pasta de configurações` em Configurações. O Explorador de Arquivos abre a pasta `%APPDATA%\UnfocusMute`, onde as configurações são salvas.
 
-Você também pode editar o `config.json` diretamente. Se o formato estiver inválido e não puder ser lido, o UnfocusMute salva uma cópia do arquivo original como `config.invalid-<timestamp>.json` e cria um novo com base nos valores padrão ou nas configurações atuais do app.
+Você também pode editar o `config.json` diretamente. Quando o UnfocusMute recupera automaticamente um arquivo de configuração danificado, ele salva uma cópia do original como `config.invalid-<timestamp>.json` e cria um novo arquivo com as configurações em uso ou os valores padrão.
 
 <br>
 
@@ -117,42 +121,44 @@ Você também pode editar o `config.json` diretamente. Se o formato estiver inv�
 
 O UnfocusMute é totalmente local. Funciona normalmente mesmo sem conexão com a internet e não exige permissões de administrador. Também não faz solicitações de rede automáticas, não usa telemetria, não envia relatórios de falha, não registra logs remotamente nem coleta dados.
 
-Como exceção, o repositório GitHub deste projeto só é aberto no navegador padrão quando você clica no botão `Repositório GitHub` em Configurações.
+A detecção de sessões de áudio e o controle de silenciamento usam apenas as APIs Core Audio do Windows. O UnfocusMute não injeta código nos apps monitorados, não lê a memória deles nem intercepta os dados de entrada que eles recebem.
 
-A detecção de sessões de áudio e o controle de silenciamento usam apenas as APIs CoreAudio do Windows. O UnfocusMute não injeta código nos processos de destino, não lê a memória deles nem intercepta entrada do usuário.
-
-### Informações salvas
+<details>
+<summary><strong>Informações salvas</strong></summary>
 
 O UnfocusMute salva apenas as configurações necessárias para funcionar em `%APPDATA%\UnfocusMute\config.json`.
 
-- Nomes de processos registrados
+- Nomes dos processos registrados e ordem em que aparecem na lista
 - PIDs registrados diretamente
 - Quais apps registrados foram silenciados pelo UnfocusMute
 - Notas que você escrever
 - Idioma e configurações escolhidos
 - Posição e tamanho da janela
 
-Essas informações não são enviadas para nenhum lugar.
-
 Se você ativar o início automático ao fazer login no Windows, o caminho do executável atual também será salvo no valor `UnfocusMute` em `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
 
-### Informações que não são salvas
+O UnfocusMute salva apenas as informações acima e não as envia para fora do dispositivo.
 
-O UnfocusMute não salva histórico de uso, logs de atividade, logs de erro, dados de áudio, títulos de janelas, teclas digitadas nem qualquer informação que não esteja listada acima em "Informações salvas".
+</details>
 
-### Remover completamente o UnfocusMute
+<details>
+<summary><strong>Remover completamente o UnfocusMute</strong></summary>
 
 1. Se você ativou `Iniciar automaticamente ao fazer login no Windows`, desative essa opção primeiro em `Configurações`.
 2. Clique com o botão direito no ícone da bandeja e selecione `Sair`.
 3. Exclua as pastas `UnfocusMute-windows-x64` e `%APPDATA%\UnfocusMute`.
 
-Se você já tiver excluído o executável e não puder desativar a inicialização automática, exclua o valor `UnfocusMute` em `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
+Se você já tiver excluído o executável e não puder desativar o início automático, exclua o valor `UnfocusMute` em `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
+
+</details>
 
 <br>
 
 ## Transparência e verificação dos arquivos de distribuição
 
-O UnfocusMute foi projetado para ser usado com segurança em ambientes comuns, portanto a maioria dos usuários não precisa seguir as etapas de verificação abaixo. Se você não quiser depender apenas da confiança no desenvolvedor ou der especial importância à segurança da cadeia de fornecimento de software, poderá usar este procedimento público para verificar a origem e a integridade dos arquivos baixados.
+O UnfocusMute foi projetado para ser usado com segurança em ambientes comuns, portanto a maioria dos usuários não precisa seguir as etapas de verificação abaixo.
+
+Mas, se você preferir não depender apenas da confiança no desenvolvedor ou der especial importância à segurança da cadeia de suprimentos de software, poderá usar este procedimento público para verificar a origem e a integridade dos arquivos baixados.
 
 ### Por que uma verificação separada é necessária
 
@@ -160,27 +166,34 @@ Mesmo que você revise o código-fonte do repositório e conclua que ele é segu
 
 A comparação de hashes SHA-256 confirma se um arquivo baixado corresponde à soma de verificação publicada, mas não comprova qual código-fonte e qual ambiente de compilação o produziram.
 
-Para tratar esses riscos da cadeia de fornecimento com transparência, o UnfocusMute publica um método que permite verificar diretamente se um arquivo de uma versão publicada no GitHub é um artefato oficial gerado pelo GitHub Actions a partir do commit indicado pela tag dessa versão.
+Para tratar esses riscos da cadeia de suprimentos com transparência, o UnfocusMute publica um método que permite verificar diretamente se um arquivo de uma versão publicada no GitHub é um artefato oficial gerado pelo GitHub Actions a partir do commit indicado pela tag dessa versão.
 
 <details>
-<summary>Mostrar as etapas de verificação</summary>
+<summary><strong>Mostrar as etapas de verificação</strong></summary>
 
-Instale o [GitHub CLI](https://cli.github.com/) e abra o PowerShell na pasta onde você baixou o ZIP. Se também quiser comparar as somas de verificação, salve nessa pasta o arquivo `.sha256` da mesma versão. Substitua o valor de `$version` pela tag da versão que deseja verificar e execute os comandos abaixo.
+### Verificar a origem da compilação
+
+Use o arquivo `UnfocusMute-windows-x64.zip` tal como foi baixado da página da versão. [Instale o GitHub CLI](https://cli.github.com/) e abra o PowerShell na pasta onde você salvou o arquivo. Se o GitHub CLI pedir que você faça login, execute `gh auth login`.
+
+Substitua `vX.Y.Z` pela tag indicada na página da versão e execute os comandos abaixo. O GitHub CLI busca no GitHub o registro de compilação assinado do pacote (atestação de proveniência SLSA).
 
 ```powershell
-$version = "v1.5.0"
+$version = "vX.Y.Z"
 $sourceRef = "refs/tags/$version"
 $workflow = "ilsd7/UnfocusMute/.github/workflows/release.yml"
 
 gh attestation verify .\UnfocusMute-windows-x64.zip `
   -R ilsd7/UnfocusMute `
   --source-ref $sourceRef `
-  --signer-workflow $workflow
+  --signer-workflow $workflow `
+  --deny-self-hosted-runners
 ```
 
-Esse comando acessa o serviço de atestação do GitHub e verifica se o SHA-256 do ZIP local corresponde ao valor registrado na procedência da compilação assinada pelo GitHub Actions.
+O GitHub CLI compara o hash SHA-256 do arquivo com o valor registrado e verifica se o fluxo de publicação da tag selecionada assinou a atestação em um executor hospedado pelo GitHub. Se a verificação for bem-sucedida, você tem o pacote oficial que o GitHub Actions gerou a partir do código-fonte público dessa versão. Se você confia nesse código e no processo de compilação, pode usar o pacote com tranquilidade.
 
-Você também pode comparar o ZIP com o hash SHA-256 publicado na versão.
+### Comparar a soma de verificação (opcional)
+
+Na mesma página da versão, baixe também `UnfocusMute-windows-x64.zip.sha256` e salve-o na pasta do arquivo ZIP. Os comandos abaixo comparam o hash SHA-256 do arquivo compactado com o valor indicado no arquivo de verificação.
 
 ```powershell
 $expectedHash = ((Get-Content .\UnfocusMute-windows-x64.zip.sha256 -TotalCount 1) -split '\s+')[0]
@@ -193,22 +206,18 @@ if ($actualHash -ne $expectedHash) {
 "SHA-256 verificado: $actualHash"
 ```
 
-Uma verificação bem-sucedida confirma que o ZIP baixado foi gerado pelo workflow indicado do GitHub Actions para a tag de versão especificada e corresponde ao hash registrado em sua atestação.
-
-Isso não prova que o código-fonte em si é seguro, que todo o ambiente do GitHub está íntegro ou que a compilação possa ser reproduzida byte por byte em outro computador.
-
 </details>
 
 <br>
 
 ## Compilar a partir do código-fonte
 
-O alvo recomendado para as versões publicadas é `x86_64-pc-windows-msvc`.
+O alvo recomendado para as versões publicadas é `x86_64-pc-windows-msvc`. Execute os comandos abaixo no PowerShell 7 a partir da raiz do repositório.
 
 Ferramentas necessárias:
 
-- Rust stable
-- Visual Studio Build Tools 2022 ou Visual Studio 2022
+- Rust
+- Visual Studio Build Tools 2022 ou Visual Studio 2022 com as ferramentas de compilação C++ do MSVC para x64/x86
 - Windows 10/11 SDK
 
 Você também precisa do `cargo-about` para atualizar o `THIRD_PARTY_NOTICES.md`.
@@ -216,12 +225,11 @@ Você também precisa do `cargo-about` para atualizar o `THIRD_PARTY_NOTICES.md`
 <details>
 <summary>Mostrar comandos de compilação e empacotamento</summary>
 
+Se você usa rustup e ainda não instalou o alvo x64 MSVC, execute `rustup target add x86_64-pc-windows-msvc`.
+
 ```powershell
-rustup target add x86_64-pc-windows-msvc
 cargo build --release --target x86_64-pc-windows-msvc --locked
 ```
-
-As compilações de release são configuradas para reduzir o tamanho do binário. O perfil de release em `Cargo.toml` remove símbolos, ativa LTO, usa uma única unidade de geração de código (codegen unit), define `panic = "abort"` e otimiza para tamanho.
 
 Executável:
 
@@ -229,19 +237,19 @@ Executável:
 target\x86_64-pc-windows-msvc\release\unfocusmute.exe
 ```
 
-ZIP de distribuição:
+Pacote de distribuição:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
+
+O resultado é criado em `dist\UnfocusMute-windows-x64.zip`, com um arquivo de verificação SHA-256 em `dist\UnfocusMute-windows-x64.zip.sha256`. O arquivo compactado inclui o executável com versão (`UnfocusMute-v<version>.exe`), `LICENSE` e `THIRD_PARTY_NOTICES.md`.
 
 Quando precisar atualizar os avisos de licenças de terceiros:
 
 ```powershell
 cargo about generate about.hbs -c about.toml --locked --offline -o THIRD_PARTY_NOTICES.md
 ```
-
-O resultado é criado em `dist\UnfocusMute-windows-x64.zip`, com um arquivo de verificação SHA-256 em `dist\UnfocusMute-windows-x64.zip.sha256`. O ZIP inclui o executável com versão (`UnfocusMute-v<version>.exe`), `LICENSE` e `THIRD_PARTY_NOTICES.md`.
 
 </details>
 
