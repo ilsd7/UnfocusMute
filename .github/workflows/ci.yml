@@ -2,22 +2,37 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
+    inputs:
+      linux_only:
+        description: Run only the Linux core checks
+        type: boolean
+        default: false
+      release_build:
+        description: Run the Windows audit and package checks for a tagged release
+        type: boolean
+        default: false
+    outputs:
+      artifact-id:
+        value: ${{ jobs.windows.outputs.artifact-id }}
 
 permissions:
   contents: read
 
 jobs:
   audit:
+    if: ${{ !inputs.linux_only && !inputs.release_build }}
     name: Cargo audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo install cargo-audit --locked
+      - run: rustup toolchain install --no-self-update
+      - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit
 
   linux:
@@ -25,32 +40,57 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: rustup toolchain install --no-self-update
+      - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   windows:
-    name: Windows app checks
+    if: ${{ !inputs.linux_only }}
+    name: ${{ inputs.release_build && 'Build Windows release package' || 'Windows app checks' }}
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      VSCMD_SKIP_SENDTELEMETRY: "1"
+    outputs:
+      artifact-id: ${{ steps.upload-release.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
+      - run: rustup toolchain install --no-self-update
+      - run: rustup component add rustfmt clippy
+      - run: rustup target add x86_64-pc-windows-msvc
+      - if: ${{ inputs.release_build }}
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - if: ${{ inputs.release_build }}
+        run: cargo audit
       - run: cargo fmt --check
       - run: cargo test --locked --target x86_64-pc-windows-msvc
       - run: cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
       - name: Build and validate Windows package
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
-      - uses: actions/upload-artifact@v7.0.1
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - if: ${{ !inputs.release_build }}
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: UnfocusMute-windows-x64
           path: |
             dist/UnfocusMute-windows-x64.zip
             dist/UnfocusMute-windows-x64.zip.sha256
           if-no-files-found: error
+      - if: ${{ inputs.release_build }}
+        name: Pass release files to the signing job
+        id: upload-release
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-release-${{ github.run_attempt }}
+          path: |
+            dist/UnfocusMute-windows-x64.zip
+            dist/UnfocusMute-windows-x64.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
