@@ -456,7 +456,7 @@ Used by:
 - serde 1.0.229
 - serde_core 1.0.229
 - serde_derive 1.0.229
-- serde_json 1.0.154
+- serde_json 1.0.157
 - syn 2.0.119
 - syn 3.0.10
 - unicode-ident 1.0.27
