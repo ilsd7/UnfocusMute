@@ -1,14 +1,10 @@
+use super::prelude::*;
 use super::{
     drawing::{SINGLE_LINE, TextPainter, text_ink_center_twice, visible_ink},
-    geometry::edges,
     memory_bitmap::MemoryBitmap,
     theme::UiFont,
 };
 use std::cell::Cell;
-use windows::Win32::Foundation::{COLORREF, RECT};
-use windows::Win32::Graphics::Gdi::{
-    DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOCLIP, HDC, HGDIOBJ,
-};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Label {
@@ -149,7 +145,6 @@ impl Label {
 mod tests {
     use super::*;
     use crate::windows_app::ui::{theme::px, win32::SelectedGdiObject};
-    use windows::Win32::{Foundation::SIZE, Graphics::Gdi::GetTextExtentPoint32W};
 
     #[test]
     fn icon_anchor_matches_the_painted_capital_or_uncased_label() {

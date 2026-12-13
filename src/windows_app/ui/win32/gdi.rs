@@ -1,31 +1,22 @@
+use super::super::prelude::*;
 use super::{rtl_text_format, with_utf16};
-use crate::windows_app::ui::{
-    geometry::{edges, rect_size},
-    theme::{logical_px_covering, px},
-};
-use windows::Win32::Foundation::{COLORREF, HWND, RECT};
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateCompatibleDC, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_NOPREFIX, DT_SINGLELINE,
-    DT_WORDBREAK, DeleteDC, DrawTextW, EndPaint, GetDC, GetTextMetricsW, GetWindowDC, HDC, HGDIOBJ,
-    PAINTSTRUCT, ReleaseDC, RestoreDC, SaveDC, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW,
-    TRANSPARENT,
-};
+use crate::windows_app::ui::theme::logical_px_covering;
 
-pub(crate) struct DeviceContext {
+pub(in super::super) struct DeviceContext {
     owner: Option<HWND>,
     dc: HDC,
 }
 
 impl DeviceContext {
-    pub(crate) fn client(hwnd: HWND) -> Option<Self> {
+    pub(in super::super) fn client(hwnd: HWND) -> Option<Self> {
         Self::from_handle(unsafe { GetDC(Some(hwnd)) }, Some(hwnd))
     }
 
-    pub(crate) fn window(hwnd: HWND) -> Option<Self> {
+    pub(in super::super) fn window(hwnd: HWND) -> Option<Self> {
         Self::from_handle(unsafe { GetWindowDC(Some(hwnd)) }, Some(hwnd))
     }
 
-    pub(crate) fn compatible(destination: HDC) -> Option<Self> {
+    pub(in super::super) fn compatible(destination: HDC) -> Option<Self> {
         Self::from_handle(unsafe { CreateCompatibleDC(Some(destination)) }, None)
     }
 
@@ -33,7 +24,7 @@ impl DeviceContext {
         (!dc.0.is_null()).then(|| Self { owner, dc })
     }
 
-    pub(crate) fn handle(&self) -> HDC {
+    pub(in super::super) fn handle(&self) -> HDC {
         self.dc
     }
 }
@@ -50,7 +41,7 @@ impl Drop for DeviceContext {
     }
 }
 
-pub(crate) fn with_saved_dc(dc: HDC, draw: impl FnOnce()) -> bool {
+pub(in super::super) fn with_saved_dc(dc: HDC, draw: impl FnOnce()) -> bool {
     let saved = unsafe { SaveDC(dc) };
     if saved == 0 {
         return false;
@@ -62,20 +53,20 @@ pub(crate) fn with_saved_dc(dc: HDC, draw: impl FnOnce()) -> bool {
     true
 }
 
-pub(crate) struct SelectedGdiObject {
+pub(in super::super) struct SelectedGdiObject {
     hdc: HDC,
     previous: HGDIOBJ,
 }
 
 impl SelectedGdiObject {
-    pub(crate) fn select(hdc: HDC, object: HGDIOBJ) -> Self {
+    pub(in super::super) fn select(hdc: HDC, object: HGDIOBJ) -> Self {
         Self {
             hdc,
             previous: unsafe { SelectObject(hdc, object) },
         }
     }
 
-    pub(crate) fn try_select(hdc: HDC, object: HGDIOBJ) -> Option<Self> {
+    pub(in super::super) fn try_select(hdc: HDC, object: HGDIOBJ) -> Option<Self> {
         let selection = Self::select(hdc, object);
         (!selection.previous.0.is_null()).then_some(selection)
     }
@@ -92,10 +83,10 @@ impl Drop for SelectedGdiObject {
 }
 
 /// DC를 반환하기 전에 원래 글꼴이 복원되도록 선택 가드를 앞에 둠
-pub(crate) struct TextMeasure(Option<(SelectedGdiObject, DeviceContext)>);
+pub(in super::super) struct TextMeasure(Option<(SelectedGdiObject, DeviceContext)>);
 
 impl TextMeasure {
-    pub(crate) fn new(hwnd: HWND, font: HGDIOBJ) -> Self {
+    pub(in super::super) fn new(hwnd: HWND, font: HGDIOBJ) -> Self {
         Self(
             DeviceContext::client(hwnd)
                 .map(|dc| (SelectedGdiObject::select(dc.handle(), font), dc)),
@@ -106,7 +97,7 @@ impl TextMeasure {
         self.0.as_ref().map(|(_, dc)| dc.handle())
     }
 
-    pub(crate) fn width(&self, text: &str) -> i32 {
+    pub(in super::super) fn width(&self, text: &str) -> i32 {
         self.width_px(text, None)
             .map(logical_px_covering)
             .unwrap_or_else(|| text.chars().count() as i32 * 8)
@@ -122,7 +113,7 @@ impl TextMeasure {
         })
     }
 
-    pub(crate) fn wrapped_height_px(&self, text: &str, width_px: i32, rtl: bool) -> i32 {
+    pub(in super::super) fn wrapped_height_px(&self, text: &str, width_px: i32, rtl: bool) -> i32 {
         let Some(dc) = self.dc().filter(|_| !text.is_empty()) else {
             return 0;
         };
@@ -138,15 +129,19 @@ impl TextMeasure {
     }
 }
 
-pub(crate) fn measure_text_width(hwnd: HWND, font: HGDIOBJ, text: &str) -> i32 {
+pub(in super::super) fn measure_text_width(hwnd: HWND, font: HGDIOBJ, text: &str) -> i32 {
     TextMeasure::new(hwnd, font).width(text)
 }
 
-pub(crate) fn font_text_height(hwnd: HWND, font: HGDIOBJ) -> Option<i32> {
+pub(in super::super) fn font_text_height(hwnd: HWND, font: HGDIOBJ) -> Option<i32> {
     selected_font_height(TextMeasure::new(hwnd, font).dc()?)
 }
 
-pub(crate) fn measure_menu_text(hwnd: HWND, font: HGDIOBJ, text: &mut [u16]) -> (i32, Option<i32>) {
+pub(in super::super) fn measure_menu_text(
+    hwnd: HWND,
+    font: HGDIOBJ,
+    text: &mut [u16],
+) -> (i32, Option<i32>) {
     let fallback = text.len() as i32 * 8;
     let measure = TextMeasure::new(hwnd, font);
     let Some(dc) = measure.dc() else {
@@ -160,12 +155,12 @@ fn selected_font_height(dc: HDC) -> Option<i32> {
     text_metrics(dc).map(|metrics| metrics.tmHeight.max(1))
 }
 
-pub(crate) fn text_metrics(dc: HDC) -> Option<TEXTMETRICW> {
+pub(in super::super) fn text_metrics(dc: HDC) -> Option<TEXTMETRICW> {
     let mut metrics = TEXTMETRICW::default();
     unsafe { GetTextMetricsW(dc, &mut metrics).as_bool() }.then_some(metrics)
 }
 
-pub(crate) fn measure_padded_text_width_px(hwnd: HWND, font: HGDIOBJ, text: &str) -> i32 {
+pub(in super::super) fn measure_padded_text_width_px(hwnd: HWND, font: HGDIOBJ, text: &str) -> i32 {
     // 힌디어 모음 부호처럼 글자 폭을 넘는 획을 위해 같은 글꼴의 공백 한 칸까지 측정
     TextMeasure::new(hwnd, font)
         .width_px(text, Some(u16::from(b' ')))
@@ -180,7 +175,7 @@ fn selected_line_width(dc: HDC, wide: &mut [u16]) -> Option<i32> {
     (height > 0).then_some(measured.right - measured.left)
 }
 
-pub(crate) fn measure_selected_text(
+pub(in super::super) fn measure_selected_text(
     dc: HDC,
     text: &mut [u16],
     width: i32,
@@ -191,14 +186,14 @@ pub(crate) fn measure_selected_text(
     (height, bounds)
 }
 
-pub(crate) fn set_transparent_text(dc: HDC, color: COLORREF) {
+pub(in super::super) fn set_transparent_text(dc: HDC, color: COLORREF) {
     unsafe {
         let _ = SetBkMode(dc, TRANSPARENT);
         let _ = SetTextColor(dc, color);
     }
 }
 
-pub(crate) fn with_paint(hwnd: HWND, draw: impl FnOnce(HDC)) {
+pub(in super::super) fn with_paint(hwnd: HWND, draw: impl FnOnce(HDC)) {
     let mut session = PaintSession {
         hwnd,
         paint: PAINTSTRUCT::default(),

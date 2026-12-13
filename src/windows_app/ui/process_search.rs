@@ -11,7 +11,7 @@ use crate::i18n::Strings;
 use crate::windows_app::error::AppError;
 use crate::windows_app::process::{ListCoverage, ProcessList, collect_process_snapshot};
 use registration::RegistrationRequest;
-use std::time::Instant;
+use std::{rc::Rc, time::Instant};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 
@@ -30,7 +30,7 @@ pub(super) enum ProcessRead {
 
 #[derive(Default)]
 pub(super) struct ProcessSearch {
-    pub(super) picker: Option<SearchPicker>,
+    pub(super) picker: Option<Rc<SearchPicker>>,
     pub(super) scope: Option<ChoiceCombo>,
     list: ProcessList,
     rows: ProcessRows,
@@ -42,7 +42,7 @@ pub(super) struct ProcessSearch {
 }
 impl ProcessSearch {
     fn closed_picker(&self) -> Option<&SearchPicker> {
-        self.picker.as_ref().filter(|p| !p.open_or_pending())
+        self.picker.as_deref().filter(|p| !p.open_or_pending())
     }
 
     // 후보를 고르는 도중에는 오디오 변경 알림이 와도 목록 순서를 유지
@@ -99,14 +99,14 @@ impl ProcessSearch {
         let exact = self.by_pid && self.selected_name() == Some(self.query.as_str());
         let previous = (!matches!(update, SearchUpdate::Query { rebuild: false }))
             .then(|| self.rebuild_choices(strings));
-        let indices_changed = self.rows.filter(&self.query, exact);
-        let rows_changed = previous.as_ref().map_or(indices_changed, |old| {
-            old.matching().ne(self.rows.matching())
-        });
+        let filtered = self.rows.filter(&self.query, exact);
+        let changed = previous
+            .as_ref()
+            .map_or(filtered, |old| self.rows.changed_from(old));
         let preserved = previous
             .as_ref()
             .filter(|_| update == SearchUpdate::RefreshChoices);
-        if preserved.is_some() && !rows_changed {
+        if preserved.is_some() && changed.is_none() {
             return;
         }
         if let Some(choice) = preserved.and_then(|old| self.request.choice(old)) {
@@ -119,7 +119,7 @@ impl ProcessSearch {
         let text = self.request.field_text(&self.rows, &self.query);
         let allow_completion =
             self.request.is_typed() && !(self.by_pid && numeric_pid_input(text).is_some());
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &self.picker {
             if preserved.is_none() {
                 picker.resume_completion();
             }
@@ -127,7 +127,7 @@ impl ProcessSearch {
                 text,
                 allow_completion,
                 &self.rows,
-                rows_changed,
+                changed,
                 preserved,
                 sync_edit,
             );

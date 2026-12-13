@@ -1,19 +1,30 @@
-use super::geometry::{point, positive_rect_size};
-use super::win32::{DeviceContext, SelectedGdiObject};
-use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateDIBSection, DIB_RGB_COLORS, GdiFlush,
-    GetClipBox, GetObjectType, HBITMAP, HDC, HGDIOBJ, IntersectRect, NULLREGION, OBJ_MEMDC,
-    SRCCOPY, SetWindowOrgEx,
+use super::geometry::positive_rect_size;
+use super::prelude::*;
+use windows::Win32::UI::Controls::{
+    BP_PAINTPARAMS, BPBF_TOPDOWNDIB, BPPF_ERASE, BeginBufferedPaint, BufferedPaintInit,
+    BufferedPaintUnInit, EndBufferedPaint,
 };
-use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
-use windows::core::Owned;
+
+// Windows가 UI 스레드에서 그리기 버퍼를 재사용할 수 있도록 창보다 먼저 초기화
+pub(super) struct PaintBuffers;
+
+impl PaintBuffers {
+    pub(super) fn init() -> Option<Self> {
+        unsafe { BufferedPaintInit() }.ok().map(|()| Self)
+    }
+}
+
+impl Drop for PaintBuffers {
+    fn drop(&mut self) {
+        let _ = unsafe { BufferedPaintUnInit() };
+    }
+}
 
 pub(super) fn paint_client(hwnd: HWND, dc: HDC, paint: impl Fn(HDC, RECT)) -> bool {
     if dc.is_invalid() {
         return false;
     }
-    let Some(client) = super::win32::client_rect(hwnd) else {
+    let Some(client) = win32::client_rect(hwnd) else {
         return false;
     };
     paint_buffered(dc, client, |dc| paint(dc, client));
@@ -45,16 +56,24 @@ fn render(dc: HDC, rect: RECT, paint: &dyn Fn(HDC) -> Option<bool>) -> Option<bo
     {
         return paint(dc);
     }
-    // 바뀐 부분만 버퍼에 담되, 행과 창 장식은 원래 좌표 그대로 그림
-    let origin = point(region.left, region.top);
-    let width = region.right - region.left;
-    let height = region.bottom - region.top;
-    if let Some(surface) = MemoryBitmap::new(dc, width, height)
-        && unsafe { SetWindowOrgEx(surface.dc(), origin.x, origin.y, None) }.as_bool()
-    {
-        let result = paint(surface.dc());
-        // 담당하지 않는 항목은 Windows가 그리므로 빈 비트맵을 복사하지 않음
-        if result != Some(true) || blit((dc, origin), (surface.dc(), origin), (width, height)) {
+    buffered(dc, &region, paint)
+}
+
+fn buffered(dc: HDC, region: &RECT, paint: &dyn Fn(HDC) -> Option<bool>) -> Option<bool> {
+    let params = BP_PAINTPARAMS {
+        cbSize: size_of::<BP_PAINTPARAMS>() as u32,
+        dwFlags: BPPF_ERASE,
+        ..Default::default()
+    };
+    let mut buffer = HDC::default();
+    let handle =
+        unsafe { BeginBufferedPaint(dc, region, BPBF_TOPDOWNDIB, Some(&params), &mut buffer) };
+    if handle != 0 {
+        let result = paint(buffer);
+        // 담당하지 않는 항목은 Windows가 그리므로 빈 버퍼를 복사하지 않음
+        let commit = result == Some(true);
+        let end = unsafe { EndBufferedPaint(handle, commit) };
+        if !commit || end.is_ok() {
             return result;
         }
     }
@@ -153,7 +172,7 @@ impl MemoryBitmap {
 
     #[cfg(test)]
     pub(super) fn pixel_at(&self, x: i32, y: i32) -> windows::Win32::Foundation::COLORREF {
-        unsafe { windows::Win32::Graphics::Gdi::GetPixel(self.dc(), x, y) }
+        unsafe { GetPixel(self.dc(), x, y) }
     }
 
     pub(super) fn pixels(&mut self) -> &mut [u32] {
@@ -161,6 +180,40 @@ impl MemoryBitmap {
             // 픽셀 버퍼를 직접 읽거나 쓰기 전에 GDI의 그리기 작업이 끝나야 함
             let _ = GdiFlush();
             std::slice::from_raw_parts_mut(self.bits.as_ptr(), self.len)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{geometry::edges, shapes};
+    use super::*;
+
+    #[test]
+    fn buffered_updates_keep_client_coordinates_and_discard_unhandled_items() {
+        let _buffers = PaintBuffers::init();
+        let surface = MemoryBitmap::for_test(32, 24);
+        let area = edges(4, 6, 28, 20);
+        let bg = COLORREF(0x306090);
+        let color = COLORREF(0x603010);
+        let dc = surface.dc();
+        for result in [Some(true), Some(false), None] {
+            shapes::fill(dc, &edges(0, 0, 32, 24), bg);
+            let actual = buffered(dc, &area, &|buffer| {
+                // 버퍼를 얻지 못해 직접 그릴 때도 처리하지 않는 부분에는 쓰지 않음
+                if buffer != dc || result == Some(true) {
+                    shapes::fill(buffer, &area, color);
+                }
+                result
+            });
+            assert_eq!(actual, result);
+            let expected = if result == Some(true) { color } else { bg };
+            for (x, y) in [(4, 6), (27, 19)] {
+                assert_eq!(surface.pixel_at(x, y), expected);
+            }
+            for (x, y) in [(3, 5), (28, 20)] {
+                assert_eq!(surface.pixel_at(x, y), bg);
+            }
         }
     }
 }

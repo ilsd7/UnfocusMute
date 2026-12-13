@@ -1,30 +1,14 @@
 mod process_row;
+use super::prelude::*;
 pub(super) use process_row::RowImages;
 mod rows;
 pub(super) use rows::{TEXT_INSET as ROW_TEXT_MARGIN, owner_draw, row_height};
 
+use super::shapes;
 use super::theme::{active_palette, high_contrast_is_enabled_or_unknown, panel_brush};
-use super::win32::{
-    DeviceContext, attach_subclass, client_rect, invalidate_control, redraw, set_region,
-    window_rect,
-};
-use super::{geometry::edges, shapes};
-use crate::windows_app::error::Result;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+use super::win32::{client_rect, invalidate_control, redraw, set_region, window_rect};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
-};
-use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, DeleteObject, FillRect, GdiFlush, GetWindowRgn, HDC, RDW_ERASE, RDW_FRAME,
-    RDW_INVALIDATE, RDW_UPDATENOW, REDRAW_WINDOW_FLAGS, SetBkColor, SetTextColor, SetWindowRgn,
-};
-use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GWL_EXSTYLE, GetLayeredWindowAttributes, GetWindowLongPtrW, IsWindowVisible,
-    LWA_ALPHA, PRF_CHECKVISIBLE, PRF_NONCLIENT, SW_SHOWNOACTIVATE, SWP_HIDEWINDOW, SWP_SHOWWINDOW,
-    SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, WINDOWPOS, WM_ERASEBKGND,
-    WM_NCDESTROY, WM_NCPAINT, WM_PRINT, WM_PRINTCLIENT, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
-    WM_THEMECHANGED, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WS_EX_LAYERED,
+    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TRANSITIONS_FORCEDISABLED,
 };
 
 #[derive(Clone, Copy)]
@@ -52,7 +36,7 @@ pub(super) fn erase_list_background(list: HWND, dc: HDC) -> bool {
     if let Some(last) = items
         .count()
         .checked_sub(1)
-        .and_then(|row| super::win32::list_item_rect(list, row))
+        .and_then(|row| win32::list_item_rect(list, row))
     {
         blank.top = blank.top.max(last.bottom);
     }
@@ -70,26 +54,12 @@ pub(super) fn redraw_list(hwnd: HWND) {
 }
 
 pub(super) fn install(list: HWND, indicator: HWND, kind: PopupKind) -> Result<()> {
-    unsafe {
-        attach_subclass(
-            list,
-            Some(list_proc),
-            kind as usize,
-            indicator.0 as usize,
-            "install dropdown list painter",
-        )?;
-        let style = GetWindowLongPtrW(list, GWL_EXSTYLE);
-        SetWindowLongPtrW(list, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
-        present(list);
-        // 목록을 펼치는 효과가 두 번 보이지 않게 DWM 애니메이션 끄기
-        let disable = 1i32;
-        let _ = DwmSetWindowAttribute(
-            list,
-            DWMWA_TRANSITIONS_FORCEDISABLED,
-            (&raw const disable).cast(),
-            size_of::<i32>() as u32,
-        );
-    }
+    unsafe { PopupKind::attach_subclass(list, kind as usize, indicator.0 as usize) }
+        .context("install dropdown list painter")?;
+    win32::set_ex_style(list, WS_EX_LAYERED, true);
+    present(list);
+    // 목록을 펼치는 효과가 두 번 보이지 않게 DWM 애니메이션 끄기
+    win32::set_dwm_u32(list, DWMWA_TRANSITIONS_FORCEDISABLED, 1);
     theme_frame(list);
     Ok(())
 }
@@ -100,14 +70,7 @@ fn theme_frame(hwnd: HWND) {
     } else {
         active_palette().border.0
     };
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_BORDER_COLOR,
-            (&raw const border).cast(),
-            size_of::<u32>() as u32,
-        );
-    }
+    win32::set_dwm_u32(hwnd, DWMWA_BORDER_COLOR, border);
 }
 
 fn paint_frame(hwnd: HWND, dc: HDC) {
@@ -126,12 +89,7 @@ fn set_opacity(hwnd: HWND, alpha: u8) -> bool {
 
 fn present(hwnd: HWND) {
     if !set_opacity(hwnd, u8::MAX) {
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if style & WS_EX_LAYERED.0 as isize != 0 {
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_LAYERED.0 as isize));
-            }
-        }
+        win32::set_ex_style(hwnd, WS_EX_LAYERED, false);
     }
 }
 
@@ -175,72 +133,68 @@ fn clear_animation_clip(hwnd: HWND) -> Option<impl FnOnce()> {
     }
 }
 
-unsafe extern "system" fn list_proc(
-    hwnd: HWND,
-    message: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-    id: usize,
-    indicator: usize,
-) -> LRESULT {
-    let default = || unsafe { DefSubclassProc(hwnd, message, wp, lp) };
-    match message {
-        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
-            super::theme::refresh_high_contrast();
-            theme_frame(hwnd);
-            redraw_list(hwnd);
-        }
-        WM_NCPAINT if !high_contrast_is_enabled_or_unknown() => {
-            let result = default();
-            if let Some(dc) = DeviceContext::window(hwnd) {
-                paint_frame(hwnd, dc.handle());
+impl Subclass for PopupKind {
+    unsafe fn handle(
+        (hwnd, message, wp, lp): ControlMessage,
+        id: usize,
+        indicator: usize,
+    ) -> LRESULT {
+        let default = || unsafe { DefSubclassProc(hwnd, message, wp, lp) };
+        match message {
+            _ if super::theme::theme_changed(hwnd, message) => {
+                theme_frame(hwnd);
+                redraw_list(hwnd);
             }
-            return result;
-        }
-        WM_PRINT => unsafe {
-            let result = DefWindowProcW(hwnd, message, wp, lp);
-            let flags = lp.0 as i32;
-            if !high_contrast_is_enabled_or_unknown()
-                && wp.0 != 0
-                && flags & PRF_NONCLIENT != 0
-                && (flags & PRF_CHECKVISIBLE == 0 || IsWindowVisible(hwnd).as_bool())
-            {
-                paint_frame(hwnd, HDC(wp.0 as _));
-            }
-            return result;
-        },
-        WM_ERASEBKGND if wp.0 != 0 && erase_list_background(hwnd, HDC(wp.0 as _)) => {
-            return LRESULT(1);
-        }
-        WM_PRINTCLIENT if wp.0 != 0 => {
-            if let Some(rect) = client_rect(hwnd) {
-                unsafe { FillRect(HDC(wp.0 as _), &rect, panel_brush()) };
-            }
-        }
-        WM_WINDOWPOSCHANGING | WM_WINDOWPOSCHANGED => {
-            if let Some(flags) = unsafe { (lp.0 as *const WINDOWPOS).as_ref() }.map(|pos| pos.flags)
-                && flags.0 & (SWP_SHOWWINDOW.0 | SWP_HIDEWINDOW.0) != 0
-            {
-                let opening_combo =
-                    id == PopupKind::NativeCombo as usize && flags.contains(SWP_SHOWWINDOW);
-                let changing = message == WM_WINDOWPOSCHANGING;
-                if changing && opening_combo {
-                    set_opacity(hwnd, 0);
-                }
+            WM_NCPAINT if !high_contrast_is_enabled_or_unknown() => {
                 let result = default();
-                if !changing {
-                    if opening_combo {
-                        present_first_frame(hwnd, clear_animation_clip(hwnd));
-                    }
-                    invalidate_control(HWND(indicator as _));
+                if let Some(dc) = DeviceContext::window(hwnd) {
+                    paint_frame(hwnd, dc.handle());
                 }
                 return result;
             }
+            WM_PRINT => unsafe {
+                let result = DefWindowProcW(hwnd, message, wp, lp);
+                let flags = lp.0 as i32;
+                if !high_contrast_is_enabled_or_unknown()
+                    && wp.0 != 0
+                    && flags & PRF_NONCLIENT != 0
+                    && (flags & PRF_CHECKVISIBLE == 0 || IsWindowVisible(hwnd).as_bool())
+                {
+                    paint_frame(hwnd, HDC(wp.0 as _));
+                }
+                return result;
+            },
+            WM_ERASEBKGND if wp.0 != 0 && erase_list_background(hwnd, HDC(wp.0 as _)) => {
+                return LRESULT(1);
+            }
+            WM_PRINTCLIENT if wp.0 != 0 => {
+                if let Some(rect) = client_rect(hwnd) {
+                    unsafe { FillRect(HDC(wp.0 as _), &rect, panel_brush()) };
+                }
+            }
+            WM_WINDOWPOSCHANGING | WM_WINDOWPOSCHANGED => {
+                if let Some(flags) =
+                    unsafe { (lp.0 as *const WINDOWPOS).as_ref() }.map(|pos| pos.flags)
+                    && flags.0 & (SWP_SHOWWINDOW.0 | SWP_HIDEWINDOW.0) != 0
+                {
+                    let opening_combo =
+                        id == PopupKind::NativeCombo as usize && flags.contains(SWP_SHOWWINDOW);
+                    let changing = message == WM_WINDOWPOSCHANGING;
+                    if changing && opening_combo {
+                        set_opacity(hwnd, 0);
+                    }
+                    let result = default();
+                    if !changing {
+                        if opening_combo {
+                            present_first_frame(hwnd, clear_animation_clip(hwnd));
+                        }
+                        invalidate_control(HWND(indicator as _));
+                    }
+                    return result;
+                }
+            }
+            _ => {}
         }
-        WM_NCDESTROY => unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(list_proc), id);
-        },
-        _ => {}
+        default()
     }
-    default()
 }

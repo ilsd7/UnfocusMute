@@ -2,7 +2,7 @@ use super::constants::{ID_HIDE, ID_PAUSE, ID_QUIT, ID_SHOW, TRAY_ID, WM_TRAY_ICO
 use super::popup_menu::MenuItem;
 use super::state::{StatusIssue, StatusSnapshot};
 use super::status_text::pause_action;
-use super::win32::{copy_wide_fixed, loword};
+use super::win32::{loword, wide_fixed};
 use super::{AppWindow, popup_menu, win32};
 use crate::i18n::APP_TITLE;
 use std::mem::size_of;
@@ -166,14 +166,13 @@ impl AppWindow {
     }
 
     fn tray_data(&self, tip: &str) -> NOTIFYICONDATAW {
-        let mut data = NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
             uCallbackMessage: WM_TRAY_ICON,
             hIcon: self.resources.small_icon,
+            szTip: wide_fixed(tip),
             ..tray_identity(self.hwnd)
-        };
-        copy_wide_fixed(tip, &mut data.szTip);
-        data
+        }
     }
 
     pub(super) fn prepare_tray_menu(&self) -> TrayMenuRequest {

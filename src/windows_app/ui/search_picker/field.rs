@@ -1,20 +1,17 @@
+use super::super::prelude::*;
 use super::super::{
-    geometry::{edges, move_pixels, place_after, point, point_is_in_rect},
+    geometry::{move_pixels, place_after, point, point_is_in_rect},
     shapes,
-    theme::{active_palette, px},
-    win32,
+    theme::active_palette,
 };
 use super::SearchPicker;
-use windows::Win32::Foundation::{POINT, RECT};
-use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
-use windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM;
 
 pub(super) const ARROW_SLOT_WIDTH: i32 = 30;
 const EDIT_HORIZONTAL_PADDING: i32 = 8;
 const EDIT_ARROW_GAP: i32 = 3;
 const EDIT_TEXT_OPTICAL_OFFSET_Y: i32 = 1;
 
-pub(in crate::windows_app::ui) enum SearchFieldPart {
+pub(in super::super) enum SearchFieldPart {
     Edit,
     Toggle,
 }
@@ -27,11 +24,8 @@ fn arrow_slot_left(frame: RECT) -> i32 {
 }
 
 impl SearchPicker {
-    pub(in crate::windows_app::ui) fn frame_part_at(
-        &self,
-        point: POINT,
-    ) -> Option<SearchFieldPart> {
-        let frame = win32::control_rect_in_parent(self.windows.parent, self.windows.edit.frame)?;
+    pub(in super::super) fn frame_part_at(&self, point: POINT) -> Option<SearchFieldPart> {
+        let frame = win32::control_rect_in_parent(self.parent, self.edit.frame)?;
         point_is_in_rect(point, frame).then(|| {
             if point.x < arrow_slot_left(frame) {
                 SearchFieldPart::Edit
@@ -41,14 +35,14 @@ impl SearchPicker {
         })
     }
 
-    pub(in crate::windows_app::ui) fn layout(&self, [x, y, width, height]: [i32; 4]) -> bool {
+    pub(in super::super) fn layout(&self, [x, y, width, height]: [i32; 4]) -> bool {
         let width = width.max(ARROW_SLOT_WIDTH + EDIT_HORIZONTAL_PADDING * 2 + 1);
-        let frame_hwnd = self.windows.edit.frame;
+        let frame_hwnd = self.edit.frame;
         if !win32::move_logical(frame_hwnd, [x, y, width, height], false) {
             return false;
         }
 
-        let Some(frame) = win32::control_rect_in_parent(self.windows.parent, frame_hwnd) else {
+        let Some(frame) = win32::control_rect_in_parent(self.parent, frame_hwnd) else {
             return false;
         };
         let border = px(1).max(1);
@@ -63,34 +57,32 @@ impl SearchPicker {
             right: slot_left,
             ..frame
         };
-        let text_rect = win32::centered_single_line_edit_rect(
+        let text_rect = win32::single_line_edit_rect(
             text_bounds,
-            self.text_height,
-            px(EDIT_HORIZONTAL_PADDING),
-            px(EDIT_ARROW_GAP),
-            border,
-            px(2),
+            self.text_height.get(),
+            (px(EDIT_HORIZONTAL_PADDING), px(EDIT_ARROW_GAP)),
             px(EDIT_TEXT_OPTICAL_OFFSET_Y),
+            px,
         );
-        let edit_moved = move_pixels(self.windows.edit.hwnd, text_rect, false);
+        let edit_moved = move_pixels(self.edit.hwnd, text_rect, false);
         let button_moved = move_pixels(
-            self.windows.toggle,
+            self.toggle,
             edges(button_left, button_top, button_right, button_bottom),
             false,
         );
         let frame_lowered = place_after(frame_hwnd, HWND_BOTTOM).is_ok();
 
-        let popup_positioned = self.windows.reposition_visible_popup();
+        let popup_positioned = self.reposition_visible_popup();
         win32::invalidate_control(frame_hwnd);
-        win32::invalidate_control(self.windows.toggle);
+        win32::invalidate_control(self.toggle);
         edit_moved && button_moved && frame_lowered && popup_positioned
     }
 
-    pub(in crate::windows_app::ui) fn draw(&self, draw: &DRAWITEMSTRUCT) -> bool {
-        if self.windows.edit.draw_frame(draw) {
+    pub(in super::super) fn draw(&self, draw: &DRAWITEMSTRUCT) -> bool {
+        if self.edit.draw_frame(draw) {
             return true;
         }
-        if draw.hwndItem != self.windows.toggle {
+        if draw.hwndItem != self.toggle {
             return false;
         }
 
@@ -117,12 +109,7 @@ impl SearchPicker {
             (draw.rcItem.left + draw.rcItem.right) / 2 + offset,
             (draw.rcItem.top + draw.rcItem.bottom) / 2 + offset,
         );
-        shapes::disclosure_chevron(
-            draw.hDC,
-            center,
-            self.windows.results.visible(),
-            arrow_color,
-        );
+        shapes::disclosure_chevron(draw.hDC, center, self.results.visible(), arrow_color);
         true
     }
 }

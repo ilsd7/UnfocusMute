@@ -1,34 +1,10 @@
+use super::super::prelude::*;
 use super::{invalidate_control, loword, send};
-use std::ffi::c_void;
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    IsWindowEnabled, TME_LEAVE, TRACKMOUSEEVENT, TRACKMOUSEEVENT_FLAGS, TrackMouseEvent,
-};
-use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetPropW, HTCLIENT, IDC_HAND, LoadCursorW, RemovePropW, SetCursor, SetPropW, WM_ERASEBKGND,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_SETCURSOR,
-};
-use windows::core::{PCWSTR, w};
 
-const HOVER_SUBCLASS_ID: usize = 42;
 const REDRAW_ONLY: u32 = 0;
-const HOVERED_PROPERTY: PCWSTR = w!("ControlHovered");
-pub(super) const FULL_HEIGHT_BUTTON_PROPERTY: PCWSTR = w!("UnfocusMute.FullHeightButton");
 
-fn marker_handle() -> HANDLE {
-    HANDLE(std::ptr::dangling_mut::<c_void>())
-}
-
-pub(in crate::windows_app::ui) fn set_flat_button_full_height(hwnd: HWND) -> bool {
-    unsafe { SetPropW(hwnd, FULL_HEIGHT_BUTTON_PROPERTY, Some(marker_handle())).is_ok() }
-}
-
-pub(in crate::windows_app::ui) fn track_mouse_leave(
-    hwnd: HWND,
-    flags: TRACKMOUSEEVENT_FLAGS,
-) -> bool {
+pub(in super::super) fn track_mouse_leave(hwnd: HWND, flags: TRACKMOUSEEVENT_FLAGS) -> bool {
     let mut tracking = TRACKMOUSEEVENT {
         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
         dwFlags: flags,
@@ -38,76 +14,60 @@ pub(in crate::windows_app::ui) fn track_mouse_leave(
     unsafe { TrackMouseEvent(&mut tracking) }.is_ok()
 }
 
-pub(in crate::windows_app::ui) unsafe extern "system" fn hover_feedback_proc<
-    const NOTIFY_MESSAGE: u32,
->(
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    subclass_id: usize,
-    recipient: usize,
-) -> LRESULT {
-    let recipient = HWND(recipient as _);
-    let notifies_owner = NOTIFY_MESSAGE != REDRAW_ONLY;
-    match message {
-        WM_ERASEBKGND if notifies_owner || recipient == hwnd => return LRESULT(1),
-        WM_SETCURSOR
-            if (notifies_owner || loword(lparam.0 as u32) as u32 == HTCLIENT)
-                && set_hand_cursor_if_enabled(hwnd) =>
-        {
-            return LRESULT(1);
-        }
-        WM_MOUSEMOVE if notifies_owner || !control_is_hovered(hwnd) => unsafe {
-            let tracking = track_mouse_leave(hwnd, TME_LEAVE);
-            if notifies_owner {
-                // 비활성화나 언어 변경으로 숨은 툴팁은 같은 위치에서 마우스가 움직여도 다시 표시
-                send(recipient, NOTIFY_MESSAGE, 1, 0);
-            } else if tracking {
-                let _ = SetPropW(hwnd, HOVERED_PROPERTY, Some(marker_handle()));
-                invalidate_control(recipient);
+pub(in super::super) struct Hover<const NOTIFY_MESSAGE: u32>;
+
+impl<const NOTIFY_MESSAGE: u32> Subclass for Hover<NOTIFY_MESSAGE> {
+    unsafe fn handle(
+        (hwnd, message, wparam, lparam): ControlMessage,
+        id: usize,
+        hovered: usize,
+    ) -> LRESULT {
+        let display = HWND(id as _);
+        let notify = NOTIFY_MESSAGE != REDRAW_ONLY;
+        match message {
+            WM_ERASEBKGND if notify || display == hwnd => return LRESULT(1),
+            WM_SETCURSOR
+                if (notify || u32::from(loword(lparam.0 as u32)) == HTCLIENT)
+                    && set_hand_cursor_if_enabled(hwnd) =>
+            {
+                return LRESULT(1);
             }
-        },
-        WM_MOUSELEAVE | WM_NCDESTROY => unsafe {
-            if notifies_owner {
-                send(recipient, NOTIFY_MESSAGE, 0, 0);
-            } else {
-                let _ = RemovePropW(hwnd, HOVERED_PROPERTY);
-                if message == WM_MOUSELEAVE {
-                    invalidate_control(recipient);
-                } else {
-                    let _ = RemovePropW(hwnd, FULL_HEIGHT_BUTTON_PROPERTY);
+            WM_MOUSEMOVE if notify || hovered == 0 => {
+                let tracking = track_mouse_leave(hwnd, TME_LEAVE);
+                if notify {
+                    // 비활성화나 언어 변경으로 숨은 툴팁은 같은 위치에서 마우스가 움직여도 다시 표시
+                    unsafe { send(display, NOTIFY_MESSAGE, 1, 0) };
+                } else if tracking {
+                    set_hover_feedback(hwnd, display, true);
+                    invalidate_control(display);
                 }
             }
-            if message == WM_NCDESTROY {
-                let _ = RemoveWindowSubclass(
-                    hwnd,
-                    Some(hover_feedback_proc::<NOTIFY_MESSAGE>),
-                    subclass_id,
-                );
+            WM_MOUSELEAVE | WM_NCDESTROY => {
+                if notify {
+                    unsafe { send(display, NOTIFY_MESSAGE, 0, 0) };
+                } else if message == WM_MOUSELEAVE {
+                    set_hover_feedback(hwnd, display, false);
+                    invalidate_control(display);
+                }
             }
-        },
-        _ => {}
-    }
-    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
-}
-
-pub(in crate::windows_app::ui) unsafe fn install_hover_feedback(hwnd: HWND, display: HWND) {
-    unsafe {
-        let _ = SetWindowSubclass(
-            hwnd,
-            Some(hover_feedback_proc::<REDRAW_ONLY>),
-            HOVER_SUBCLASS_ID,
-            display.0 as usize,
-        );
+            _ => {}
+        }
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }
 }
 
-pub(in crate::windows_app::ui) fn control_is_hovered(hwnd: HWND) -> bool {
-    unsafe { !GetPropW(hwnd, HOVERED_PROPERTY).0.is_null() }
+// 마우스 입력을 받는 창과 다시 그릴 창이 다를 수 있어 그릴 창의 핸들을 서브클래스 ID로 사용
+pub(in super::super) fn set_hover_feedback(hwnd: HWND, display: HWND, hovered: bool) {
+    let _ = unsafe {
+        Hover::<REDRAW_ONLY>::attach_subclass(hwnd, display.0 as usize, usize::from(hovered))
+    };
 }
 
-pub(in crate::windows_app::ui) fn set_hand_cursor_if_enabled(hwnd: HWND) -> bool {
+pub(in super::super) fn control_is_hovered(hwnd: HWND, display: HWND) -> bool {
+    Hover::<REDRAW_ONLY>::subclass_data(hwnd, display.0 as usize) == Some(1)
+}
+
+pub(in super::super) fn set_hand_cursor_if_enabled(hwnd: HWND) -> bool {
     if hwnd.0.is_null() || unsafe { !IsWindowEnabled(hwnd).as_bool() } {
         return false;
     }
@@ -119,4 +79,22 @@ pub(in crate::windows_app::ui) fn set_hand_cursor_if_enabled(hwnd: HWND) -> bool
         let _ = SetCursor(Some(cursor));
     }
     true
+}
+
+#[cfg(test)]
+#[test]
+fn mouse_leave_clears_only_the_hovered_control() {
+    let window = win32::TestWindow::hidden([0; 4]);
+    let button = window.controls.button(1, "", [0; 4]).unwrap();
+    let frame = window.child(win32::LABEL, WINDOW_STYLE(0), [0; 4]);
+    let combo = window.child(win32::COMBO, WINDOW_STYLE(0), [0; 4]);
+    set_hover_feedback(button, button, true);
+    set_hover_feedback(combo, frame, true);
+    assert!(control_is_hovered(combo, frame));
+    assert!(!control_is_hovered(combo, combo));
+    unsafe { send(combo, WM_MOUSELEAVE, 0, 0) };
+    assert!(!control_is_hovered(combo, frame));
+    assert!(control_is_hovered(button, button));
+    unsafe { send(button, WM_MOUSELEAVE, 0, 0) };
+    assert!(!control_is_hovered(button, button));
 }

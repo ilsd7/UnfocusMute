@@ -260,7 +260,7 @@ impl AppWindow {
         if let Some(combo) = &self.search.scope {
             combo.set_font(font, false);
         }
-        if let Some(process_picker) = &mut self.search.picker {
+        if let Some(process_picker) = &self.search.picker {
             process_picker.set_fonts(font, self.fonts.list.handle(), false);
         }
     }

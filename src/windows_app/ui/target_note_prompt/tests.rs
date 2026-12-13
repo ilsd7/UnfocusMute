@@ -1,9 +1,6 @@
-use super::super::win32::{ChildClass, TestWindow};
+use super::super::win32::TestWindow;
 use super::*;
 use crate::windows_app::com::ComApartment;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-use windows::Win32::UI::WindowsAndMessaging::WS_DISABLED;
 
 const NOTE_CHANGED: i32 = ID_TARGET_NOTE_EDIT | ((EN_CHANGE as i32) << 16);
 
@@ -11,31 +8,26 @@ pub(super) fn message_only_edit(text: &str) -> (TestWindow, HWND) {
     let window = TestWindow::new([0; 4]);
     let edit = window
         .controls
-        .create(
-            ChildClass::Edit,
-            text,
-            WS_DISABLED,
-            [0; 4],
-            ID_TARGET_NOTE_EDIT,
-        )
+        .create(win32::EDIT, text, WS_DISABLED, [0; 4], ID_TARGET_NOTE_EDIT)
         .unwrap();
     (window, edit)
 }
 
-fn message_only_note(language: Language, note: Option<&str>) -> (TestWindow, TargetNotePrompt<'_>) {
-    let (window, edit) = message_only_edit(note.unwrap_or_default());
-    let controls = window.controls;
-    let strings = language.strings();
-    let mut prompt = TargetNotePrompt::new(language, ThemePreference::Light, "game.exe", note);
-    prompt.surface.edit = edit;
-    prompt.note_label = controls
-        .label(strings.target_note_label(), WINDOW_STYLE(0), [0; 4])
-        .unwrap();
-    prompt.create_actions(controls, strings).unwrap();
+fn message_only_note(language: Language, note: Option<&str>) -> (TestWindow, TargetNotePrompt) {
+    let window = TestWindow::hidden([0; 4]);
+    let mut game = crate::fixtures::target("game.exe");
+    game.note = note.map(Into::into);
+    let prompt = TargetNotePrompt::create(
+        window.controls,
+        language,
+        ThemePreference::Light,
+        (&game, &[]),
+    )
+    .unwrap();
     (window, prompt)
 }
 
-impl TargetNotePrompt<'_> {
+impl TargetNotePrompt {
     fn dispatch_command(&mut self, id: i32) {
         let command = Command::from_message(WPARAM(id as usize), LPARAM(0));
         self.command(HWND::default(), command).finish();

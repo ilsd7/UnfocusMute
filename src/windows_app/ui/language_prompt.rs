@@ -1,36 +1,21 @@
-use super::checkbox;
-use super::choice_combo::{ChoiceCombo, ChoiceComboIds};
-use super::constants::{
-    ID_LANGUAGE_PROMPT_COMBO, ID_LANGUAGE_PROMPT_COMBO_FRAME, ID_LANGUAGE_PROMPT_HIDE_ON_CLOSE,
-    ID_LANGUAGE_PROMPT_OK, ID_LANGUAGE_PROMPT_START_MINIMIZED, ID_LANGUAGE_PROMPT_STARTUP,
-    ID_LANGUAGE_PROMPT_THEME,
-};
-use super::dialog::{
-    Command, Dialog, DialogClass, DialogCommand, DialogIcons, run_dialog, window_size,
-};
-use super::geometry::edges;
+use super::choice_combo::ChoiceComboIds;
+use super::dialog::{Dialog, DialogClass, DialogCommand, DialogIcons, window_size};
 use super::preferences::{
     BehaviorChecks, CHECK_HEIGHT, COMBO_HEIGHT, PreferenceForm, PreferenceFormSpec,
 };
 #[cfg(test)]
 use super::preferences::{THEME_BUTTON_SIZE, centered_top};
-use super::theme::{px, resolve_theme, set_active_theme};
-use super::win32::ControlParent;
-use super::win32::{TextMeasure, WindowResources, move_logical, set_text};
+use super::prelude::*;
+use super::theme::{resolve_theme, set_active_theme};
+use super::win32::{move_logical, set_text};
 use super::window_position::{
     DialogScale, clamp_window_position_to_rect, primary_work_area_rect, work_area_rect,
 };
 use crate::config::{PreferenceUpdate, Preferences, ThemePreference, WindowPosition};
 use crate::i18n::Language;
-use crate::windows_app::error::Result;
-use std::{cell::RefCell, ops::ControlFlow};
-use windows::Win32::Foundation::{HWND, LRESULT, RECT};
-use windows::Win32::Graphics::Gdi::HDC;
-use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
-use windows::Win32::UI::WindowsAndMessaging::{IDCANCEL, SWP_NOOWNERZORDER};
+use std::ops::ControlFlow;
 
-struct LanguagePrompt<'a> {
-    class_name: &'a [u16],
+struct LanguagePrompt {
     form: PreferenceForm,
     start_button: HWND,
     outcome: ControlFlow<Option<Preferences>>,
@@ -50,7 +35,7 @@ const OPTION_GAP: i32 = 4;
 const BUTTON_TOP_GAP: i32 = 12;
 const BUTTON_HEIGHT: i32 = 34;
 const FORM: PreferenceFormSpec = PreferenceFormSpec {
-    surface: checkbox::HostSurface::Page,
+    surface: Surface::Page,
     columns: (MARGIN, CLIENT_WIDTH - MARGIN),
     language_row: HEADER,
     theme_row: HEADER,
@@ -79,17 +64,23 @@ fn recommended_initial_preferences(language: Language, theme: ThemePreference) -
     }
 }
 
-impl<'a> LanguagePrompt<'a> {
-    fn new(class_name: &'a [u16], current: Language, theme_preference: ThemePreference) -> Self {
-        Self {
-            class_name,
-            form: PreferenceForm::new(
-                recommended_initial_preferences(current, theme_preference),
-                &FORM,
-            ),
-            start_button: HWND::default(),
+impl LanguagePrompt {
+    fn create(controls: ControlParent, values: Preferences) -> Result<Self> {
+        let form = PreferenceForm::create(controls, values, &FORM)?;
+        let strings = values.language.strings();
+        let start_button = controls.button(
+            ID_LANGUAGE_PROMPT_OK,
+            strings.first_run_start(),
+            [490, 282, 96, 34],
+        )?;
+        form.finish_controls(controls.hwnd, [start_button]);
+        let prompt = Self {
+            form,
+            start_button,
             outcome: ControlFlow::Continue(()),
-        }
+        };
+        prompt.layout_controls(controls.hwnd, strings);
+        Ok(prompt)
     }
 
     fn refresh_prompt_text(&self, hwnd: HWND) {
@@ -122,7 +113,7 @@ impl<'a> LanguagePrompt<'a> {
     fn resize_to_client_height(&self, hwnd: HWND, client_height: i32) {
         let client_height = client_height.max(MIN_CLIENT_HEIGHT);
         let (width, height) = window_size((CLIENT_WIDTH, client_height));
-        let Some(current) = super::win32::window_rect(hwnd) else {
+        let Some(current) = win32::window_rect(hwnd) else {
             return;
         };
         let position = resized_prompt_position(
@@ -130,7 +121,7 @@ impl<'a> LanguagePrompt<'a> {
             width,
             height,
             work_area_rect(hwnd),
-            self.form.combo.as_ref().is_some_and(ChoiceCombo::dropped),
+            self.form.combo.dropped(),
         );
         let bounds = [position.x, position.y, width, height];
         if super::geometry::pixel_bounds(current) != bounds {
@@ -175,6 +166,7 @@ const fn prompt_layout([first, second, third]: [i32; 3]) -> ([[i32; 4]; 3], i32)
     (rows, client_height)
 }
 
+/// class_name의 마지막 원소는 윈도우 클래스 이름을 끝내는 널 문자여야 함
 pub(super) unsafe fn prompt_initial_language(
     class_name: &[u16],
     resources: WindowResources,
@@ -187,60 +179,37 @@ pub(super) unsafe fn prompt_initial_language(
         (CLIENT_WIDTH, prompt_layout([OPTION_TALL_HEIGHT; 3]).1),
         primary_work_area_rect(),
     );
-    let state = RefCell::new(LanguagePrompt::new(class_name, current, theme_preference));
-    let client = (CLIENT_WIDTH, MIN_CLIENT_HEIGHT);
-    run_dialog(
-        &state,
+    let class = DialogClass {
+        name: windows::core::PCWSTR(class_name.as_ptr()),
+        cursor_error: "load language prompt cursor",
+        create_error: "create language prompt",
+        default_button: Some(ID_LANGUAGE_PROMPT_OK),
+        icons: DialogIcons::BeforeControls,
+        checkboxes: Some(FORM.surface),
+    };
+    let values = recommended_initial_preferences(current, theme_preference);
+    let prompt = class.show(
         None,
         resources,
         current.strings().first_run_window_title(),
-        client,
-        &mut |_| state.borrow().outcome.is_break(),
+        (CLIENT_WIDTH, MIN_CLIENT_HEIGHT),
+        |controls| LanguagePrompt::create(controls, values),
+        |_, state| state.borrow().outcome.is_break(),
     )?;
-
-    let selected = state.borrow().outcome.break_value().flatten();
+    let selected = prompt.outcome.break_value().flatten();
     if selected.is_none() {
         set_active_theme(resolve_theme(theme_preference));
     }
     Ok(selected)
 }
 
-impl Dialog for LanguagePrompt<'_> {
-    fn class(&self) -> DialogClass {
-        DialogClass {
-            name: windows::core::PCWSTR(self.class_name.as_ptr()),
-            cursor_error: "load language prompt cursor",
-            create_error: "create language prompt",
-            default_button: Some(ID_LANGUAGE_PROMPT_OK),
-            icons: DialogIcons::BeforeControls,
-            checkboxes: Some(FORM.surface),
-        }
-    }
-    unsafe fn create_controls(&mut self, controls: ControlParent) -> Result<()> {
-        let hwnd = controls.hwnd;
-        let strings = self.form.values.language.strings();
-
-        self.form.create_controls(controls)?;
-        self.start_button = controls.button(
-            ID_LANGUAGE_PROMPT_OK,
-            strings.first_run_start(),
-            [490, 282, 96, 34],
-        )?;
-        self.form.finish_controls(hwnd, [self.start_button]);
-        self.layout_controls(hwnd, strings);
-
-        Ok(())
-    }
+impl Dialog for LanguagePrompt {
     fn draw(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
         let theme = &self.form.theme;
         self.form.draw(draw).or_else(|| {
             Some(
                 draw.CtlID == ID_LANGUAGE_PROMPT_OK as u32
-                    && super::win32::draw_flat_button(
-                        draw,
-                        self.form.body_font.handle(),
-                        &theme.palette,
-                    ),
+                    && win32::draw_flat_button(draw, self.form.body_font.handle(), &theme.palette),
             )
         })
     }
@@ -284,8 +253,7 @@ impl Dialog for LanguagePrompt<'_> {
 
     fn control_color(&self, dc: HDC, _child: HWND, is_edit: bool) -> Option<LRESULT> {
         let theme = &self.form.theme;
-        (!is_edit)
-            .then(|| super::win32::static_label_color(dc, theme.palette.text, theme.palette.page))
+        (!is_edit).then(|| win32::static_label_color(dc, theme.palette.text, theme.palette.page))
     }
 }
 

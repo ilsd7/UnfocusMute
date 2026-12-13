@@ -1,10 +1,8 @@
+use super::super::prelude::*;
 use super::results::PopupLayout;
-use crate::windows_app::ui::{geometry::edges, win32::set_region};
+use crate::windows_app::ui::win32::set_region;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 const DURATION: Duration = Duration::from_millis(150);
 

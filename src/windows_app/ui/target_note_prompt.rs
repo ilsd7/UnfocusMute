@@ -1,30 +1,19 @@
 mod edit;
+use super::prelude::*;
 
-use super::constants::{
-    ID_TARGET_NOTE_CANCEL, ID_TARGET_NOTE_CLEAR, ID_TARGET_NOTE_EDIT, ID_TARGET_NOTE_SAVE,
-    SS_CENTERIMAGE_STYLE, SS_ENDELLIPSIS_STYLE, SS_NOPREFIX_STYLE, SS_OWNERDRAW_STYLE,
-    TARGET_NOTE_PROMPT_CLASS_NAME,
-};
 use super::dialog::{
-    BUTTON_GAP, BUTTON_HEIGHT, Command, Dialog, DialogButtons, DialogClass, DialogCommand,
-    DialogIcons, DialogSurface, run_dialog,
+    BUTTON_GAP, BUTTON_HEIGHT, Dialog, DialogButtons, DialogClass, DialogCommand, DialogIcons,
+    DialogSurface,
 };
 use super::message_dialog::DialogOwner;
-use super::theme::{UI_FONT_POINTS, UiFont, apply_native_control_theme};
-use super::win32::ControlParent;
+use super::theme::{UI_FONT_POINTS, apply_native_control_theme};
 use super::win32::set_edit_caret_to_end;
 use super::win32::{set_rtl_reading, set_text, text_reads_rtl, window_text_into};
 use crate::config::{MAX_TARGET_NOTE_CHARS, TargetProcess, ThemePreference};
-use crate::i18n::{Language, Strings};
-use crate::windows_app::error::Result;
+use crate::i18n::Language;
 use edit::{center_single_line_edit_in_frame, install_note_edit_ime_handler};
-use std::{cell::RefCell, ops::ControlFlow};
-use windows::Win32::Foundation::{HWND, LRESULT};
-use windows::Win32::Graphics::Gdi::{HDC, SetTextColor};
-use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODT_STATIC};
-use windows::Win32::UI::WindowsAndMessaging::{
-    EN_CHANGE, ES_AUTOHSCROLL, IDCANCEL, WINDOW_STYLE, WM_CLEAR,
-};
+use std::ops::ControlFlow;
+use windows::Win32::UI::Controls::{EM_SETSEL, ODT_STATIC};
 
 const CLIENT_WIDTH: i32 = 560;
 const CLIENT_HEIGHT: i32 = 208;
@@ -48,26 +37,13 @@ const _: () = {
     assert!(widest_clear_end + BUTTON_GAP <= widest_right_group_start);
 };
 
-pub(super) struct TargetNoteDialogRequest {
-    pub(super) owner: DialogOwner,
-    pub(super) targets: Vec<TargetProcess>,
-}
-
-impl TargetNoteDialogRequest {
-    pub(super) fn new(owner: DialogOwner, targets: Vec<TargetProcess>) -> Self {
-        Self { owner, targets }
-    }
-}
-
-struct TargetNotePrompt<'a> {
+struct TargetNotePrompt {
     note_label: HWND,
     clear_button: HWND,
     save_button: HWND,
     outcome: ControlFlow<Option<String>>,
     language: Language,
-    target_display: &'a str,
-    single_pid: bool,
-    current_note: Option<&'a str>,
+    target_display: String,
     surface: DialogSurface,
     input_font: UiFont,
     target_font: UiFont,
@@ -77,34 +53,63 @@ struct TargetNotePrompt<'a> {
     description: std::borrow::Cow<'static, str>,
 }
 
-impl<'a> TargetNotePrompt<'a> {
-    fn new(
+impl TargetNotePrompt {
+    fn create(
+        controls: ControlParent,
         language: Language,
-        theme_preference: ThemePreference,
-        target_display: &'a str,
-        current_note: Option<&'a str>,
-    ) -> Self {
-        Self {
-            note_label: HWND::default(),
-            clear_button: HWND::default(),
-            save_button: HWND::default(),
-            outcome: ControlFlow::Continue(()),
-            language,
-            target_display,
-            single_pid: false,
-            current_note,
-            surface: DialogSurface::new(theme_preference, UiFont::new(UI_FONT_POINTS)),
-            input_font: UiFont::new(UI_FONT_POINTS + 1),
-            target_font: UiFont::new(UI_FONT_POINTS + 2),
-            text_buffer: String::new(),
-            valid_length: true,
-            mixed_notes: false,
-            description: language.strings().target_note_label().into(),
+        theme: ThemePreference,
+        (first, others): (&TargetProcess, &[TargetProcess]),
+    ) -> Result<Self> {
+        let mut target_display = String::new();
+        first.push_identity_into(&mut target_display);
+        for target in others {
+            target_display.push_str(", ");
+            target.push_identity_into(&mut target_display);
         }
-    }
-
-    fn create_actions(&mut self, controls: ControlParent, strings: &'static Strings) -> Result<()> {
-        let font = self.surface.font.handle();
+        let mixed_notes = others.iter().any(|t| t.note != first.note);
+        let strings = language.strings();
+        let description: std::borrow::Cow<'static, str> = if others.is_empty() {
+            strings.target_note_label().into()
+        } else {
+            strings
+                .target_notes_group()
+                .replace("{count}", &(others.len() + 1).to_string())
+                .into()
+        };
+        let initial = if mixed_notes {
+            ""
+        } else {
+            first.note.as_deref().unwrap_or_default()
+        };
+        let mut surface = DialogSurface::new(theme, UiFont::new(UI_FONT_POINTS));
+        let input_font = UiFont::new(UI_FONT_POINTS + 1);
+        let target_font = UiFont::new(UI_FONT_POINTS + 2);
+        let target = controls.label(
+            &target_display,
+            if others.is_empty() && first.pid.is_some() {
+                SS_OWNERDRAW_STYLE
+            } else {
+                SS_CENTERIMAGE_STYLE | SS_ENDELLIPSIS_STYLE | SS_NOPREFIX_STYLE
+            },
+            [MARGIN, TARGET_Y, CONTENT_WIDTH, TARGET_HEIGHT],
+        )?;
+        let note_label = controls.label(
+            &description,
+            WINDOW_STYLE(0),
+            [MARGIN, DESCRIPTION_Y, CONTENT_WIDTH, DESCRIPTION_HEIGHT],
+        )?;
+        set_rtl_reading(note_label, language.is_rtl());
+        let edit = surface.create_edit(
+            controls,
+            ID_TARGET_NOTE_EDIT,
+            initial,
+            WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            [MARGIN, EDIT_Y, CONTENT_WIDTH, EDIT_HEIGHT],
+            0,
+        )?;
+        install_note_edit_ime_handler(edit)?;
+        apply_native_control_theme(edit);
+        let font = surface.font.handle();
         let buttons = DialogButtons::measure(
             &super::win32::TextMeasure::new(controls.hwnd, font),
             [
@@ -114,9 +119,33 @@ impl<'a> TargetNotePrompt<'a> {
             ],
         );
         let row = [MARGIN, BUTTON_Y, CONTENT_WIDTH, BUTTON_HEIGHT];
-        [self.clear_button, _, self.save_button] = buttons.create(controls, font, row)?;
-        self.read_note_input();
-        Ok(())
+        let [clear_button, _, save_button] = buttons.create(controls, font, row)?;
+        let mut prompt = Self {
+            note_label,
+            clear_button,
+            save_button,
+            outcome: ControlFlow::Continue(()),
+            language,
+            target_display,
+            surface,
+            input_font,
+            target_font,
+            text_buffer: String::new(),
+            valid_length: true,
+            mixed_notes,
+            description,
+        };
+        prompt.read_note_input();
+        win32::set_font(target, prompt.target_font.handle(), true);
+        win32::set_font(note_label, font, true);
+        win32::set_font(edit, prompt.input_font.handle(), true);
+        center_single_line_edit_in_frame(
+            controls.hwnd,
+            prompt.surface.frame,
+            edit,
+            prompt.input_font.handle(),
+        );
+        Ok(prompt)
     }
 
     fn read_note_input(&mut self) -> bool {
@@ -145,123 +174,62 @@ impl<'a> TargetNotePrompt<'a> {
             (self.clear_button, count > 0 || self.mixed_notes),
             (self.save_button, valid && !self.mixed_notes),
         ] {
-            if !button.is_invalid() {
-                super::win32::enable_control(button, enabled);
-            }
+            win32::enable_control(button, enabled);
         }
         valid && !self.mixed_notes
     }
 }
 
-pub(super) unsafe fn prompt_target_note(
-    request: &TargetNoteDialogRequest,
-    mut save: impl FnMut(&str) -> std::result::Result<(), &'static str>,
+pub(super) fn prompt_target_note(
+    owner: DialogOwner,
+    targets: &[TargetProcess],
+    mut save: impl FnMut(&str) -> bool,
 ) -> Result<()> {
-    let mut display_name = String::new();
-    let Some(first) = request.targets.first() else {
+    let Some(targets) = targets.split_first() else {
         return Ok(());
     };
-    for target in &request.targets {
-        if !display_name.is_empty() {
-            display_name.push_str(", ");
-        }
-        target.push_identity_into(&mut display_name);
-    }
-    let mixed = request.targets.iter().any(|t| t.note != first.note);
-    let mut prompt = TargetNotePrompt::new(
-        request.owner.language,
-        request.owner.theme,
-        &display_name,
-        if mixed { None } else { first.note.as_deref() },
-    );
-    prompt.mixed_notes = mixed;
-    let count = request.targets.len();
-    prompt.single_pid = count == 1 && first.pid.is_some();
-    if count > 1 {
-        let label = request.owner.language.strings().target_notes_group();
-        prompt.description = label.replace("{count}", &count.to_string()).into();
-    }
-    let state = RefCell::new(prompt);
-    let client = (CLIENT_WIDTH, CLIENT_HEIGHT);
-    run_dialog(
-        &state,
-        Some(request.owner.hwnd),
-        request.owner.resources,
-        request.owner.language.strings().target_note_window_title(),
-        client,
-        &mut |_| {
+    let class = DialogClass {
+        name: TARGET_NOTE_PROMPT_CLASS_NAME,
+        cursor_error: "load target note cursor",
+        create_error: "create target note prompt",
+        default_button: Some(ID_TARGET_NOTE_SAVE),
+        icons: DialogIcons::ClassOnly,
+        checkboxes: None,
+    };
+    class.show(
+        Some(owner.hwnd),
+        owner.resources,
+        owner.language.strings().target_note_window_title(),
+        (CLIENT_WIDTH, CLIENT_HEIGHT),
+        |controls| {
+            let prompt = TargetNotePrompt::create(controls, owner.language, owner.theme, targets)?;
+            win32::focus(prompt.surface.edit);
+            set_edit_caret_to_end(prompt.surface.edit, &prompt.text_buffer);
+            Ok(prompt)
+        },
+        |_, state| {
             let draft = match &mut state.borrow_mut().outcome {
                 ControlFlow::Continue(()) => return false,
                 ControlFlow::Break(draft) => draft.take(),
             };
             if let Some(draft) = draft
-                && let Err(hint) = save(&draft)
+                && !save(&draft)
             {
                 let (label, edit) = {
                     let mut prompt = state.borrow_mut();
                     prompt.outcome = ControlFlow::Continue(());
                     (prompt.note_label, prompt.surface.edit)
                 };
-                set_text(label, hint);
-                super::win32::focus(edit);
+                set_text(label, owner.language.strings().config_save_failed());
+                win32::focus(edit);
             }
             state.borrow().outcome.is_break()
         },
-    )
+    )?;
+    Ok(())
 }
 
-impl Dialog for TargetNotePrompt<'_> {
-    fn class(&self) -> DialogClass {
-        DialogClass {
-            name: TARGET_NOTE_PROMPT_CLASS_NAME,
-            cursor_error: "load target note cursor",
-            create_error: "create target note prompt",
-            default_button: Some(ID_TARGET_NOTE_SAVE),
-            icons: DialogIcons::ClassOnly,
-            checkboxes: None,
-        }
-    }
-
-    unsafe fn create_controls(&mut self, controls: ControlParent) -> Result<()> {
-        let hwnd = controls.hwnd;
-        let strings = self.language.strings();
-        let note = self.current_note.unwrap_or_default();
-
-        let target = controls.label(
-            self.target_display,
-            if self.single_pid {
-                SS_OWNERDRAW_STYLE
-            } else {
-                SS_CENTERIMAGE_STYLE | SS_ENDELLIPSIS_STYLE | SS_NOPREFIX_STYLE
-            },
-            [MARGIN, TARGET_Y, CONTENT_WIDTH, TARGET_HEIGHT],
-        )?;
-        self.note_label = controls.label(
-            &self.description,
-            WINDOW_STYLE(0),
-            [MARGIN, DESCRIPTION_Y, CONTENT_WIDTH, DESCRIPTION_HEIGHT],
-        )?;
-        set_rtl_reading(self.note_label, self.language.is_rtl());
-        let edit = self.surface.create_edit(
-            controls,
-            ID_TARGET_NOTE_EDIT,
-            note,
-            WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            [MARGIN, EDIT_Y, CONTENT_WIDTH, EDIT_HEIGHT],
-            0,
-        )?;
-        install_note_edit_ime_handler(edit)?;
-        apply_native_control_theme(edit);
-        self.create_actions(controls, strings)?;
-        super::win32::set_font(target, self.target_font.handle(), true);
-        super::win32::set_font(self.note_label, self.surface.font.handle(), true);
-        super::win32::set_font(edit, self.input_font.handle(), true);
-        center_single_line_edit_in_frame(hwnd, self.surface.frame, edit, self.input_font.handle());
-        super::win32::focus(edit);
-        set_edit_caret_to_end(edit, note);
-        Ok(())
-    }
-
+impl Dialog for TargetNotePrompt {
     fn draw(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
         Some(if draw.hwndItem == self.surface.frame {
             self.surface.draw_edit_frame(draw)
@@ -269,7 +237,7 @@ impl Dialog for TargetNotePrompt<'_> {
             let colors = &self.surface.theme.palette;
             super::shapes::fill(draw.hDC, &draw.rcItem, colors.page);
             super::drawing::TextPainter::new(draw.hDC, self.target_font.handle()).process_label(
-                self.target_display,
+                &self.target_display,
                 draw.rcItem,
                 colors.text,
             );
@@ -299,9 +267,9 @@ impl Dialog for TargetNotePrompt<'_> {
                 let edit = self.surface.edit;
                 // WM_CLEAR에서 EN_CHANGE가 바로 돌아와 같은 대화상자를 다시 빌림
                 return DialogCommand::AfterBorrow(Box::new(move || unsafe {
-                    super::win32::send(edit, EM_SETSEL, 0, -1);
-                    super::win32::send(edit, WM_CLEAR, 0, 0);
-                    super::win32::focus(edit);
+                    win32::send(edit, EM_SETSEL, 0, -1);
+                    win32::send(edit, WM_CLEAR, 0, 0);
+                    win32::focus(edit);
                 }));
             }
             _ => {}
@@ -319,14 +287,14 @@ impl Dialog for TargetNotePrompt<'_> {
             if is_edit {
                 unsafe { SetTextColor(dc, colors.text) };
             }
-            return Some(super::win32::control_background(dc, colors.input));
+            return Some(win32::control_background(dc, colors.input));
         }
         let color = if child == self.note_label {
             colors.subtle_text
         } else {
             colors.text
         };
-        Some(super::win32::static_label_color(dc, color, colors.page))
+        Some(win32::static_label_color(dc, color, colors.page))
     }
 }
 

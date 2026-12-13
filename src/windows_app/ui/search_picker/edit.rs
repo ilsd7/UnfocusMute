@@ -1,29 +1,14 @@
+use super::super::prelude::*;
 use super::super::{
     drawing::{SINGLE_LINE, TextPainter},
     memory_bitmap::paint_buffered,
     shapes,
     theme::active_palette,
-    win32,
 };
 use super::{ARROW_SLOT_WIDTH, animation_setting_enabled, cue_fade::CueFade};
-use crate::windows_app::ui::{constants::WM_SEARCH_EDIT_BACKGROUND, geometry::edges, theme::px};
+use crate::windows_app::ui::{constants::WM_SEARCH_EDIT_BACKGROUND, theme::px};
 use std::cell::{Cell, RefCell};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, ExcludeClipRect, HDC, HGDIOBJ,
-};
-use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, VIRTUAL_KEY, VK_END, VK_HOME, VK_LEFT, VK_RIGHT,
-};
-use windows::Win32::UI::Shell::DefSubclassProc;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCaretPos, KillTimer, PRF_CLIENT, SPI_GETCLIENTAREAANIMATION, SetTimer, WM_CHAR,
-    WM_ERASEBKGND, WM_GETFONT, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_PAINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_SETTEXT,
-    WM_TIMER,
-};
 
 const CUE_FADE_TIMER: usize = 0x554D_0002;
 

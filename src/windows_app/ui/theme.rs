@@ -1,6 +1,7 @@
 mod fonts;
 mod palette;
 mod scale;
+use super::prelude::*;
 #[cfg(test)]
 mod tests;
 
@@ -15,18 +16,27 @@ use self::palette::{DARK_PALETTE, LIGHT_PALETTE};
 use crate::config::ThemePreference;
 use std::cell::Cell;
 use std::ffi::c_void;
-use windows::Win32::Foundation::{COLORREF, ERROR_SUCCESS, HWND};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, CreateSolidBrush, GetSysColor, GetSysColorBrush, HBRUSH,
-};
+use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::Controls::SetWindowTheme;
-use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-};
-use windows::core::{Owned, PCWSTR, w};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Surface {
+    Page,
+    Panel,
+    Toolbar,
+}
+
+impl Surface {
+    pub(super) fn background(self, palette: &ThemePalette) -> COLORREF {
+        match self {
+            Self::Page | Self::Toolbar => palette.page,
+            Self::Panel => palette.panel,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ResolvedTheme {
@@ -103,15 +113,11 @@ pub(super) fn panel_brush() -> HBRUSH {
 }
 
 pub(super) fn apply_window_theme(hwnd: HWND) {
-    let dark = i32::from(use_native_dark_mode());
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&dark as *const i32).cast::<c_void>(),
-            size_of::<i32>() as u32,
-        );
-    }
+    win32::set_dwm_u32(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        use_native_dark_mode().into(),
+    );
 }
 
 pub(super) fn apply_native_control_theme(hwnd: HWND) {
@@ -120,9 +126,10 @@ pub(super) fn apply_native_control_theme(hwnd: HWND) {
     } else {
         PCWSTR::null()
     };
-    unsafe {
-        let _ = SetWindowTheme(hwnd, theme, PCWSTR::null());
-    }
+    // SetWindowTheme이 같은 창에 동기로 보내는 WM_THEMECHANGED는 시스템 설정 변경이 아님
+    let previous = APPLYING_THEME.replace(hwnd);
+    let _ = unsafe { SetWindowTheme(hwnd, theme, PCWSTR::null()) };
+    APPLYING_THEME.set(previous);
 }
 
 fn use_native_dark_mode() -> bool {
@@ -130,8 +137,22 @@ fn use_native_dark_mode() -> bool {
 }
 
 thread_local! {
+    static APPLYING_THEME: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static ACTIVE_THEME: Cell<ResolvedTheme> = const { Cell::new(ResolvedTheme::Light) };
     static HIGH_CONTRAST: Cell<Option<ThemePalette>> = const { Cell::new(None) };
+}
+
+pub(super) fn theme_changed(hwnd: HWND, message: u32) -> bool {
+    if !matches!(
+        message,
+        WM_SYSCOLORCHANGE | WM_SETTINGCHANGE | WM_THEMECHANGED
+    ) {
+        return false;
+    }
+    if message != WM_THEMECHANGED || APPLYING_THEME.get() != hwnd {
+        refresh_high_contrast();
+    }
+    true
 }
 
 pub(super) fn refresh_high_contrast() {

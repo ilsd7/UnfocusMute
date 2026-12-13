@@ -1,25 +1,16 @@
 mod tracking;
+use super::prelude::*;
 use tracking::MenuTracking;
 pub(super) use tracking::{finish_incompatible_menu, init_popup};
 
 use super::geometry::inset;
-use super::theme::{ThemeSurface, px};
+use super::theme::ThemeSurface;
 use super::win32::with_utf16;
-use super::{drawing, shapes, theme, win32};
+use super::{drawing, shapes, theme};
 use std::mem::size_of;
-use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::{HBRUSH, HGDIOBJ};
 use windows::Win32::UI::Controls::ODS_GRAYED;
-use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_DISABLED, ODS_SELECTED};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, HMENU, TPM_RETURNCMD, TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetMenuItemCount, GetMenuItemID, GetMenuStringW, InsertMenuItemW, MENUINFO, MENUITEMINFOW,
-    MF_BYCOMMAND, MFS_DISABLED, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA, MIIM_FTYPE, MIIM_ID,
-    MIIM_STATE, MIIM_STRING, MIM_BACKGROUND, MIM_STYLE, MNS_NOCHECK, SetMenuInfo,
-};
-use windows::core::{Owned, PWSTR};
+use windows::Win32::UI::Controls::{ODS_DISABLED, ODS_SELECTED};
+use windows::core::PWSTR;
 
 const MIN_ITEM_HEIGHT: i32 = 30;
 const TEXT_INSET: i32 = 14;
@@ -208,9 +199,6 @@ mod tests {
         win32::measure_text_width,
     };
     use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetMenuInfo, GetMenuItemCount, GetMenuItemInfoW,
-    };
 
     #[test]
     fn native_captions_round_trip_across_the_stack_buffer_boundary() {

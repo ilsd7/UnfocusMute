@@ -1,38 +1,22 @@
 mod native;
-use super::constants::SS_OWNERDRAW_STYLE;
-use super::drawing::{SINGLE_LINE, TextPainter};
-use super::geometry::{edges, point};
+use super::drawing::SINGLE_LINE;
 use super::popup_list::{self as list_popup, PopupKind};
+use super::prelude::*;
 use super::shapes;
-use super::theme::{ThemePalette, apply_native_control_theme, px};
-use super::win32::{ChildClass, ControlParent};
+pub(super) use super::theme::Surface;
+use super::theme::apply_native_control_theme;
 use super::win32::{
-    NativeItems, center_control_vertically, invalidate_control, place_control_on_top,
-    storage_bytes_hint,
+    center_control_vertically, invalidate_control, place_control_on_top, storage_bytes_hint,
 };
-use crate::windows_app::error::{Context, Result};
 use native::popup_list;
 pub(super) use native::{activate_with_key, dropped};
 use std::cell::Cell;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::{HGDIOBJ, PS_INSIDEFRAME};
-use windows::Win32::UI::Controls::{CB_SETMINVISIBLE, DRAWITEMSTRUCT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CBS_DROPDOWNLIST, CBS_HASSTRINGS, CBS_OWNERDRAWFIXED, SWP_NOSIZE, WINDOW_STYLE, WS_TABSTOP,
-};
+use windows::Win32::UI::Controls::CB_SETMINVISIBLE;
 
 #[derive(Clone, Copy)]
 pub(super) struct ChoiceComboIds {
     pub(super) frame: i32,
     pub(super) combo: i32,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Surface {
-    Page,
-    Panel,
-    Toolbar,
 }
 
 impl Surface {
@@ -65,7 +49,7 @@ pub(super) struct ChoiceCombo {
     frame: HWND,
     combo: HWND,
     surface: Surface,
-    labels: Vec<&'static str>,
+    labels: &'static [&'static str],
     selected: usize,
     selection_at_open: Option<usize>,
     tracking_bounds: Cell<Option<[i32; 4]>>,
@@ -82,26 +66,25 @@ impl ChoiceCombo {
             frame,
             combo,
             surface,
-            labels: Vec::new(),
+            labels: &[],
             selected,
             selection_at_open: None,
             tracking_bounds: Cell::new(None),
         }
     }
 
-    pub(super) unsafe fn create(
+    pub(super) fn create(
         controls: ControlParent,
         font: HGDIOBJ,
         ids: ChoiceComboIds,
         bounds: [i32; 4],
         surface: Surface,
-        labels: &[&'static str],
+        labels: &'static [&'static str],
         selected: usize,
     ) -> Result<Self> {
-        let frame =
-            controls.create(ChildClass::Label, "", SS_OWNERDRAW_STYLE, bounds, ids.frame)?;
+        let frame = controls.create(win32::LABEL, "", SS_OWNERDRAW_STYLE, bounds, ids.frame)?;
         let combo = controls.create(
-            ChildClass::ComboBox,
+            win32::COMBO,
             "",
             WS_TABSTOP
                 | WINDOW_STYLE((CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32),
@@ -112,19 +95,18 @@ impl ChoiceCombo {
         let list = popup_list(combo).context("find choice popup list")?;
         list_popup::install(list, frame, PopupKind::NativeCombo)?;
         picker.apply_native_theme();
-        unsafe {
-            picker.set_font(font, true);
-            picker.set_items(labels, selected);
-            native::install(combo, frame, surface)?;
-            // SS_NOTIFY 없는 STATIC은 앞에 그려도 마우스 입력을 아래 콤보로 통과시킴
-            let _ = place_control_on_top(frame);
-            picker.layout(bounds);
-        }
+        picker.set_font(font, true);
+        picker.set_items(labels, selected);
+        // 서브클래스에는 같은 부모에 속한 프레임의 HWND만 보관
+        native::install(combo, frame, surface)?;
+        // SS_NOTIFY 없는 STATIC은 앞에 그려도 마우스 입력을 아래 콤보로 통과시킴
+        let _ = place_control_on_top(frame);
+        picker.layout(bounds);
         Ok(picker)
     }
 
     pub(super) fn set_accessible_name(&self, name: &str) {
-        super::win32::set_accessible_name(self.combo, name);
+        win32::set_accessible_name(self.combo, name);
     }
 
     pub(super) fn dropped(&self) -> bool {
@@ -132,34 +114,30 @@ impl ChoiceCombo {
     }
 
     pub(super) fn layout(&self, bounds: [i32; 4]) {
-        super::win32::move_logical(self.frame, bounds, false);
+        win32::move_logical(self.frame, bounds, false);
         invalidate_control(self.frame);
         if self.surface == Surface::Toolbar && self.dropped() {
             self.tracking_bounds.set(Some(bounds));
-            super::win32::move_logical(self.combo, bounds, false);
+            win32::move_logical(self.combo, bounds, false);
         } else {
             self.layout_native(bounds);
         }
     }
 
     fn layout_native(&self, [x, y, width, height]: [i32; 4]) {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CB_GETITEMHEIGHT, CB_SETDROPPEDWIDTH, CB_SETITEMHEIGHT, WM_GETFONT,
-        };
-        let send_combo =
-            |message, wp, lp| unsafe { super::win32::send(self.combo, message, wp, lp).0 };
+        let send_combo = |message, wp, lp| unsafe { win32::send(self.combo, message, wp, lp).0 };
         let row = send_combo(CB_GETITEMHEIGHT, 0, 0).max(1) as i32;
         let drop_height =
             height + super::theme::logical_px_covering(row * self.labels.len() as i32) + 2;
-        super::win32::move_logical(self.combo, [x, y, width, drop_height], false);
+        win32::move_logical(self.combo, [x, y, width, drop_height], false);
         if self.surface == Surface::Toolbar {
             let font = HGDIOBJ(send_combo(WM_GETFONT, 0, 0) as _);
             let list_width =
-                widest_label(self.combo, font, &self.labels) + 2 * list_popup::ROW_TEXT_MARGIN + 3;
+                widest_label(self.combo, font, self.labels) + 2 * list_popup::ROW_TEXT_MARGIN + 3;
             send_combo(CB_SETDROPPEDWIDTH, px(list_width) as usize, 0);
         }
-        if let Some(native) = super::win32::window_rect(self.combo)
-            && let Some(frame) = super::win32::window_rect(self.frame)
+        if let Some(native) = win32::window_rect(self.combo)
+            && let Some(frame) = win32::window_rect(self.frame)
         {
             let delta = (frame.bottom - frame.top) - (native.bottom - native.top);
             let current = send_combo(CB_GETITEMHEIGHT, usize::MAX, 0);
@@ -202,15 +180,10 @@ impl ChoiceCombo {
             return false;
         }
         let label = self.labels.get(self.selected).copied().unwrap_or_default();
-        let host_background = if self.surface == Surface::Panel {
-            palette.panel
-        } else {
-            palette.page
-        };
         let quiet = self.surface == Surface::Toolbar;
         let open = self.dropped();
         let focused = unsafe { GetFocus() } == self.combo;
-        let hovered_or_open = super::win32::control_is_hovered(self.combo) || open;
+        let hovered_or_open = win32::control_is_hovered(self.combo, self.frame) || open;
         let highlighted = hovered_or_open || focused;
         let contrast = palette.contrast_button(
             highlighted,
@@ -237,7 +210,7 @@ impl ChoiceCombo {
             |(bg, ink)| (bg, ink, ink, ink),
         );
         let rect = draw.rcItem;
-        shapes::fill(draw.hDC, &rect, host_background);
+        shapes::fill(draw.hDC, &rect, self.surface.background(palette));
         if framed {
             shapes::rounded(draw.hDC, rect, px(12), background, border, PS_INSIDEFRAME);
         }
@@ -272,7 +245,7 @@ impl ChoiceCombo {
     }
 
     pub(super) fn set_font(&self, font: HGDIOBJ, redraw: bool) {
-        super::win32::set_font(self.combo, font, redraw);
+        win32::set_font(self.combo, font, redraw);
         NativeItems::Combo(self.combo).set_row_height(list_popup::row_height(self.combo, font));
         if !redraw
             && self.dropped()
@@ -282,7 +255,7 @@ impl ChoiceCombo {
         }
     }
 
-    pub(super) fn set_items(&mut self, labels: &[&'static str], selected: usize) {
+    pub(super) fn set_items(&mut self, labels: &'static [&'static str], selected: usize) {
         let items = NativeItems::Combo(self.combo);
         let selection_changed = self.selected != selected;
         if self.labels != labels {
@@ -291,9 +264,8 @@ impl ChoiceCombo {
             for &label in labels {
                 items.add(label);
             }
-            self.labels.clear();
-            self.labels.extend_from_slice(labels);
-            unsafe { super::win32::send(self.combo, CB_SETMINVISIBLE, labels.len(), 0) };
+            self.labels = labels;
+            unsafe { win32::send(self.combo, CB_SETMINVISIBLE, labels.len(), 0) };
         } else if !selection_changed {
             return;
         }

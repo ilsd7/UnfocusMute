@@ -1,14 +1,7 @@
-use super::constants::{ID_QUIT, WM_TRAY_ICON};
+use super::prelude::*;
 use super::tray::TrayEvent;
 use super::win32::{
     dispatch_dialog_message, get_message, post_command, system_command_closes_or_minimizes,
-};
-use crate::windows_app::error::Result;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOTOWNER, GetAncestor, GetForegroundWindow, IsChild, IsWindow, IsWindowVisible, MSG,
-    PostQuitMessage, SW_SHOW, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_COMMAND, WM_SYSCOMMAND,
 };
 
 pub(super) struct ModalOwner {
@@ -31,7 +24,7 @@ impl ModalOwner {
     fn disable(&mut self) {
         self.was_enabled = unsafe { IsWindowEnabled(self.hwnd).as_bool() };
         if self.was_enabled {
-            super::win32::enable_control(self.hwnd, false);
+            win32::enable_control(self.hwnd, false);
         }
     }
 
@@ -60,7 +53,7 @@ impl ModalOwner {
         let foreground = self.was_enabled
             && unsafe { IsWindow(Some(dialog)).as_bool() && GetForegroundWindow() == dialog };
         if self.was_enabled {
-            super::win32::enable_control(self.hwnd, true);
+            win32::enable_control(self.hwnd, true);
         }
         // 다른 앱에서 포커스를 뺏지 않도록 대화상자가 전면에 있을 때만 부모 창으로 먼저 복귀
         if foreground && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
@@ -76,7 +69,7 @@ impl ModalOwner {
                 && IsWindowEnabled(self.focus).as_bool()
                 && IsWindowVisible(self.focus).as_bool()
             {
-                super::win32::focus(self.focus);
+                win32::focus(self.focus);
             }
         }
         if let Some(hwnd) = self.deferred_quit {
@@ -115,8 +108,6 @@ pub(super) unsafe fn run_modal_message_loop(
 mod tests {
     use super::super::win32::{TestWindow, test_message};
     use super::*;
-    use windows::Win32::Foundation::WPARAM;
-    use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_CONTEXTMENU};
 
     #[test]
     fn closing_a_modal_reposts_one_quit_and_discards_other_owner_commands() {

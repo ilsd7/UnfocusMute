@@ -1,14 +1,5 @@
-use super::{
-    geometry::{edges, point},
-    theme::px,
-    win32::SelectedGdiObject,
-};
-use windows::Win32::Foundation::{COLORREF, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{
-    CreatePen, DC_BRUSH, FillRect, FrameRect, GetStockObject, HBRUSH, HDC, NULL_PEN, PEN_STYLE,
-    PS_SOLID, Polygon, Polyline, RoundRect, SetDCBrushColor,
-};
-use windows::core::Owned;
+use super::prelude::*;
+use super::{geometry::point, win32::SelectedGdiObject};
 
 fn with_dc_brush(dc: HDC, color: COLORREF, paint: impl FnOnce(HBRUSH)) {
     unsafe {
@@ -66,6 +57,13 @@ pub(super) fn menu_selection(dc: HDC, row: RECT, palette: &super::theme::ThemePa
 }
 
 fn with_pen(dc: HDC, color: COLORREF, style: PEN_STYLE, width: i32, paint: impl FnOnce()) {
+    if style == PS_SOLID && width == 1 {
+        let _pen = SelectedGdiObject::select(dc, unsafe { GetStockObject(DC_PEN) });
+        let previous = unsafe { SetDCPenColor(dc, color) };
+        paint();
+        unsafe { SetDCPenColor(dc, previous) };
+        return;
+    }
     let pen = unsafe { Owned::new(CreatePen(style, width, color)) };
     let _selected = SelectedGdiObject::select(dc, (*pen).into());
     paint();
@@ -122,7 +120,6 @@ pub(super) fn disclosure_chevron(dc: HDC, center: POINT, expanded: bool, color: 
 mod tests {
     use super::*;
     use crate::windows_app::ui::{geometry::edges, memory_bitmap::MemoryBitmap};
-    use windows::Win32::Graphics::Gdi::GetDCBrushColor;
 
     #[test]
     fn adjacent_shapes_keep_their_colors_on_a_shared_dc() {
@@ -131,7 +128,10 @@ mod tests {
         let original = COLORREF(0x306090);
         let page = COLORREF(0x221100);
         let panel = COLORREF(0x5588aa);
-        unsafe { SetDCBrushColor(dc, original) };
+        unsafe {
+            SetDCBrushColor(dc, original);
+            SetDCPenColor(dc, original);
+        }
 
         fill(dc, &edges(0, 0, 32, 16), page);
         rounded(dc, edges(16, 0, 32, 16), 4, panel, panel, PS_SOLID);
@@ -139,5 +139,6 @@ mod tests {
         assert_eq!(surface.pixel_at(8, 8), page);
         assert_eq!(surface.pixel_at(24, 8), panel);
         assert_eq!(unsafe { GetDCBrushColor(dc) }, original);
+        assert_eq!(unsafe { GetDCPenColor(dc) }, original);
     }
 }

@@ -1,21 +1,16 @@
 mod runs;
+use super::super::prelude::*;
 
 use super::super::{
     drawing::{
         ELLIPSIZED_LINE, TextPainter, selected_text_center, text_ink_center_twice, visible_ink,
     },
-    geometry::edges,
     memory_bitmap::MemoryBitmap,
     process_choice::compact_group_label,
     search_picker::MAX_POPUP_ROWS,
     win32::set_transparent_text,
 };
 use std::{cell::Cell, ops::Range};
-use windows::Win32::Foundation::{COLORREF, RECT};
-use windows::Win32::Graphics::Gdi::{
-    DRAW_TEXT_FORMAT, DT_MODIFYSTRING, GdiTransparentBlt, HDC, HGDIOBJ,
-};
-use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 // DT_MODIFYSTRING은 말줄임표를 버퍼에 직접 씀. 길이를 -1로 넘겨 뒤에 확보한 공간을 원문에서 제외
 #[link(name = "user32")]
@@ -41,9 +36,7 @@ struct RowKey {
 }
 
 #[derive(Default)]
-pub(in crate::windows_app::ui) struct RowImages(
-    [Cell<Option<(RowKey, MemoryBitmap)>>; MAX_POPUP_ROWS],
-);
+pub(in super::super) struct RowImages([Cell<Option<(RowKey, MemoryBitmap)>>; MAX_POPUP_ROWS]);
 
 pub(super) fn draw(
     d: &DRAWITEMSTRUCT,
@@ -79,9 +72,14 @@ pub(super) fn draw(
     let slot = images.map(|images| &images.0[d.itemID as usize % MAX_POPUP_ROWS]);
     let bitmap = match slot.and_then(Cell::take) {
         Some((old, bitmap)) if old == key && blit(&bitmap) => bitmap,
-        _ => {
+        cached => {
+            // 스크롤이나 선택 변경으로 내용만 바뀌면 같은 DIB와 DC에 다시 그림
+            let mut bitmap = match cached {
+                Some((old, bitmap)) if old.size == key.size && old != key => bitmap,
+                _ => MemoryBitmap::new(d.hDC, width, height)?,
+            };
             let (font, label) = text();
-            let bitmap = render(d.hDC, &key, font, label)?;
+            render(&mut bitmap, &key, font, label)?;
             blit(&bitmap).then_some(bitmap)?
         }
     };
@@ -91,10 +89,13 @@ pub(super) fn draw(
     Some(())
 }
 
-fn render(dest: HDC, key: &RowKey, font: HGDIOBJ, mut text: Vec<u16>) -> Option<MemoryBitmap> {
+fn render(
+    bitmap: &mut MemoryBitmap,
+    key: &RowKey,
+    font: HGDIOBJ,
+    mut text: Vec<u16>,
+) -> Option<()> {
     let (width, height) = key.size;
-    // 모음 부호가 글자 폭 밖으로 나올 수 있어 비트맵은 행 너비로 잡음
-    let mut bitmap = MemoryBitmap::new(dest, width, height)?;
     let bg = key.background.0.swap_bytes() >> 8;
     bitmap.pixels().fill(bg);
     let dc = bitmap.dc();
@@ -139,7 +140,7 @@ fn render(dest: HDC, key: &RowKey, font: HGDIOBJ, mut text: Vec<u16>) -> Option<
             shift_columns(pixels, width as usize, cols, dy, bg);
         }
     }
-    Some(bitmap)
+    Some(())
 }
 
 fn shift_columns(pixels: &mut [u32], width: usize, cols: Range<usize>, dy: i32, bg: u32) {

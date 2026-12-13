@@ -164,7 +164,6 @@ fn arrows_start_from_the_selection_nearest_the_last_click() {
 
 #[test]
 fn moving_focus_to_another_control_clears_the_row_highlight() {
-    use super::win32::ChildClass;
     use windows::Win32::UI::WindowsAndMessaging::WS_TABSTOP;
 
     let config = crate::fixtures::config(&["first.exe", "second.exe"]);
@@ -173,7 +172,7 @@ fn moving_focus_to_another_control_clears_the_row_highlight() {
     let button = fixture
         .window
         .controls
-        .create(ChildClass::Button, "", WS_TABSTOP, [0; 4], 2)
+        .create(win32::BUTTON, "", WS_TABSTOP, [0; 4], 2)
         .unwrap();
     selection::select_only(list, Some(1));
     fixture.send(WM_KILLFOCUS, button.0 as usize, 0);
@@ -247,7 +246,7 @@ fn ctrl_click_context_commands_change_only_the_selected_registrations() {
         app.controls.add_selected_button =
             fixture
                 .window
-                .child(win32::ChildClass::Button, Default::default(), [0; 4]);
+                .child(win32::BUTTON, Default::default(), [0; 4]);
         win32::set_text(edit, "c.exe");
         app.search.picker = Some(picker);
         app.add_process_picker_target();
@@ -295,7 +294,7 @@ fn ctrl_click_context_commands_change_only_the_selected_registrations() {
     let note = apply(keyboard, ID_TARGET_CONTEXT_EDIT_NOTE).unwrap();
     {
         let mut app = state.app.borrow_mut();
-        app.save_target_note(&note, " shared  ").unwrap();
+        assert!(app.save_target_note(&note, " shared  "));
         let notes = &app.config.targets;
         assert!(std::rc::Rc::ptr_eq(
             notes[0].note.as_ref().unwrap(),

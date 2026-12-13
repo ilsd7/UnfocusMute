@@ -1,9 +1,6 @@
+use super::super::prelude::*;
 use super::{DONE, HANDLED};
-use crate::windows_app::ui::constants::{ID_TARGETS, WM_REFRESH_TARGET_SCROLL};
-use crate::windows_app::ui::{checkbox, main_paint, popup_menu, win32};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::HDC;
-use windows::Win32::UI::WindowsAndMessaging::*;
+use crate::windows_app::ui::{main_paint, popup_menu, theme::Surface};
 
 pub(super) unsafe fn handle_window_surface(
     hwnd: HWND,
@@ -16,15 +13,9 @@ pub(super) unsafe fn handle_window_surface(
         WM_ENDSESSION if wparam.0 == 0 => return Some(DONE),
         _ => {}
     }
-    if let Some(result) = unsafe {
-        win32::control_paint_message(
-            hwnd,
-            message,
-            wparam,
-            lparam,
-            Some(checkbox::HostSurface::Page),
-        )
-    } {
+    if let Some(result) =
+        unsafe { win32::control_paint_message(hwnd, message, wparam, lparam, Some(Surface::Page)) }
+    {
         return Some(result);
     }
     match message {

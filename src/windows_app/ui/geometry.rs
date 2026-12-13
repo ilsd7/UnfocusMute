@@ -1,8 +1,4 @@
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    MoveWindow, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos,
-};
+use super::prelude::*;
 
 pub(super) const SCALE_BASE: i32 = 1_000;
 

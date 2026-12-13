@@ -1,23 +1,13 @@
 mod sizing;
+use super::prelude::*;
 use sizing::{
     ClientCanvas, DEFAULT_USER_UI_SCALE, constrain_rect_to_client_aspect, fitted_user_scale,
     main_client_canvas, scale_i32, user_scale_for_logical_size,
 };
 
-use super::constants::{WINDOW_HEIGHT, WINDOW_WIDTH};
-use super::geometry::{edges, rect_size};
-use super::theme::{px, set_user_ui_scale, system_px, user_ui_scale};
+use super::theme::{set_user_ui_scale, system_px, user_ui_scale};
 use super::win32::{window_frame_size, window_rect as native_window_rect};
 use crate::config::{AppConfig, WindowPosition, WindowSize};
-use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
-    MonitorFromWindow,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-};
 
 const MIN_VISIBLE_EDGE: i32 = 80;
 
@@ -84,7 +74,7 @@ pub(super) fn current_logical_window_size() -> WindowSize {
 }
 
 pub(super) fn update_user_scale_from_window(hwnd: HWND) -> bool {
-    let Some(rect) = super::win32::client_rect(hwnd) else {
+    let Some(rect) = win32::client_rect(hwnd) else {
         return false;
     };
     let (width, height) = rect_size(rect);

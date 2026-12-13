@@ -170,11 +170,10 @@ mod tests {
 
     #[test]
     fn native_labels_keep_the_identity_and_follow_display_order() {
-        use super::super::win32::{ChildClass, TestWindow};
+        use super::super::win32::{self, TestWindow};
         let _com = crate::windows_app::com::ComApartment::sta().unwrap();
         let parent = TestWindow::new([0; 4]);
-        let items =
-            NativeItems::List(parent.child(ChildClass::ListBox, Default::default(), [0; 4]));
+        let items = NativeItems::List(parent.child(win32::LIST, Default::default(), [0; 4]));
         let mut list = TargetList::default();
         let mut config = AppConfig::default();
         let plain = "browser.exe";

@@ -309,14 +309,10 @@ unsafe fn dispatch_window_message(
             );
         }
         WM_SHOW_PROCESS_RESULTS => {
-            let request = app
-                .search
-                .picker
-                .as_ref()
-                .and_then(|picker| picker.prepare_show_popup());
+            let picker = app.search.picker.clone();
             drop(app);
-            if let Some(request) = request {
-                request.show();
+            if let Some(picker) = picker {
+                picker.show_pending();
             }
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {

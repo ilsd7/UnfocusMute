@@ -1,64 +1,67 @@
 use crate::windows_app::ui::geometry::{SCALE_BASE, scale_extent};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::cell::Cell;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 
 const BASE_DPI: i32 = 96;
 const MIN_USER_UI_SCALE: i32 = 250;
 const MAX_USER_UI_SCALE: i32 = 10_000;
 
-static SYSTEM_UI_SCALE: OnceLock<i32> = OnceLock::new();
-// 상위 32비트는 사용자 배율, 하위 32비트는 시스템 DPI까지 반영한 배율
-// 하위 값 0은 시스템 배율을 그대로 쓴다는 뜻. DPI 조회는 배율이 필요할 때까지 미룸
-static UI_SCALE: AtomicU64 = AtomicU64::new((SCALE_BASE as u64) << 32);
-
-pub(in crate::windows_app::ui) fn px(value: i32) -> i32 {
-    scale_i32(value, ui_scale())
+// 메인 창과 모달 대화상자가 같은 UI 스레드에서 배율을 공유
+#[derive(Clone, Copy)]
+struct Scale {
+    system: i32,
+    user: i32,
+    effective: i32,
 }
 
-pub(in crate::windows_app::ui) fn logical_px_covering(value: i32) -> i32 {
-    logical_extent_covering(value, ui_scale())
+thread_local! {
+    static SCALE: Cell<Scale> = {
+        let system = dpi_scale();
+        Cell::new(Scale { system, user: SCALE_BASE, effective: system })
+    };
 }
 
-pub(in crate::windows_app::ui) fn logical_span_covering(origin: i32, pixels: i32) -> i32 {
-    logical_span_covering_at_scale(origin, pixels, ui_scale())
+pub(in super::super) fn px(value: i32) -> i32 {
+    scale_i32(value, SCALE.get().effective)
 }
 
-pub(in crate::windows_app::ui) fn system_px(value: i32) -> i32 {
-    scale_i32(value, system_ui_scale())
+pub(in super::super) fn logical_px_covering(value: i32) -> i32 {
+    logical_extent_covering(value, SCALE.get().effective)
 }
 
-pub(in crate::windows_app::ui) fn set_user_ui_scale(scale: i32) -> bool {
-    let scale = scale.clamp(MIN_USER_UI_SCALE, MAX_USER_UI_SCALE);
-    if user_ui_scale() == scale {
+pub(in super::super) fn logical_span_covering(origin: i32, pixels: i32) -> i32 {
+    logical_span_covering_at_scale(origin, pixels, SCALE.get().effective)
+}
+
+pub(in super::super) fn system_px(value: i32) -> i32 {
+    scale_i32(value, SCALE.get().system)
+}
+
+pub(in super::super) fn set_user_ui_scale(scale: i32) -> bool {
+    let user = scale.clamp(MIN_USER_UI_SCALE, MAX_USER_UI_SCALE);
+    let previous = SCALE.get();
+    if user == previous.user {
         return false;
     }
-    let effective = scale_extent(system_ui_scale(), scale, SCALE_BASE);
-    let next = ((scale as u64) << 32) | effective as u64;
-    (UI_SCALE.swap(next, Ordering::Relaxed) >> 32) as i32 != scale
+    let effective = scale_extent(previous.system, user, SCALE_BASE);
+    SCALE.set(Scale {
+        user,
+        effective,
+        ..previous
+    });
+    true
 }
 
-pub(in crate::windows_app::ui) fn user_ui_scale() -> i32 {
-    (UI_SCALE.load(Ordering::Relaxed) >> 32) as i32
+pub(in super::super) fn user_ui_scale() -> i32 {
+    SCALE.get().user
 }
 
-fn effective_ui_dpi() -> i32 {
-    scale_i32(BASE_DPI, ui_scale()).max(1)
-}
-
-pub(in crate::windows_app::ui) fn ui_dpi() -> u32 {
-    effective_ui_dpi() as u32
+pub(in super::super) fn ui_dpi() -> u32 {
+    px(BASE_DPI).max(1) as u32
 }
 
 pub(super) fn font_pixel_height(point_size: i32) -> i32 {
-    -((point_size * effective_ui_dpi() + 36) / 72)
-}
-
-fn ui_scale() -> i32 {
-    match UI_SCALE.load(Ordering::Relaxed) as i32 {
-        0 => system_ui_scale(),
-        scale => scale,
-    }
+    -((point_size * ui_dpi() as i32 + 36) / 72)
 }
 
 fn logical_extent_covering(value: i32, scale: i32) -> i32 {
@@ -71,10 +74,6 @@ fn logical_span_covering_at_scale(origin: i32, pixels: i32, scale: i32) -> i32 {
     // 위치와 높이를 따로 변환하면 한 픽셀이 모자랄 수 있어 반올림한 시작점에 필요한 높이를 더함
     let end_px = scale_i32(origin, scale).saturating_add(pixels);
     (logical_extent_covering(end_px, scale) - origin).max(0)
-}
-
-fn system_ui_scale() -> i32 {
-    *SYSTEM_UI_SCALE.get_or_init(dpi_scale)
 }
 
 fn dpi_scale() -> i32 {

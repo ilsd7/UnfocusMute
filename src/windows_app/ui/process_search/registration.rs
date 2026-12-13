@@ -220,9 +220,7 @@ mod tests {
         let list = fixture.list;
         let app = &mut *fixture.state.app.borrow_mut();
         app.controls.add_selected_button =
-            fixture
-                .window
-                .child(win32::ChildClass::Button, WINDOW_STYLE(0), [0; 4]);
+            fixture.window.child(win32::BUTTON, WINDOW_STYLE(0), [0; 4]);
         let edit = picker.edit();
         app.search.picker = Some(picker);
         let height = win32::client_rect(list).unwrap().bottom;

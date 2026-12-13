@@ -1,8 +1,4 @@
-use windows::Win32::Foundation::COLORREF;
-use windows::Win32::Graphics::Gdi::{
-    COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
-    COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT, SYS_COLOR_INDEX,
-};
+use super::super::prelude::*;
 
 macro_rules! palettes {
     (
@@ -11,9 +7,9 @@ macro_rules! palettes {
         $($field:ident: $light:expr, $dark:expr, $contrast:ident;)+
     ) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub(in crate::windows_app::ui) struct ThemePalette {
+        pub(in super::super) struct ThemePalette {
             contrast_selected_text: Option<COLORREF>,
-            $(pub(in crate::windows_app::ui) $field: COLORREF,)+
+            $(pub(in super::super) $field: COLORREF,)+
         }
 
         pub(super) const LIGHT_PALETTE: ThemePalette = ThemePalette {
@@ -77,7 +73,7 @@ palettes! {
 }
 
 impl ThemePalette {
-    pub(in crate::windows_app::ui) fn contrast_button(
+    pub(in super::super) fn contrast_button(
         &self,
         highlighted: bool,
         disabled: bool,
@@ -90,7 +86,7 @@ impl ThemePalette {
         )
     }
 
-    pub(in crate::windows_app::ui) fn contrast_row(
+    pub(in super::super) fn contrast_row(
         &self,
         selected: bool,
         disabled: bool,
@@ -98,10 +94,7 @@ impl ThemePalette {
         self.contrast_colors(self.panel, (self.panel, self.text), selected, disabled)
     }
 
-    pub(in crate::windows_app::ui) fn contrast_link(
-        &self,
-        disabled: bool,
-    ) -> Option<(COLORREF, COLORREF)> {
+    pub(in super::super) fn contrast_link(&self, disabled: bool) -> Option<(COLORREF, COLORREF)> {
         self.contrast_colors(self.page, (self.page, self.link), false, disabled)
     }
 
@@ -123,12 +116,7 @@ impl ThemePalette {
     }
 }
 
-pub(in crate::windows_app::ui) fn mix_colors(
-    a: COLORREF,
-    b: COLORREF,
-    weight: u32,
-    total: u32,
-) -> COLORREF {
+pub(in super::super) fn mix_colors(a: COLORREF, b: COLORREF, weight: u32, total: u32) -> COLORREF {
     let a = a.0.to_le_bytes();
     let b = b.0.to_le_bytes();
     COLORREF(u32::from_le_bytes(std::array::from_fn(|i| {

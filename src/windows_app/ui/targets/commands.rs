@@ -1,8 +1,6 @@
 use super::super::Reload;
 use super::super::geometry::{lparam_point, point};
-use super::super::{
-    AppWindow, TargetNoteDialogRequest, constants::*, popup_menu, status_text::pause_action, win32,
-};
+use super::super::{AppWindow, constants::*, popup_menu, status_text::pause_action, win32};
 use super::{selection, target_list_row_at_client_point};
 use crate::config::{AppConfig, TargetId, TargetLookup, TargetProcess, normalize_target_note};
 use crate::i18n::Strings;
@@ -42,7 +40,7 @@ impl TargetContextMenuRequest {
         &self,
         app: &mut AppWindow,
         id: i32,
-    ) -> Option<TargetNoteDialogRequest> {
+    ) -> Option<Vec<TargetProcess>> {
         if app.runtime.live.ending() {
             return None;
         }
@@ -71,7 +69,7 @@ impl TargetContextMenuRequest {
                 }
             }
             ID_TARGET_CONTEXT_EDIT_NOTE => {
-                return Some(TargetNoteDialogRequest::new(app.dialog_owner(), targets));
+                return Some(targets);
             }
             _ => {}
         }
@@ -94,39 +92,24 @@ fn edit_targets(
 }
 
 impl AppWindow {
-    pub(in super::super) fn prepare_selected_target_note_dialog(
-        &mut self,
-    ) -> Option<TargetNoteDialogRequest> {
-        self.reload_config(Reload::IfChanged);
-        Some(TargetNoteDialogRequest::new(
-            self.dialog_owner(),
-            vec![self.selected_target()?.clone()],
-        ))
-    }
-
     pub(in super::super) fn save_target_note(
         &mut self,
-        request: &TargetNoteDialogRequest,
+        targets: &[TargetProcess],
         note: &str,
-    ) -> Result<(), &'static str> {
+    ) -> bool {
         self.reload_config(Reload::IfChanged);
         let note = normalize_target_note(note).as_deref().map(Rc::from);
         if self.save_config_edit(|config| {
-            edit_targets(config, &request.targets, |c, i| {
-                c.set_normalized_note_at(i, &note)
-            })
+            edit_targets(config, targets, |c, i| c.set_normalized_note_at(i, &note))
         }) {
             self.refresh_target_list();
-            return Ok(());
+            return true;
         }
-        let mut remaining = request
-            .targets
+        let mut remaining = targets
             .iter()
             .filter_map(|t| self.config.targets.find_target(t.identity()))
             .peekable();
-        (remaining.peek().is_some() && remaining.all(|t| t.note == note))
-            .then_some(())
-            .ok_or(request.owner.language.strings().config_save_failed())
+        remaining.peek().is_some() && remaining.all(|t| t.note == note)
     }
 
     fn remove_targets(&mut self, targets: &[TargetProcess]) {

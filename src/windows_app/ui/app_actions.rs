@@ -10,8 +10,8 @@ use super::targets::TargetContextMenuRequest;
 use super::theme::resolve_theme;
 use super::tray::TrayMenuRequest;
 use super::win32::Command;
-use super::{AppWindow, InfoDialogRequest, ProcessListSource, TargetNoteDialogRequest, win32};
-use crate::config::{PreferenceUpdate, Preferences};
+use super::{AppWindow, InfoDialogRequest, ProcessListSource, win32};
+use crate::config::{PreferenceUpdate, Preferences, TargetProcess};
 use crate::windows_app::error::Result;
 use std::cell::RefCell;
 use windows::Win32::Foundation::HWND;
@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub(super) enum MainWindowAction {
     OpenSettings,
-    EditTargetNote(TargetNoteDialogRequest),
+    EditTargetNote(Vec<TargetProcess>),
     ShowIssues(u16),
     ShowInfo(InfoDialogRequest),
     ShowTrayMenu(TrayMenuRequest),
@@ -39,31 +39,24 @@ pub(super) fn execute_main_window_action(state: &RefCell<AppWindow>, action: Mai
                 let app = state.borrow();
                 (app.hwnd, app.resources, Preferences::from(&app.config))
             };
-            let result = unsafe {
-                prompt_settings(parent, resources, initial, |updates| {
-                    let mut app = state.borrow_mut();
-                    if !app.runtime.live.ending() {
-                        for update in updates {
-                            app.apply_settings_update(update);
-                        }
+            let result = prompt_settings(parent, resources, initial, |updates| {
+                let mut app = state.borrow_mut();
+                if !app.runtime.live.ending() {
+                    for update in updates {
+                        app.apply_settings_update(update);
                     }
-                    Preferences::from(&app.config)
-                })
-            };
+                }
+                Preferences::from(&app.config)
+            });
             state.borrow_mut().settings_window_open = false;
             report_dialog_error(state, "settings-window-failed", result);
         }
-        EditTargetNote(request) => {
-            let result = unsafe {
-                prompt_target_note(&request, |note| {
-                    let mut app = state.borrow_mut();
-                    if app.runtime.live.ending() {
-                        Ok(())
-                    } else {
-                        app.save_target_note(&request, note)
-                    }
-                })
-            };
+        EditTargetNote(targets) => {
+            let owner = state.borrow().dialog_owner();
+            let result = prompt_target_note(owner, &targets, |note| {
+                let mut app = state.borrow_mut();
+                app.runtime.live.ending() || app.save_target_note(&targets, note)
+            });
             report_dialog_error(state, "target-note-window-failed", result);
         }
         ShowIssues(issues) => show_issues(state, issues),
@@ -216,9 +209,10 @@ impl AppWindow {
             }
             ID_QUIT => return Some(MainWindowAction::Close),
             ID_TARGETS if notification == LBN_DBLCLK as u16 => {
-                return self
-                    .prepare_selected_target_note_dialog()
-                    .map(MainWindowAction::EditTargetNote);
+                self.reload_config(Reload::IfChanged);
+                return Some(MainWindowAction::EditTargetNote(vec![
+                    self.selected_target()?.clone(),
+                ]));
             }
             _ => {}
         }

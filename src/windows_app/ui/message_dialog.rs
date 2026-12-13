@@ -1,34 +1,20 @@
 mod layout;
+use super::prelude::*;
 
-use super::constants::{
-    ID_ISSUE_DIALOG_COPY, ID_ISSUE_DIALOG_DETAIL, ID_ISSUE_DIALOG_IGNORE, INFO_DIALOG_CLASS_NAME,
-    ISSUE_DIALOG_CLASS_NAME, SS_NOPREFIX_STYLE, SS_OWNERDRAW_STYLE,
-};
 use super::dialog::{
-    Command, Dialog, DialogButtons, DialogClass, DialogCommand, DialogIcons, DialogSurface,
-    run_dialog,
+    Dialog, DialogButtons, DialogClass, DialogCommand, DialogIcons, DialogSurface,
 };
-use super::drawing::TextPainter;
 use super::geometry::place_after;
-use super::theme::{
-    UI_FONT_POINTS, UiFont, apply_native_control_theme, px, resolve_theme, set_active_theme,
-};
-use super::win32::{
-    ControlParent, WindowResources, rtl_text_format, set_rtl_reading, themed_control_color,
-    window_frame_size,
-};
+use super::theme::{UI_FONT_POINTS, apply_native_control_theme, resolve_theme, set_active_theme};
+use super::win32::{rtl_text_format, set_rtl_reading, themed_control_color, window_frame_size};
 use crate::config::ThemePreference;
 use crate::i18n::Language;
-use crate::windows_app::error::{Context, Result};
 use crate::windows_app::error_message_box;
 use layout::{DETAIL_INSET, MessageKind, MessageLayout};
-use std::{borrow::Cow, cell::RefCell};
-use windows::Win32::Foundation::{HWND, LRESULT};
-use windows::Win32::Graphics::Gdi::{DT_NOCLIP, DT_NOPREFIX, DT_WORDBREAK, HDC};
-use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODT_STATIC};
-use windows::Win32::UI::WindowsAndMessaging::{IDCANCEL, WINDOW_STYLE, WM_COPY, WS_VSCROLL};
+use std::borrow::Cow;
+use windows::Win32::UI::Controls::{EM_SETSEL, ODT_STATIC};
 
-const EDIT_STYLE: WINDOW_STYLE = WINDOW_STYLE(0x0004 | 0x0040 | 0x0800);
+const EDIT_STYLE: WINDOW_STYLE = WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32);
 const DIAGNOSTIC_APP_VERSION: &str = concat!("UnfocusMute v", env!("CARGO_PKG_VERSION"));
 
 pub(super) struct IssueDialogContent<'a> {
@@ -75,9 +61,7 @@ struct MessageDialog<'a> {
     kind: MessageKind,
     content: &'a IssueDialogContent<'a>,
     language: Language,
-    detail: Option<String>,
     layout: MessageLayout,
-    buttons: DialogButtons,
     result: Option<IssueDialogResult>,
     summary: HWND,
     surface: DialogSurface,
@@ -147,25 +131,42 @@ impl DialogOwner {
                 break (font, layout, buttons);
             }
         };
-        let client = layout.client;
-        let state = RefCell::new(MessageDialog {
-            kind,
-            content,
-            language,
-            detail,
-            layout,
-            buttons,
-            surface: DialogSurface::new(preference, font),
-            result: None,
-            summary: HWND::default(),
-        });
-        run_dialog(&state, owner, resources, content.title, client, &mut |_| {
-            state.borrow().result.is_some()
-        })?;
-        Ok(state
-            .borrow()
-            .result
-            .unwrap_or(IssueDialogResult::Dismissed))
+        let class = match kind {
+            MessageKind::Info => DialogClass {
+                name: INFO_DIALOG_CLASS_NAME,
+                cursor_error: "load info dialog cursor",
+                create_error: "create info dialog",
+                icons: DialogIcons::ClassOnly,
+                default_button: Some(kind.ok_id()),
+                checkboxes: None,
+            },
+            MessageKind::Issue => DialogClass {
+                name: ISSUE_DIALOG_CLASS_NAME,
+                cursor_error: "load issue dialog cursor",
+                create_error: "create issue dialog",
+                icons: DialogIcons::AfterControls,
+                default_button: Some(kind.ok_id()),
+                checkboxes: None,
+            },
+        };
+        let dialog = class.show(
+            owner,
+            resources,
+            content.title,
+            layout.client,
+            |controls| {
+                self.create_message(
+                    controls,
+                    kind,
+                    content,
+                    font,
+                    (layout, buttons),
+                    detail.as_deref(),
+                )
+            },
+            |_, state| state.borrow().result.is_some(),
+        )?;
+        Ok(dialog.result.unwrap_or(IssueDialogResult::Dismissed))
     }
 
     pub(super) fn report(self, content: &IssueDialogContent) -> IssueDialogResult {
@@ -174,33 +175,18 @@ impl DialogOwner {
             IssueDialogResult::Acknowledged
         })
     }
-}
 
-impl Dialog for MessageDialog<'_> {
-    fn class(&self) -> DialogClass {
-        match self.kind {
-            MessageKind::Info => DialogClass {
-                name: INFO_DIALOG_CLASS_NAME,
-                cursor_error: "load info dialog cursor",
-                create_error: "create info dialog",
-                icons: DialogIcons::ClassOnly,
-                default_button: Some(self.kind.ok_id()),
-                checkboxes: None,
-            },
-            MessageKind::Issue => DialogClass {
-                name: ISSUE_DIALOG_CLASS_NAME,
-                cursor_error: "load issue dialog cursor",
-                create_error: "create issue dialog",
-                icons: DialogIcons::AfterControls,
-                default_button: Some(self.kind.ok_id()),
-                checkboxes: None,
-            },
-        }
-    }
-
-    unsafe fn create_controls(&mut self, controls: ControlParent) -> Result<()> {
-        let layout = &self.layout;
-        let font = self.surface.font.handle();
+    fn create_message<'a>(
+        self,
+        controls: ControlParent,
+        kind: MessageKind,
+        content: &'a IssueDialogContent<'a>,
+        font: UiFont,
+        (layout, buttons): (MessageLayout, DialogButtons),
+        detail: Option<&str>,
+    ) -> Result<MessageDialog<'a>> {
+        let mut surface = DialogSurface::new(self.theme, font);
+        let font = surface.font.handle();
         // 힌디어처럼 양쪽으로 획이 뻗는 글꼴도 줄바꿈 위치는 유지하고 그릴 영역만 넓힘
         let label = |text, [x, y, w, h]: [i32; 4]| {
             let label = controls.label(
@@ -209,15 +195,15 @@ impl Dialog for MessageDialog<'_> {
                 [x - 1, y, w + 2, h],
             )?;
             set_rtl_reading(label, self.language.is_rtl());
-            super::win32::set_font(label, font, true);
+            win32::set_font(label, font, true);
             Ok::<_, crate::windows_app::error::AppError>(label)
         };
-        self.summary = label(self.content.summary, layout.summary)?;
-        if let Some(text) = self.content.explanation() {
+        let summary = label(content.summary, layout.summary)?;
+        if let Some(text) = content.explanation() {
             label(text, layout.explanation)?;
         }
-        if let Some(text) = self.detail.as_deref() {
-            let edit = self.surface.create_edit(
+        if let Some(text) = detail {
+            let edit = surface.create_edit(
                 controls,
                 ID_ISSUE_DIALOG_DETAIL,
                 text,
@@ -226,21 +212,30 @@ impl Dialog for MessageDialog<'_> {
                 DETAIL_INSET,
             )?;
             apply_native_control_theme(edit);
-            place_after(self.surface.frame, edit)
-                .context("place issue detail frame behind edit")?;
-            for item in [self.surface.frame, edit] {
-                super::win32::set_font(item, font, true);
+            place_after(surface.frame, edit).context("place issue detail frame behind edit")?;
+            for item in [surface.frame, edit] {
+                win32::set_font(item, font, true);
             }
         }
-        let [_, _, ok] = self.buttons.create(controls, font, layout.actions)?;
-        super::win32::focus(if self.surface.edit.is_invalid() {
+        let [_, _, ok] = buttons.create(controls, font, layout.actions)?;
+        win32::focus(if surface.edit.is_invalid() {
             ok
         } else {
-            self.surface.edit
+            surface.edit
         });
-        Ok(())
+        Ok(MessageDialog {
+            kind,
+            content,
+            language: self.language,
+            layout,
+            result: None,
+            summary,
+            surface,
+        })
     }
+}
 
+impl Dialog for MessageDialog<'_> {
     fn draw(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
         let id = draw.CtlID as i32;
         if self.kind == MessageKind::Issue && draw.hwndItem == self.surface.frame {
@@ -283,8 +278,8 @@ impl Dialog for MessageDialog<'_> {
         if id == ID_ISSUE_DIALOG_COPY && self.kind == MessageKind::Issue {
             if !self.surface.edit.is_invalid() {
                 unsafe {
-                    super::win32::send(self.surface.edit, EM_SETSEL, 0, -1);
-                    super::win32::send(self.surface.edit, WM_COPY, 0, 0);
+                    win32::send(self.surface.edit, EM_SETSEL, 0, -1);
+                    win32::send(self.surface.edit, WM_COPY, 0, 0);
                 }
             }
         } else {

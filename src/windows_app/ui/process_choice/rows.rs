@@ -1,3 +1,4 @@
+use super::super::RowChange;
 use super::{ProcessChoice, search_terms};
 use crate::{
     config::{lowercase_if_needed, needs_lowercase, trim_input_padding_start},
@@ -6,7 +7,7 @@ use crate::{
 use std::ops::Range;
 
 #[derive(Default)]
-pub(in crate::windows_app::ui) struct ProcessRows {
+pub(in super::super) struct ProcessRows {
     text: String,
     rows: Vec<Row>,
     visible: Vec<usize>,
@@ -15,45 +16,47 @@ pub(in crate::windows_app::ui) struct ProcessRows {
 
 struct Row {
     start: usize,
-    name_end: usize,
-    label_end: usize,
+    // 이름 한 개는 32,768 UTF-16 단위, 번역 문구는 64KiB 이내. 전체 버퍼의 위치만 usize
+    name_bytes: u32,
+    label_bytes: u32,
     pid_or_count: usize,
 }
 
 impl ProcessRows {
-    pub(in crate::windows_app::ui) fn from_processes(
+    pub(in super::super) fn from_processes(
         processes: &[ProcessInfo],
         by_pid: bool,
         count_template: &str,
     ) -> Self {
         // 입력은 파일명과 PID 순이므로 같은 파일명의 프로세스는 연달아 나옴
-        if by_pid {
-            let rows = processes.iter().map(|p| (p.name.as_str(), p.pid as usize));
-            Self::collect_rows(rows, None)
-        } else {
-            let groups = processes.chunk_by(|a, b| a.name == b.name);
-            Self::collect_rows(
-                groups.map(|g| (g[0].name.as_str(), g.len())),
-                Some(count_template),
-            )
-        }
+        let groups = processes.chunk_by(|a, b| !by_pid && a.name == b.name);
+        let entries = groups.map(|group| {
+            let first = &group[0];
+            let value = if by_pid {
+                first.pid as usize
+            } else {
+                group.len()
+            };
+            (first.name.as_str(), value)
+        });
+        Self::collect_rows(entries, (!by_pid).then_some(count_template))
     }
 
-    pub(in crate::windows_app::ui) fn total(&self) -> usize {
+    pub(in super::super) fn total(&self) -> usize {
         self.rows.len()
     }
 
-    pub(in crate::windows_app::ui) fn choice(&self, index: usize) -> ProcessChoice<'_> {
+    pub(in super::super) fn choice(&self, index: usize) -> ProcessChoice<'_> {
         Row::choice(&self.rows, &self.text, self.by_pid, index)
     }
 
-    pub(in crate::windows_app::ui) fn name_range(&self, name: &str) -> Range<usize> {
+    pub(in super::super) fn name_range(&self, name: &str) -> Range<usize> {
         let start = self.rows.partition_point(|row| row.name(&self.text) < name);
         let len = self.rows[start..].partition_point(|row| row.name(&self.text) == name);
         start..start + len
     }
 
-    pub(in crate::windows_app::ui) fn completion(&self, query: &str) -> Option<&str> {
+    pub(in super::super) fn completion(&self, query: &str) -> Option<&str> {
         let query = trim_input_padding_start(query);
         if query.is_empty() {
             return None;
@@ -74,8 +77,11 @@ impl ProcessRows {
         let by_pid = template.is_none();
         let fold_count_label = template.is_some_and(needs_lowercase);
         let count_format = template.and_then(|s| s.split_once("{count}"));
+        let (min, max) = entries.size_hint();
+        // PID 모드에서는 그룹당 프로세스가 하나라 상한이 곧 행 수
+        let capacity = if by_pid { max.unwrap_or(min) } else { min };
         let mut text = String::new();
-        let mut rows = Vec::with_capacity(entries.size_hint().0);
+        let mut rows = Vec::with_capacity(capacity);
         for (name, pid_or_count) in entries {
             let start = text.len();
             text.push_str(name);
@@ -95,38 +101,37 @@ impl ProcessRows {
             }
             rows.push(Row {
                 start,
-                name_end,
-                label_end,
+                name_bytes: u32::try_from(name.len()).expect("process filename length"),
+                label_bytes: u32::try_from(label_end - start).expect("process label length"),
                 pid_or_count,
             });
         }
         Self {
             text,
+            visible: Vec::with_capacity(rows.len()),
             rows,
             by_pid,
-            visible: Vec::new(),
         }
     }
-    pub(in crate::windows_app::ui) fn len(&self) -> usize {
+    pub(in super::super) fn len(&self) -> usize {
         self.visible.len()
     }
 
-    pub(in crate::windows_app::ui) fn is_empty(&self) -> bool {
+    pub(in super::super) fn is_empty(&self) -> bool {
         self.visible.is_empty()
     }
 
-    pub(in crate::windows_app::ui) fn matching(&self) -> impl Iterator<Item = ProcessChoice<'_>> {
+    pub(in super::super) fn matching(
+        &self,
+    ) -> impl ExactSizeIterator<Item = ProcessChoice<'_>> + DoubleEndedIterator + Clone {
         self.visible.iter().map(|&i| self.choice(i))
     }
 
-    pub(in crate::windows_app::ui) fn at(&self, row: usize) -> Option<ProcessChoice<'_>> {
+    pub(in super::super) fn at(&self, row: usize) -> Option<ProcessChoice<'_>> {
         Some(self.choice(*self.visible.get(row)?))
     }
 
-    pub(in crate::windows_app::ui) fn visible_index(
-        &self,
-        choice: ProcessChoice<'_>,
-    ) -> Option<usize> {
+    pub(in super::super) fn visible_index(&self, choice: ProcessChoice<'_>) -> Option<usize> {
         let key = choice.identity();
         let row = self
             .visible
@@ -134,14 +139,18 @@ impl ProcessRows {
         (self.at(row)?.identity() == key).then_some(row)
     }
 
-    pub(in crate::windows_app::ui) fn filter(&mut self, query: &str, exact_name: bool) -> bool {
+    pub(in super::super) fn changed_from(&self, old: &Self) -> Option<RowChange> {
+        RowChange::between(old.matching(), &mut self.matching().peekable())
+    }
+
+    pub(in super::super) fn filter(&mut self, query: &str, exact_name: bool) -> Option<RowChange> {
         let (candidates, terms) = if exact_name {
             (self.name_range(query), Vec::new())
         } else {
             (0..self.total(), search_terms(query, self.by_pid))
         };
         if !exact_name && terms.is_empty() && self.visible.len() == self.total() {
-            return false;
+            return None;
         }
         let mut matches = candidates
             .filter(|&i| {
@@ -149,37 +158,31 @@ impl ProcessRows {
                     || Row::choice(&self.rows, &self.text, self.by_pid, i).matches_search(&terms)
             })
             .peekable();
-        let shared = self
-            .visible
-            .iter()
-            .take_while(|&i| matches.next_if_eq(i).is_some())
-            .count();
-        if shared == self.visible.len() && matches.peek().is_none() {
-            return false;
-        }
-        self.visible.truncate(shared);
+        let change = RowChange::between(self.visible.iter().copied(), &mut matches)?;
+        self.visible.truncate(change.first);
         self.visible.extend(matches);
-        true
+        Some(change)
     }
 }
 
 impl Row {
     fn name<'a>(&self, text: &'a str) -> &'a str {
-        &text[self.start..self.name_end]
+        &text[self.start..self.start + self.name_bytes as usize]
     }
 
     fn choice<'a>(rows: &[Self], text: &'a str, by_pid: bool, index: usize) -> ProcessChoice<'a> {
         let row = &rows[index];
         let end = rows.get(index + 1).map_or(text.len(), |next| next.start);
         let name = row.name(text);
-        let label = &text[row.start..row.label_end];
+        let label_end = row.start + row.label_bytes as usize;
+        let label = &text[row.start..label_end];
         // 파일명 뒤의 개수 문구가 소문자로 바뀌는 경우에만 행 끝에 검색용 사본을 보관
         let searchable = if by_pid {
             name
-        } else if row.label_end == end {
+        } else if label_end == end {
             label
         } else {
-            &text[row.label_end..end]
+            &text[label_end..end]
         };
         ProcessChoice {
             name,
@@ -193,9 +196,7 @@ impl Row {
 
 #[cfg(test)]
 impl ProcessRows {
-    pub(in crate::windows_app::ui) fn pids<'a>(
-        rows: impl IntoIterator<Item = (&'a str, u32)>,
-    ) -> Self {
+    pub(in super::super) fn pids<'a>(rows: impl IntoIterator<Item = (&'a str, u32)>) -> Self {
         Self::collect_rows(
             rows.into_iter().map(|(name, pid)| (name, pid as usize)),
             None,
@@ -203,7 +204,7 @@ impl ProcessRows {
         .show_all()
     }
 
-    pub(in crate::windows_app::ui) fn names<'a>(
+    pub(in super::super) fn names<'a>(
         rows: impl IntoIterator<Item = (&'a str, usize)>,
         count_template: &str,
     ) -> Self {

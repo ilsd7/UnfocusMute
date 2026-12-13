@@ -59,24 +59,19 @@ impl SettingsFooter {
         let folder =
             controls.button(ID_SETTINGS_WINDOW_OPEN_CONFIG, folder_label, bounds.folder)?;
         let github = controls.create(
-            ChildClass::Button,
+            win32::BUTTON,
             github_label,
             WS_TABSTOP | WINDOW_STYLE(windows::Win32::UI::WindowsAndMessaging::BS_OWNERDRAW as u32),
             bounds.github,
             ID_SETTINGS_WINDOW_GITHUB,
         )?;
         unsafe {
-            win32::attach_subclass(
-                github,
-                Some(win32::hover_feedback_proc::<WM_SETTINGS_GITHUB_HOVER>),
-                1,
-                hwnd.0 as usize,
-                "install GitHub link hover handler",
-            )?;
+            win32::Hover::<WM_SETTINGS_GITHUB_HOVER>::attach_subclass(github, hwnd.0 as usize, 0)
         }
+        .context("install GitHub link hover handler")?;
         let tooltip = controls
             .popup(
-                ChildClass::Label,
+                win32::LABEL,
                 Some(GITHUB_PAGE_URL),
                 SS_OWNERDRAW_STYLE,
                 [0; 4],
@@ -207,7 +202,10 @@ impl SettingsFooter {
         let is_version = draw.hwndItem == self.version;
         let (folder, github) = Self::action_captions(form);
         let (label, hover) = if is_folder {
-            (folder, win32::control_is_hovered(draw.hwndItem))
+            (
+                folder,
+                win32::control_is_hovered(draw.hwndItem, draw.hwndItem),
+            )
         } else if draw.hwndItem == self.github {
             (github, self.hot)
         } else if is_version {

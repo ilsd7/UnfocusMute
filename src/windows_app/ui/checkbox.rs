@@ -1,17 +1,10 @@
 mod accent;
+use super::prelude::*;
 
-use super::drawing::{TextPainter, centered_pixel_span};
-use super::geometry::{edges, rect_size};
+use super::drawing::centered_pixel_span;
 use super::memory_bitmap::edit_region;
-use super::theme::{
-    ResolvedTheme, ThemePalette, active_theme, high_contrast_is_enabled_or_unknown, px, ui_dpi,
-};
-use super::{shapes, win32};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, SIZE};
-use windows::Win32::Graphics::Gdi::{
-    DRAW_TEXT_FORMAT, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
-    DT_WORDBREAK, GetTextExtentPoint32W, HGDIOBJ,
-};
+use super::shapes;
+use super::theme::{ResolvedTheme, active_theme, high_contrast_is_enabled_or_unknown, ui_dpi};
 
 use windows::Win32::UI::Controls::{
     BP_CHECKBOX, CBS_CHECKEDDISABLED, CBS_CHECKEDHOT, CBS_CHECKEDNORMAL, CBS_CHECKEDPRESSED,
@@ -19,12 +12,6 @@ use windows::Win32::UI::Controls::{
     CDDS_PREPAINT, CDIS_FOCUS, CDIS_HOT, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT,
     DrawThemeBackground, GetThemePartSize, HTHEME, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, TS_DRAW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-use windows::Win32::UI::WindowsAndMessaging::{
-    BS_AUTOCHECKBOX, BS_MULTILINE, BS_TYPEMASK, GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW,
-    UISF_HIDEFOCUS, WM_GETFONT, WM_QUERYUISTATE, WS_EX_RTLREADING,
-};
-use windows::core::{Owned, PCWSTR};
 
 #[link(name = "uxtheme")]
 unsafe extern "system" {
@@ -32,26 +19,8 @@ unsafe extern "system" {
     fn open_theme_data_for_dpi(hwnd: HWND, class_list: PCWSTR, dpi: u32) -> HTHEME;
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum HostSurface {
-    Page,
-    Panel,
-}
-
-impl HostSurface {
-    pub(super) fn background(self, palette: &ThemePalette) -> COLORREF {
-        match self {
-            Self::Page => palette.page,
-            Self::Panel => palette.panel,
-        }
-    }
-}
-
 /// 기본 체크 표시는 창을 확대해도 그대로라서 창 배율에 맞춰 따로 그림
-pub(super) unsafe fn custom_draw_result(
-    lparam: LPARAM,
-    host_surface: HostSurface,
-) -> Option<LRESULT> {
+pub(super) unsafe fn custom_draw_result(lparam: LPARAM, host_surface: Surface) -> Option<LRESULT> {
     let header = unsafe { (lparam.0 as *const NMHDR).as_ref() }?;
     if header.code != NM_CUSTOMDRAW {
         return None;
@@ -74,7 +43,7 @@ fn draw_scaled_checkbox(
     draw: &NMCUSTOMDRAW,
     font: HGDIOBJ,
     style: u32,
-    host_surface: HostSurface,
+    host_surface: Surface,
 ) -> bool {
     let dc = draw.hdc;
     if dc.0.is_null() {

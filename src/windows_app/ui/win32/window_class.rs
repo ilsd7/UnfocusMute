@@ -1,11 +1,7 @@
+use super::super::prelude::*;
 use super::{WindowResources, with_wide_text};
-use windows::Win32::Foundation::{HINSTANCE, HWND};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, HCURSOR, RegisterClassW, UnregisterClassW, WINDOW_STYLE, WNDCLASSW, WNDPROC,
-};
-use windows::core::PCWSTR;
 
-pub(in crate::windows_app::ui) struct WindowClass {
+pub(in super::super) struct WindowClass {
     name: PCWSTR,
     instance: HINSTANCE,
     registered: bool,
@@ -13,7 +9,7 @@ pub(in crate::windows_app::ui) struct WindowClass {
 
 impl WindowClass {
     /// name이 가리키는 문자열은 클래스 해제까지 유효해야 함. 중첩 대화상자는 기존 등록을 재사용
-    pub(in crate::windows_app::ui) unsafe fn register(
+    pub(in super::super) unsafe fn register(
         name: PCWSTR,
         proc: WNDPROC,
         resources: WindowResources,
@@ -36,7 +32,7 @@ impl WindowClass {
     }
 
     /// 창 프로시저가 data를 참조하는 동안에는 호출자가 값을 옮기거나 해제하면 안 됨
-    pub(in crate::windows_app::ui) unsafe fn create(
+    pub(in super::super) unsafe fn create(
         &self,
         owner: Option<HWND>,
         title: &str,

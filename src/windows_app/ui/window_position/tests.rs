@@ -1,10 +1,6 @@
 use super::sizing::*;
 use super::*;
 use crate::windows_app::ui::geometry::point;
-use windows::Win32::UI::WindowsAndMessaging::{
-    WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT,
-    WMSZ_TOPRIGHT,
-};
 
 const CANVAS: ClientCanvas = ClientCanvas {
     width: 644,

@@ -1,3 +1,29 @@
+// 창 프로시저와 컨트롤에서 공유하는 Windows 형식, 메시지, 명령 ID
+mod prelude {
+    pub(super) use super::{
+        constants::*,
+        drawing::TextPainter,
+        geometry::{edges, point, rect_size},
+        theme::{Surface, ThemePalette, UiFont, px},
+        win32::{
+            self, Command, ControlMessage, ControlParent, DeviceContext, NativeItems,
+            SelectedGdiObject, Subclass, TextMeasure, WindowResources,
+        },
+    };
+    pub(super) use crate::windows_app::error::{AppError, Context, Result};
+    pub(super) use windows::Win32::{
+        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
+        Graphics::Gdi::*,
+        UI::{
+            Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT},
+            Input::KeyboardAndMouse::*,
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::*,
+        },
+    };
+    pub(super) use windows::core::{BOOL, Owned, PCWSTR, w};
+}
+
 mod app_actions;
 mod audio_runtime;
 mod bootstrap;
@@ -25,6 +51,7 @@ mod popup_menu;
 mod preferences;
 mod process_choice;
 mod process_search;
+mod row_change;
 mod runtime_state;
 mod search_picker;
 mod settings_window;
@@ -56,6 +83,7 @@ use config_store::{ConfigStore, Reload};
 use constants::*;
 use controls::Controls;
 use issues::{InfoDialogRequest, IssueDialogRequest};
+use row_change::RowChange;
 use runtime_state::Monitor;
 use state::{IssueState, StatusSnapshot};
 use target_model::TargetList;
@@ -97,8 +125,6 @@ struct AppWindow {
     default_button_id: std::cell::Cell<i32>,
     create_error: Option<String>,
 }
-
-use target_note_prompt::TargetNoteDialogRequest;
 
 impl AppWindow {
     fn new(

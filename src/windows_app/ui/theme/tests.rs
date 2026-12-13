@@ -1,18 +1,11 @@
 use super::palette::rgb;
 use super::*;
-use windows::Win32::Graphics::Gdi::{
-    COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
-    COLOR_HOTLIGHT, COLOR_WINDOWTEXT, DEFAULT_GUI_FONT, GetStockObject, SYS_COLOR_INDEX,
-};
 
 #[test]
 fn fixed_dark_theme_repaints_with_each_contrast_palette_and_restores_its_colors() {
     use crate::i18n::Language;
     use crate::windows_app::ui::{
-        geometry::edges,
-        memory_bitmap::MemoryBitmap,
-        preferences::{BehaviorChecks, PreferenceForm},
-        win32,
+        geometry::edges, memory_bitmap::MemoryBitmap, preferences::PreferenceForm, win32,
     };
     use windows::Win32::Graphics::Gdi::GetTextColor;
     use windows::Win32::UI::Controls::{
@@ -25,16 +18,14 @@ fn fixed_dark_theme_repaints_with_each_contrast_palette_and_restores_its_colors(
     let mut values = crate::config::Preferences::from(&crate::config::AppConfig::default());
     values.language = Language::En;
     values.theme = ThemePreference::Dark;
-    let mut form = PreferenceForm::new(values, &super::super::settings_window::FORM);
     let rect = edges(0, 0, px(100), px(32));
     let bitmap = MemoryBitmap::for_test(rect.right, rect.bottom);
     let dc = bitmap.dc();
     let window = win32::TestWindow::new([0, 0, 100, 32]);
     let controls = window.controls;
     let hwnd = controls.hwnd;
-    form.theme_button = controls.button(1, "", [0; 4]).unwrap();
-    form.checks =
-        BehaviorChecks::create(controls, form.values.language, [2, 3, 4], [0; 3], 0, 1, 1).unwrap();
+    let mut form =
+        PreferenceForm::create(controls, values, &super::super::settings_window::FORM).unwrap();
     let button = controls.button(5, "OK", [0, 0, 100, 32]).unwrap();
     let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
 

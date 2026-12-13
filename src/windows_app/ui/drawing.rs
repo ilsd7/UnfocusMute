@@ -1,14 +1,6 @@
-use super::geometry::{positive_rect_size, rect_size, span_at_center};
-use super::theme::px;
-use super::win32::{
-    SelectedGdiObject, measure_selected_text, set_transparent_text, text_metrics, with_utf16,
-};
-use windows::Win32::Foundation::{COLORREF, RECT};
-use windows::Win32::Graphics::Gdi::{
-    DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
-    DT_WORDBREAK, DrawTextW, FIXED, GGO_METRICS, GLYPHMETRICS, GetGlyphOutlineW, HDC, HGDIOBJ,
-    MAT2, SetTextAlign, TA_BASELINE, TA_CENTER, TEXT_ALIGN_OPTIONS, TextOutW,
-};
+use super::geometry::{positive_rect_size, span_at_center};
+use super::prelude::*;
+use super::win32::{measure_selected_text, set_transparent_text, text_metrics, with_utf16};
 
 const DRAW_TEXT_STACK_BUFFER_LEN: usize = 256;
 pub(super) const SINGLE_LINE: DRAW_TEXT_FORMAT =

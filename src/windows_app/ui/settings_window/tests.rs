@@ -10,48 +10,32 @@ fn message_only_settings(initial: Preferences) -> (win32::TestWindow, SettingsWi
     let window = win32::TestWindow::new([0; 4]);
     let controls = window.controls;
     let resources = unsafe { win32::WindowResources::load(controls.instance) };
-    let mut view = SettingsWindow::new(initial, resources);
-    unsafe { view.create_controls(controls) }.unwrap();
+    let view = SettingsWindow::create(controls, initial, resources).unwrap();
     (window, view)
 }
 
 #[test]
 fn checkbox_clicks_emit_individual_updates_while_settings_remain_open() {
-    use windows::Win32::UI::WindowsAndMessaging::{BN_CLICKED, BN_SETFOCUS};
-    let (window, settings) = message_only_settings(Preferences::from(&AppConfig::default()));
+    let (window, mut view) = message_only_settings(Preferences::from(&AppConfig::default()));
     let host = window.controls.hwnd;
-    let handles = settings.form.checks.handles;
-    let state = RefCell::new(settings);
-    let send = |id, notification, source| {
-        let reply = state.borrow_mut().command(
-            host,
-            Command {
-                id,
-                notification,
-                source,
-            },
-        );
-        reply.finish()
-    };
-    let notify = |index: usize, notification| {
-        send(
-            BEHAVIOR_CHECK_IDS[index],
-            notification as u16,
-            handles[index],
-        );
+    let handles = view.form.checks.handles;
+    let notify = |view: &mut SettingsWindow, i: usize, event| {
+        let wp = BEHAVIOR_CHECK_IDS[i] as usize | ((event as usize) << 16);
+        let command = Command::from_message(WPARAM(wp), LPARAM(handles[i].0 as isize));
+        assert!(view.command(host, command).finish());
     };
     // 창이 열린 사이 외부에서 바꾼 시작 방식은 다른 체크박스를 눌러도 보존
     let mut config = AppConfig {
         start_minimized: false,
         ..AppConfig::default()
     };
-    notify(0, BN_SETFOCUS);
+    notify(&mut view, 0, BN_SETFOCUS);
     win32::set_checkbox(handles[1], true);
-    notify(1, BN_CLICKED);
+    notify(&mut view, 1, BN_CLICKED);
     win32::set_checkbox(handles[2], false);
-    notify(2, BN_CLICKED);
-    assert!(!state.borrow().done);
-    let updates = std::mem::take(&mut state.borrow_mut().pending_updates);
+    notify(&mut view, 2, BN_CLICKED);
+    assert!(!view.done);
+    let updates = std::mem::take(&mut view.pending_updates);
     assert_eq!(
         updates,
         [
@@ -65,18 +49,19 @@ fn checkbox_clicks_emit_individual_updates_while_settings_remain_open() {
     }
     assert!(!config.start_minimized && config.launch_on_startup && !config.hide_to_tray_on_close);
     let merged = Preferences::from(&config);
-    state.borrow_mut().sync_preferences(host, merged);
-    assert_eq!(state.borrow().form.selected(), merged);
-    assert!(state.borrow().pending_updates.is_empty());
+    view.sync_preferences(host, merged);
+    assert_eq!(view.form.selected(), merged);
+    assert!(view.pending_updates.is_empty());
     win32::set_checkbox(handles[0], true);
-    notify(0, BN_CLICKED);
+    notify(&mut view, 0, BN_CLICKED);
     assert_eq!(
-        state.borrow().pending_updates,
+        view.pending_updates,
         [PreferenceUpdate::StartMinimized(true)]
     );
-    state.borrow_mut().pending_updates.clear();
-    send(IDCANCEL.0, 0, HWND::default());
-    assert!(state.borrow().done && state.borrow().pending_updates.is_empty());
+    view.pending_updates.clear();
+    let cancel = Command::from_message(WPARAM(IDCANCEL.0 as usize), LPARAM(0));
+    assert!(view.command(host, cancel).finish());
+    assert!(view.done && view.pending_updates.is_empty());
 }
 
 #[test]
@@ -110,24 +95,17 @@ fn settings_follow_external_edits_while_the_language_list_is_open() {
         assert_eq!(view.form.command(hwnd, notify(CBN_SELENDCANCEL)), None);
         assert_eq!(view.form.selected(), preferences);
         assert_eq!(view.form.theme.resolved.preference(), preferences.theme);
-        let mut caption = String::new();
-        win32::window_text_into(combo, &mut caption);
-        assert_eq!(
-            caption,
-            Language::NATIVE_NAMES[preferences.language.list_index()]
-        );
-        win32::window_text_into(hwnd, &mut caption);
-        assert_eq!(caption, preferences.language.strings().settings_title());
+        let strings = preferences.language.strings();
+        let language = Language::NATIVE_NAMES[preferences.language.list_index()];
         for (control, expected) in [
-            (
-                view.footer.folder,
-                preferences.language.strings().open_config(),
-            ),
-            (
-                view.footer.github,
-                preferences.language.strings().github_repository(),
-            ),
+            (combo, language),
+            (hwnd, strings.settings_title()),
+            (view.footer.folder, strings.open_config()),
+            (view.footer.github, strings.github_repository()),
         ] {
+            let mut caption = String::new();
+            win32::window_text_into(control, &mut caption);
+            assert_eq!(caption, expected);
             assert!(win32::window_text_eq(control, expected));
         }
         assert!(view.pending_updates.is_empty());

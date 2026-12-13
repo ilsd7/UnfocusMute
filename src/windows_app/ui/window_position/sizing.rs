@@ -1,14 +1,9 @@
+use super::super::prelude::*;
 use crate::config::WindowSize;
 use crate::windows_app::ui::{
-    constants::{MAIN_WINDOW_STYLE, WINDOW_HEIGHT, WINDOW_WIDTH},
     geometry::{SCALE_BASE, point, positive_rect_size, scale_extent},
     theme::system_px,
     win32::window_frame_size,
-};
-use windows::Win32::Foundation::{POINT, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT,
-    WMSZ_TOPRIGHT,
 };
 
 pub(super) const DEFAULT_USER_UI_SCALE: i32 = SCALE_BASE;

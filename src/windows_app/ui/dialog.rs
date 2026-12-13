@@ -1,31 +1,25 @@
 mod surface;
-use super::checkbox::HostSurface;
 use super::modal_window::{ModalOwner, run_modal_message_loop};
-use super::theme::{active_palette, apply_window_theme, px};
+use super::prelude::*;
+use super::theme::{active_palette, apply_window_theme};
 pub(super) use super::win32::Command;
 use super::win32::{
-    ControlParent, WindowClass, WindowResources, bind_window_data, clear_window_data,
-    control_paint_message, default_button_message_result, defer_reentrant_owner_draw,
-    themed_control_color, window_data, window_size_for_client_area,
+    WindowClass, bind_window_data, clear_window_data, control_paint_message,
+    default_button_message_result, defer_reentrant_owner_draw, themed_control_color, window_data,
+    window_size_for_client_area,
 };
 use super::window_position::dialog_position;
-use crate::windows_app::error::{Context, Result};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     ffi::c_void,
 };
 pub(super) use surface::{BUTTON_GAP, BUTTON_HEIGHT, DialogButtons, DialogSurface};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::HDC;
-use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
-use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::PCWSTR;
 
 pub(super) const STYLE: WINDOW_STYLE =
     WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_CLIPCHILDREN.0);
 
 pub(super) fn window_size(client: (i32, i32)) -> (i32, i32) {
-    window_size_for_client_area(px(client.0), px(client.1), STYLE, WINDOW_EX_STYLE(0))
+    window_size_for_client_area(px(client.0), px(client.1), STYLE)
 }
 
 pub(super) struct DialogClass {
@@ -34,7 +28,7 @@ pub(super) struct DialogClass {
     pub(super) create_error: &'static str,
     pub(super) default_button: Option<i32>,
     pub(super) icons: DialogIcons,
-    pub(super) checkboxes: Option<HostSurface>,
+    pub(super) checkboxes: Option<Surface>,
 }
 
 pub(super) enum DialogCommand {
@@ -58,11 +52,9 @@ impl DialogCommand {
 }
 
 pub(super) trait Dialog {
-    fn class(&self) -> DialogClass;
     fn draw(&self, _: &DRAWITEMSTRUCT) -> Option<bool> {
         None
     }
-    unsafe fn create_controls(&mut self, parent: ControlParent) -> Result<()>;
     fn command(&mut self, _hwnd: HWND, _command: Command) -> DialogCommand {
         DialogCommand::Unhandled
     }
@@ -107,54 +99,78 @@ pub(super) enum DialogIcons {
 struct DialogWindow<'host, 'state> {
     hwnd: HWND,
     host: &'host DialogHost<'state>,
+    _class: WindowClass,
     owner: Option<ModalOwner>,
 }
 
 struct DialogHost<'a> {
-    state: &'a RefCell<dyn Dialog + 'a>,
+    state: OnceCell<&'a RefCell<dyn Dialog + 'a>>,
     default_button: Option<Cell<i32>>,
-    checkboxes: Option<HostSurface>,
+    checkboxes: Option<Surface>,
 }
 
-pub(super) fn run_dialog<'a>(
-    state: &'a RefCell<dyn Dialog + 'a>,
-    parent: Option<HWND>,
-    resources: WindowResources,
-    title: &str,
-    client: (i32, i32),
-    finished: &mut dyn FnMut(HWND) -> bool,
-) -> Result<()> {
-    let instance = resources.instance;
-    let spec = state.borrow().class();
-    let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.context(spec.cursor_error)?;
-    let class = unsafe { WindowClass::register(spec.name, Some(dialog_proc), resources, cursor) };
-    let (w, h) = window_size(client);
-    let position = dialog_position(parent, w, h);
-    let owner = parent.map(ModalOwner::capture);
-    let host = DialogHost {
-        state,
-        checkboxes: spec.checkboxes,
-        default_button: spec.default_button.map(Cell::new),
-    };
-    let hwnd = unsafe { class.create(parent, title, STYLE, [position.x, position.y, w, h], &host) }
-        .context(spec.create_error)?;
-    let mut window = DialogWindow {
-        hwnd,
-        host: &host,
-        owner,
-    };
-    {
-        let mut dialog = state.borrow_mut();
-        apply_window_theme(hwnd);
-        if matches!(spec.icons, DialogIcons::BeforeControls) {
+impl DialogClass {
+    pub(super) fn show<D: Dialog>(
+        self,
+        parent: Option<HWND>,
+        resources: WindowResources,
+        title: &str,
+        client: (i32, i32),
+        create: impl FnOnce(ControlParent) -> Result<D>,
+        mut finished: impl FnMut(HWND, &RefCell<D>) -> bool,
+    ) -> Result<D> {
+        let dialog;
+        let host = DialogHost {
+            state: OnceCell::new(),
+            checkboxes: self.checkboxes,
+            default_button: self.default_button.map(Cell::new),
+        };
+        let mut window = self.open(&host, parent, resources, title, client)?;
+        let hwnd = window.hwnd;
+        // 컨트롤을 모두 만든 후에만 창 프로시저에 대화상자 상태를 노출
+        dialog = RefCell::new(create(ControlParent {
+            hwnd,
+            instance: resources.instance,
+        })?);
+        host.state.set(&dialog).ok();
+        if matches!(self.icons, DialogIcons::AfterControls) {
             resources.apply_icons(hwnd);
         }
-        unsafe { dialog.create_controls(ControlParent { hwnd, instance }) }?;
+        let mut done = |hwnd| finished(hwnd, &dialog);
+        unsafe { run_modal_message_loop(window.owner.as_mut(), hwnd, &mut done)? };
+        drop(window);
+        Ok(dialog.into_inner())
     }
-    if matches!(spec.icons, DialogIcons::AfterControls) {
-        resources.apply_icons(hwnd);
+
+    fn open<'h, 'a>(
+        &self,
+        host: &'h DialogHost<'a>,
+        parent: Option<HWND>,
+        resources: WindowResources,
+        title: &str,
+        client: (i32, i32),
+    ) -> Result<DialogWindow<'h, 'a>> {
+        let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.context(self.cursor_error)?;
+        let class =
+            unsafe { WindowClass::register(self.name, Some(dialog_proc), resources, cursor) };
+        let (w, h) = window_size(client);
+        let position = dialog_position(parent, w, h);
+        let owner = parent.map(ModalOwner::capture);
+        let hwnd =
+            unsafe { class.create(parent, title, STYLE, [position.x, position.y, w, h], host) }
+                .context(self.create_error)?;
+        let window = DialogWindow {
+            hwnd,
+            host,
+            owner,
+            _class: class,
+        };
+        apply_window_theme(hwnd);
+        if matches!(self.icons, DialogIcons::BeforeControls) {
+            resources.apply_icons(hwnd);
+        }
+        Ok(window)
     }
-    unsafe { run_modal_message_loop(window.owner.as_mut(), hwnd, finished) }
 }
 
 impl Drop for DialogWindow<'_, '_> {
@@ -181,13 +197,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
     let Some(host) = (unsafe { window_data(hwnd).cast::<DialogHost>().as_ref() }) else {
         return default();
     };
-    let theme_changed = matches!(
-        message,
-        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE
-    );
-    if theme_changed {
-        super::theme::refresh_high_contrast();
-    }
+    let theme_changed = super::theme::theme_changed(hwnd, message);
     if let Some(result) = unsafe { control_paint_message(hwnd, message, wp, lp, host.checkboxes) } {
         return result;
     }
@@ -196,7 +206,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
             let palette = active_palette();
             let background = host
                 .checkboxes
-                .unwrap_or(HostSurface::Page)
+                .unwrap_or(Surface::Page)
                 .background(&palette);
             if let Some(color) = themed_control_color(HDC(wp.0 as _), palette.text, background) {
                 return color;
@@ -207,7 +217,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
     if message == WM_NCDESTROY {
         clear_window_data(hwnd);
     }
-    let Ok(mut state) = host.state.try_borrow_mut() else {
+    let Some(mut state) = host.state.get().and_then(|d| d.try_borrow_mut().ok()) else {
         return unsafe { defer_reentrant_owner_draw(hwnd, message, lp) }.unwrap_or_else(default);
     };
     if let Some(result) = host
@@ -264,50 +274,37 @@ mod tests {
 
     const CONTROL_ERROR: &str = "test control creation failed";
 
-    #[derive(Default)]
-    struct FailingDialog {
-        hwnd: HWND,
-        child: HWND,
-    }
-
-    impl Dialog for FailingDialog {
-        fn class(&self) -> DialogClass {
-            DialogClass {
-                name: w!("UnfocusMute.Test.FailingDialog"),
-                cursor_error: "load cursor",
-                create_error: "create dialog",
-                default_button: None,
-                icons: DialogIcons::ClassOnly,
-                checkboxes: None,
-            }
-        }
-
-        unsafe fn create_controls(&mut self, controls: ControlParent) -> Result<()> {
-            self.hwnd = controls.hwnd;
-            self.child = controls.label("", WINDOW_STYLE(0), [0; 4])?;
-            Err(CONTROL_ERROR.into())
-        }
-    }
+    struct FailingDialog;
+    impl Dialog for FailingDialog {}
 
     #[test]
     fn failed_control_creation_preserves_the_error_and_destroys_partial_windows() {
-        let state = RefCell::new(FailingDialog::default());
-        let instance = module_instance().unwrap();
-        let error = run_dialog(
-            &state,
+        let mut handles = [HWND::default(); 2];
+        let class = DialogClass {
+            name: w!("UnfocusMute.Test.FailingDialog"),
+            cursor_error: "load cursor",
+            create_error: "create dialog",
+            default_button: None,
+            icons: DialogIcons::ClassOnly,
+            checkboxes: None,
+        };
+        let resources = WindowResources {
+            instance: module_instance().unwrap(),
+            ..Default::default()
+        };
+        let result = class.show(
             Some(HWND_MESSAGE),
-            WindowResources {
-                instance,
-                ..Default::default()
-            },
+            resources,
             "",
             (32, 32),
-            &mut |_| unreachable!("message loop after control creation failed"),
-        )
-        .unwrap_err();
-        assert_eq!(error.to_string(), CONTROL_ERROR);
-        let dialog = state.into_inner();
-        for hwnd in [dialog.hwnd, dialog.child] {
+            |controls| {
+                handles = [controls.hwnd, controls.label("", WINDOW_STYLE(0), [0; 4])?];
+                Err::<FailingDialog, _>(CONTROL_ERROR.into())
+            },
+            |_, _| unreachable!("message loop after control creation failed"),
+        );
+        assert_eq!(result.err().unwrap(), CONTROL_ERROR);
+        for hwnd in handles {
             assert!(!hwnd.is_invalid());
             assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
         }

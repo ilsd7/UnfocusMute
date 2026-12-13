@@ -1,30 +1,25 @@
-use super::super::win32::{
-    Command, ControlParent, is_checked, set_checkbox, set_rtl_reading, set_text,
-};
+use super::super::prelude::*;
+use super::super::win32::{is_checked, set_checkbox, set_rtl_reading, set_text};
 use crate::config::{PreferenceUpdate, Preferences};
 use crate::i18n::{Language, Strings};
-use crate::windows_app::error::Result;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::BN_CLICKED;
 
 #[derive(Default)]
-pub(in crate::windows_app::ui) struct BehaviorChecks {
-    pub(in crate::windows_app::ui) handles: [HWND; 3],
+pub(in super::super) struct BehaviorChecks {
+    pub(in super::super) handles: [HWND; 3],
 }
 
 impl BehaviorChecks {
-    pub(in crate::windows_app::ui) fn create(
+    pub(in super::super) fn create(
         controls: ControlParent,
         language: Language,
         ids: [i32; 3],
-        ys: [i32; 3],
-        x: i32,
-        width: i32,
-        height: i32,
+        [x, y, width, height]: [i32; 4],
+        step: i32,
     ) -> Result<Self> {
         let mut checks = Self::default();
         for (i, label) in Self::labels(language.strings()).into_iter().enumerate() {
-            let control = controls.checkbox(ids[i], label, [x, ys[i], width, height])?;
+            let control =
+                controls.checkbox(ids[i], label, [x, y + step * i as i32, width, height])?;
             set_rtl_reading(control, language.is_rtl());
             checks.handles[i] = control;
         }
@@ -40,22 +35,22 @@ impl BehaviorChecks {
             set_text(control, label);
         }
     }
-    pub(super) fn live_update(&self, command: Command) -> Option<PreferenceUpdate> {
-        if command.source.is_invalid() || command.notification != BN_CLICKED as u16 {
-            return None;
-        }
-        let index = self
-            .handles
-            .iter()
-            .position(|&handle| handle == command.source)?;
-        Some(Self::UPDATES[index](is_checked(command.source)))
-    }
 }
 
 macro_rules! bind_behavior_checks {
     ($($field:ident => $update:ident),+ $(,)?) => {
         impl BehaviorChecks {
-            const UPDATES: [fn(bool) -> PreferenceUpdate; 3] = [$(PreferenceUpdate::$update,)+];
+            pub(super) fn click(&self, command: Command, values: &mut Preferences) -> Option<PreferenceUpdate> {
+                if command.source.is_invalid() || command.notification != BN_CLICKED as u16 {
+                    return None;
+                }
+                let [$($field,)+] = self.handles;
+                $(if command.source == $field {
+                    values.$field = is_checked($field);
+                    return Some(PreferenceUpdate::$update(values.$field));
+                })+
+                None
+            }
 
             pub(in crate::windows_app::ui) fn labels(strings: &Strings) -> [&str; 3] {
                 [$(strings.$field(),)+]
@@ -85,16 +80,12 @@ bind_behavior_checks! {
 mod tests {
     use super::super::super::win32;
     use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_RTLREADING,
-    };
 
     #[test]
     fn behavior_captions_follow_the_selected_reading_direction() {
         let window = win32::TestWindow::new([0; 4]);
         let checks =
-            BehaviorChecks::create(window.controls, Language::Ar, [1, 2, 3], [0; 3], 0, 0, 0)
-                .unwrap();
+            BehaviorChecks::create(window.controls, Language::Ar, [1, 2, 3], [0; 4], 0).unwrap();
         let reads_rtl =
             |hwnd| unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_RTLREADING.0 != 0 };
         assert!(checks.handles.into_iter().all(reads_rtl));

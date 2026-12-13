@@ -87,6 +87,7 @@ fn run_window() -> Result<()> {
 
     let instance = module_instance().context("get module handle")?;
     let resources = unsafe { WindowResources::load(instance) };
+    let _buffers = super::memory_bitmap::PaintBuffers::init();
     let single_instance::Startup::Ready(mut startup_lease) = startup else {
         return show_startup_notice(resources, |strings| strings.startup_in_progress());
     };

@@ -1,14 +1,9 @@
+use super::super::prelude::*;
 use super::native_text::with_wide_text;
 use super::{loword, send};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CB_ADDSTRING, CB_GETCOUNT, CB_GETCURSEL, CB_INITSTORAGE, CB_RESETCONTENT, CB_SETCURSEL,
-    CB_SETITEMHEIGHT, LB_ADDSTRING, LB_GETCOUNT, LB_GETCURSEL, LB_GETITEMRECT, LB_INITSTORAGE,
-    LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT,
-};
 
 #[derive(Clone, Copy)]
-pub(crate) enum NativeItems {
+pub(in super::super) enum NativeItems {
     List(HWND),
     Combo(HWND),
 }
@@ -21,30 +16,27 @@ impl NativeItems {
         };
         unsafe { send(hwnd, id, wparam, lparam).0 }
     }
-    pub(crate) fn reset(self) {
+    pub(in super::super) fn reset(self) {
         self.message(LB_RESETCONTENT, CB_RESETCONTENT, 0, 0);
     }
-    pub(crate) fn set_row_height(self, height: i32) {
+    pub(in super::super) fn set_row_height(self, height: i32) {
         self.message(LB_SETITEMHEIGHT, CB_SETITEMHEIGHT, 0, height as isize);
     }
-    pub(crate) fn count(self) -> usize {
+    pub(in super::super) fn count(self) -> usize {
         usize::try_from(self.message(LB_GETCOUNT, CB_GETCOUNT, 0, 0)).unwrap_or_default()
     }
-    pub(crate) fn selected(self) -> Option<usize> {
+    pub(in super::super) fn selected(self) -> Option<usize> {
         usize::try_from(self.message(LB_GETCURSEL, CB_GETCURSEL, 0, 0)).ok()
     }
-    pub(crate) fn select(self, row: Option<usize>) {
+    pub(in super::super) fn select(self, row: Option<usize>) {
         self.message(LB_SETCURSEL, CB_SETCURSEL, row.unwrap_or(usize::MAX), 0);
     }
-    pub(crate) fn select_if_changed(self, row: Option<usize>) {
+    pub(in super::super) fn select_if_changed(self, row: Option<usize>) {
         if self.selected() != row {
             self.select(row);
         }
     }
-    pub(crate) fn label(self, index: usize) -> Vec<u16> {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CB_GETLBTEXT, CB_GETLBTEXTLEN, LB_GETTEXT, LB_GETTEXTLEN,
-        };
+    pub(in super::super) fn label(self, index: usize) -> Vec<u16> {
         let Ok(len) = usize::try_from(self.message(LB_GETTEXTLEN, CB_GETLBTEXTLEN, index, 0))
         else {
             return Vec::new();
@@ -55,7 +47,7 @@ impl NativeItems {
         text.truncate(usize::try_from(copied).unwrap_or(0));
         text
     }
-    pub(crate) fn reset_with_capacity(self, count: usize, bytes: usize) {
+    pub(in super::super) fn reset_with_capacity(self, count: usize, bytes: usize) {
         self.reset();
         if count != 0 {
             self.message(
@@ -66,20 +58,48 @@ impl NativeItems {
             );
         }
     }
-    pub(crate) fn add(self, text: &str) -> Option<usize> {
+    // 항목 삭제와 삽입을 합쳐도 전체를 다시 넣는 것보다 적을 때만 부분 갱신
+    pub(in super::super) fn patch(
+        self,
+        change: super::super::RowChange,
+        after: usize,
+        mut insert: impl FnMut(usize, Option<usize>) -> bool,
+    ) -> bool {
+        let removed = change.removed();
+        if removed.len() >= change.first + change.suffix || self.count() != change.before {
+            return false;
+        }
+        for i in removed.rev() {
+            if self.message(LB_DELETESTRING, CB_DELETESTRING, i, 0) < 0 {
+                return false;
+            }
+        }
+        change
+            .inserted(after)
+            .all(|i| insert(i, (change.suffix != 0).then_some(i)))
+    }
+
+    pub(in super::super) fn add(self, text: &str) -> Option<usize> {
+        self.insert(None, text)
+    }
+
+    pub(in super::super) fn insert(self, index: Option<usize>, text: &str) -> Option<usize> {
+        let (list, combo, row) = match index {
+            Some(i) => (LB_INSERTSTRING, CB_INSERTSTRING, i),
+            None => (LB_ADDSTRING, CB_ADDSTRING, 0),
+        };
         with_wide_text(text, |wide| {
-            usize::try_from(self.message(LB_ADDSTRING, CB_ADDSTRING, 0, wide.as_ptr() as isize))
-                .ok()
+            usize::try_from(self.message(list, combo, row, wide.as_ptr() as isize)).ok()
         })
     }
 }
 
-pub(crate) fn list_item_at(hwnd: HWND, point: LPARAM) -> Option<usize> {
+pub(in super::super) fn list_item_at(hwnd: HWND, point: LPARAM) -> Option<usize> {
     let hit = unsafe { send(hwnd, LB_ITEMFROMPOINT, 0, point.0) };
     list_hit_index(hit.0)
 }
 
-pub(crate) fn list_item_rect(hwnd: HWND, index: usize) -> Option<RECT> {
+pub(in super::super) fn list_item_rect(hwnd: HWND, index: usize) -> Option<RECT> {
     let mut rect = RECT::default();
     let result = unsafe { send(hwnd, LB_GETITEMRECT, index, (&raw mut rect) as isize) };
     (result.0 >= 0).then_some(rect)

@@ -5,7 +5,7 @@ use super::super::{
     search_picker::SearchPicker,
     targets::target_list_subclass_proc,
     theme::apply_native_control_theme,
-    win32::{self, ChildClass, ControlParent, set_flat_button_full_height},
+    win32::{self, ControlParent},
     window_proc::WindowState,
 };
 use super::{EMPTY_TITLE_BOUNDS, position_target_list};
@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 impl AppWindow {
-    pub(in crate::windows_app::ui) unsafe fn create_controls(&mut self) -> Result<()> {
+    pub(in super::super) unsafe fn create_controls(&mut self) -> Result<()> {
         let controls = ControlParent {
             hwnd: self.hwnd,
             instance: self.resources.instance,
@@ -27,23 +27,20 @@ impl AppWindow {
         self.controls.issue_message = controls.button(ID_ISSUE_DETAILS, "", [0; 4])?;
         self.controls.settings_button = controls.button(ID_SETTINGS, "", [0; 4])?;
         let row = self.search_toolbar();
-        self.search.picker =
-            Some(unsafe { SearchPicker::create(controls, &self.fonts, row.search)? });
+        self.search.picker = Some(SearchPicker::create(controls, &self.fonts, row.search)?);
         let scope = ChoiceComboIds {
             frame: ID_SCOPE_FRAME,
             combo: ID_PROCESS_SOURCE,
         };
-        self.search.scope = Some(unsafe {
-            ChoiceCombo::create(
-                controls,
-                self.fonts.body.handle(),
-                scope,
-                row.scope,
-                choice_combo::Surface::Toolbar,
-                self.strings.process_sources(),
-                0,
-            )?
-        });
+        self.search.scope = Some(ChoiceCombo::create(
+            controls,
+            self.fonts.body.handle(),
+            scope,
+            row.scope,
+            choice_combo::Surface::Toolbar,
+            self.strings.process_sources(),
+            0,
+        )?);
         self.controls.pid_toggle = controls.checkbox(ID_TOGGLE_PROCESS_DETAILS, "PID", row.pid)?;
         apply_native_control_theme(self.controls.pid_toggle);
         self.controls.pid_help = controls.button(
@@ -63,7 +60,6 @@ impl AppWindow {
             SS_CENTER_STYLE | SS_CENTERIMAGE_STYLE | SS_ENDELLIPSIS_STYLE,
             EMPTY_TITLE_BOUNDS,
         )?;
-        let _ = set_flat_button_full_height(self.controls.add_selected_button);
         self.apply_font_to_controls(self.fonts.body.handle(), true);
         Ok(())
     }
@@ -71,7 +67,7 @@ impl AppWindow {
 
 impl ControlParent {
     // state는 자식 목록이 파괴될 때까지 유효해야 함
-    pub(in crate::windows_app::ui) unsafe fn target_list(
+    pub(in super::super) unsafe fn target_list(
         self,
         state: *const WindowState,
         bounds: [i32; 4],
@@ -82,7 +78,7 @@ impl ControlParent {
             | LBS_HASSTRINGS
             | LBS_NOINTEGRALHEIGHT;
         let style = WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(flags as u32);
-        let list = self.create(ChildClass::ListBox, "", style, bounds, ID_TARGETS)?;
+        let list = self.create(win32::LIST, "", style, bounds, ID_TARGETS)?;
         unsafe {
             win32::attach_subclass(
                 list,

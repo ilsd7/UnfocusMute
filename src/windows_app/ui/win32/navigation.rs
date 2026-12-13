@@ -1,20 +1,7 @@
+use super::super::prelude::*;
 use super::{loword, send, window_rect, window_text_len};
 use crate::windows_app::ui::choice_combo;
-use crate::windows_app::ui::constants::{
-    ID_ISSUE_DIALOG_DETAIL, ID_LANGUAGE_PROMPT_COMBO, ID_PROCESS_SOURCE, ID_RUNNING,
-    ID_SETTINGS_WINDOW_LANGUAGE, ID_TARGET_NOTE_EDIT, ID_TARGETS,
-};
 use std::cell::Cell;
-use windows::Win32::Foundation::{HWND, LRESULT, RECT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, IsWindowEnabled, VIRTUAL_KEY, VK_DOWN, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE,
-    VK_TAB, VK_UP,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    DC_HASDEFID, DM_GETDEFID, DM_SETDEFID, GetDlgCtrlID, GetNextDlgTabItem, IsChild, MSG,
-    UIS_CLEAR, UIS_SET, UISF_HIDEFOCUS, WM_CHANGEUISTATE, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_RBUTTONDOWN,
-};
 
 fn handle(dialog: HWND, msg: &MSG) -> bool {
     let key = VIRTUAL_KEY(msg.wParam.0 as u16);
@@ -100,36 +87,25 @@ fn vertical_distance(from: RECT, to: RECT, up: bool) -> Option<(i32, i32, i32)> 
     (dy >= 0).then_some((dy + dx, dx, centers))
 }
 
-pub(in crate::windows_app::ui) fn plain_key() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
-    };
+pub(in super::super) fn plain_key() -> bool {
     [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
         .into_iter()
         .all(|key| unsafe { GetKeyState(i32::from(key.0)) } >= 0)
 }
 
-pub(in crate::windows_app::ui) fn ime_handles_key(
-    message: u32,
-    key: WPARAM,
-    composing: bool,
-) -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::VK_PROCESSKEY;
-    use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYFIRST, WM_KEYLAST};
+pub(in super::super) fn ime_handles_key(message: u32, key: WPARAM, composing: bool) -> bool {
     (WM_KEYFIRST..=WM_KEYLAST).contains(&message)
         && (composing || (message == WM_KEYDOWN && key.0 == usize::from(VK_PROCESSKEY.0)))
 }
 
-pub(in crate::windows_app::ui) fn dispatch_message(msg: &MSG) {
-    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, TranslateMessage};
+pub(in super::super) fn dispatch_message(msg: &MSG) {
     unsafe {
         let _ = TranslateMessage(msg);
         DispatchMessageW(msg);
     }
 }
 
-pub(in crate::windows_app::ui) fn dispatch_dialog_message(dialog: HWND, msg: &MSG) {
-    use windows::Win32::UI::WindowsAndMessaging::IsDialogMessageW;
+pub(in super::super) fn dispatch_dialog_message(dialog: HWND, msg: &MSG) {
     if !handle(dialog, msg)
         && !activate_dialog_control(dialog, msg)
         && !unsafe { IsDialogMessageW(dialog, msg).as_bool() }
@@ -139,12 +115,10 @@ pub(in crate::windows_app::ui) fn dispatch_dialog_message(dialog: HWND, msg: &MS
 }
 
 fn control_wants_message(msg: &MSG) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::DLGC_WANTMESSAGE;
     dialog_code(msg.hwnd, Some(msg)) & DLGC_WANTMESSAGE as isize != 0
 }
 
 fn dialog_code(hwnd: HWND, key: Option<&MSG>) -> isize {
-    use windows::Win32::UI::WindowsAndMessaging::WM_GETDLGCODE;
     let (wp, lp) = key.map_or((0, 0), |msg| {
         (msg.wParam.0, std::ptr::from_ref(msg) as isize)
     });
@@ -152,8 +126,6 @@ fn dialog_code(hwnd: HWND, key: Option<&MSG>) -> isize {
 }
 
 fn activate_dialog_control(dialog: HWND, msg: &MSG) -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
-    use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, DLGC_BUTTON};
     let key = VIRTUAL_KEY(msg.wParam.0 as u16);
     if msg.message != WM_KEYDOWN
         || !matches!(key, VK_RETURN | VK_SPACE | VK_ESCAPE)
@@ -176,7 +148,7 @@ fn activate_dialog_control(dialog: HWND, msg: &MSG) -> bool {
     repeated && matches!(key, VK_RETURN | VK_ESCAPE) && !control_wants_message(msg)
 }
 
-pub(in crate::windows_app::ui) fn default_button_message_result(
+pub(in super::super) fn default_button_message_result(
     message: u32,
     wparam: WPARAM,
     default_button_id: &Cell<i32>,
@@ -197,12 +169,8 @@ pub(in crate::windows_app::ui) fn default_button_message_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::windows_app::ui::win32::{ChildClass, TestWindow, set_text, test_message};
+    use crate::windows_app::ui::win32::{TestWindow, set_text, test_message};
     use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CBS_DROPDOWNLIST, SW_HIDE, ShowWindow, WINDOW_STYLE, WM_QUERYUISTATE, WS_TABSTOP,
-    };
 
     #[test]
     fn default_button_messages_preserve_the_native_command_id() {
@@ -233,12 +201,12 @@ mod tests {
                 )
                 .unwrap()
         };
-        let button = |id, bounds| control(ChildClass::Button, id, bounds, 0);
+        let button = |id, bounds| control(win32::BUTTON, id, bounds, 0);
         let status = button(1, [0, 0, 60, 20]);
         let settings = button(2, [145, 0, 40, 20]);
-        let search = control(ChildClass::Edit, ID_RUNNING, [0, 30, 90, 20], 0);
+        let search = control(win32::EDIT, ID_RUNNING, [0, 30, 90, 20], 0);
         let scope = control(
-            ChildClass::ComboBox,
+            win32::COMBO,
             ID_PROCESS_SOURCE,
             [92, 30, 45, 20],
             CBS_DROPDOWNLIST,
@@ -250,7 +218,7 @@ mod tests {
             let _ = ShowWindow(hidden, SW_HIDE);
             let _ = EnableWindow(disabled, false);
         }
-        let list = control(ChildClass::ListBox, ID_TARGETS, [0, 60, 210, 60], 0);
+        let list = control(win32::LIST, ID_TARGETS, [0, 60, 210, 60], 0);
         let msg = |hwnd, key: VIRTUAL_KEY| test_message(hwnd, WM_KEYDOWN, key.0.into(), 0);
         let arrow = |hwnd, key| destination(host, &msg(hwnd, key), key);
         for (hwnd, key, next) in [

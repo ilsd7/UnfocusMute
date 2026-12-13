@@ -357,19 +357,19 @@ fn typing_reports_only_changes_to_the_visible_rows() {
     ];
     let mut search = search(false, "", processes);
     search.rebuild_choices(Language::En.strings());
-    for (query, changed, rows) in [
-        ("ga", true, &[0, 1, 3][..]),
-        ("game", false, &[0, 1, 3][..]),
-        ("game-b", true, &[1][..]),
-        ("exe", true, &[0, 1, 2, 3][..]),
-        ("", false, &[0, 1, 2, 3][..]),
-        ("game", true, &[0, 1, 3][..]),
-        ("game-a", true, &[0][..]),
-        ("missing", true, &[][..]),
-        ("absent", false, &[][..]),
+    for (query, start, rows) in [
+        ("ga", Some(0), &[0, 1, 3][..]),
+        ("game", None, &[0, 1, 3][..]),
+        ("game-b", Some(0), &[1][..]),
+        ("exe", Some(0), &[0, 1, 2, 3][..]),
+        ("", None, &[0, 1, 2, 3][..]),
+        ("game", Some(2), &[0, 1, 3][..]),
+        ("game-a", Some(1), &[0][..]),
+        ("missing", Some(0), &[][..]),
+        ("absent", None, &[][..]),
     ] {
         search.query = query.into();
-        assert_eq!(search.rows.filter(query, false), changed);
+        assert_eq!(search.rows.filter(query, false).map(|c| c.first), start);
         assert!(
             search
                 .rows

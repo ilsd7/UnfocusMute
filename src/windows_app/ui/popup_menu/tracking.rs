@@ -1,25 +1,9 @@
-use super::super::geometry::edges;
-use super::super::theme::px;
-use super::super::{shapes, win32};
+use super::super::prelude::*;
+use super::super::shapes;
 use std::cell::Cell;
 use std::mem::size_of;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::CreateRoundRectRgn;
+use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_DOWN, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CWPSTRUCT, CallNextHookEx, GCW_ATOM, GetClassLongW, GetWindowInfo, HHOOK, MN_GETHMENU,
-    SetWindowsHookExW, WH_CALLWNDPROC, WINDOWINFO, WM_NCPAINT, WM_PRINT, WM_PRINTCLIENT,
-    WM_WINDOWPOSCHANGED,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    EndMenu, HMENU, IsChild, MSG, PostMessageW, WH_GETMESSAGE, WM_KEYDOWN, WM_KEYUP, WM_NULL,
-    WM_PAINT,
-};
-use windows::core::Owned;
 
 const MENU_WINDOW_ATOM: u32 = 0x8000;
 
@@ -73,7 +57,7 @@ impl Drop for MenuTracking {
     }
 }
 
-pub(in crate::windows_app::ui) fn finish_incompatible_menu(owner: HWND) {
+pub(in super::super) fn finish_incompatible_menu(owner: HWND) {
     if let Some(menu) = TRACKED_MENU.get()
         && menu.owner == owner
         && menu.uses_system_colors != super::theme::high_contrast_is_enabled_or_unknown()
@@ -85,7 +69,7 @@ pub(in crate::windows_app::ui) fn finish_incompatible_menu(owner: HWND) {
     }
 }
 
-pub(in crate::windows_app::ui) fn init_popup(owner: HWND, menu: HMENU) {
+pub(in super::super) fn init_popup(owner: HWND, menu: HMENU) {
     if let Some(mut tracked) = TRACKED_MENU.get()
         && tracked.owner == owner
         && tracked.menu == menu
@@ -188,14 +172,7 @@ fn apply_menu_frame(hwnd: HWND, tracked: TrackedMenu, info: &WINDOWINFO) {
         if !win32::set_region(hwnd, region, true) {
             TRACKED_MENU.set(Some(tracked));
         } else {
-            unsafe {
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_BORDER_COLOR,
-                    (&DWMWA_COLOR_NONE as *const u32).cast(),
-                    size_of::<u32>() as u32,
-                );
-            }
+            win32::set_dwm_u32(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
         }
     }
 }

@@ -1,35 +1,17 @@
 mod footer;
 mod links;
-use super::checkbox;
 use super::choice_combo::ChoiceComboIds;
-use super::constants::{
-    ID_SETTINGS_WINDOW_GITHUB, ID_SETTINGS_WINDOW_HIDE_ON_CLOSE, ID_SETTINGS_WINDOW_LANGUAGE,
-    ID_SETTINGS_WINDOW_LANGUAGE_FRAME, ID_SETTINGS_WINDOW_LAUNCH_STARTUP,
-    ID_SETTINGS_WINDOW_OPEN_CONFIG, ID_SETTINGS_WINDOW_START_MINIMIZED, ID_SETTINGS_WINDOW_THEME,
-    SETTINGS_WINDOW_CLASS_NAME, SS_OWNERDRAW_STYLE,
-};
-use super::dialog::{Command, Dialog, DialogClass, DialogCommand, DialogIcons, run_dialog};
-use super::drawing::{ELLIPSIZED_LINE, TextPainter};
-use super::geometry::edges;
+use super::dialog::{Dialog, DialogClass, DialogCommand, DialogIcons};
+use super::drawing::ELLIPSIZED_LINE;
 use super::message_dialog::{DialogOwner, IssueDialogContent};
 use super::preferences::{CHECK_HEIGHT, PreferenceForm, PreferenceFormSpec};
-use super::theme::px;
-use super::win32::{ChildClass, ControlParent};
-use super::win32::{WindowResources, loword, measure_text_width, move_logical, set_text};
+use super::prelude::*;
+use super::win32::{loword, measure_text_width, move_logical, set_text};
 use crate::config::{PreferenceUpdate, Preferences, cached_config_file_path};
-use crate::windows_app::error::{Context, Result};
 use footer::{FOOTER_HEIGHT, FOOTER_Y, GITHUB_PAGE_URL, SettingsFooter, WM_SETTINGS_GITHUB_HOVER};
-use std::cell::RefCell;
 use std::ffi::c_void;
 use std::fs;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{DT_LEFT, DT_RIGHT, HDC, PS_SOLID, RDW_INVALIDATE};
-use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_TOP, IDCANCEL, SW_SHOW, SWP_SHOWWINDOW, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_APP,
-    WM_PAINT, WM_PRINTCLIENT, WS_TABSTOP,
-};
 
 const CLIENT_WIDTH: i32 = 428;
 const CLIENT_HEIGHT: i32 = FOOTER_Y + FOOTER_HEIGHT + CARD_X;
@@ -56,7 +38,7 @@ const LANGUAGE_CARD_Y: i32 = CARD_X;
 const LANGUAGE_CARD_HEIGHT: i32 = 48;
 
 pub(super) const FORM: PreferenceFormSpec = PreferenceFormSpec {
-    surface: checkbox::HostSurface::Panel,
+    surface: Surface::Panel,
     columns: (CONTENT_X, CONTENT_RIGHT),
     language_row: (LANGUAGE_CARD_Y, LANGUAGE_CARD_HEIGHT),
     theme_row: (THEME_CARD_Y, THEME_CARD_HEIGHT),
@@ -91,14 +73,21 @@ struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    fn new(initial: Preferences, resources: WindowResources) -> Self {
-        Self {
-            form: PreferenceForm::new(initial, &FORM),
-            footer: SettingsFooter::default(),
+    fn create(
+        controls: ControlParent,
+        initial: Preferences,
+        resources: WindowResources,
+    ) -> Result<Self> {
+        let form = PreferenceForm::create(controls, initial, &FORM)?;
+        let footer = SettingsFooter::create(controls, &form)?;
+        form.finish_controls(controls.hwnd, footer.handles());
+        Ok(Self {
+            form,
+            footer,
             done: false,
             pending_updates: Vec::new(),
             resources,
-        }
+        })
     }
 
     fn sync_preferences(&mut self, hwnd: HWND, preferences: Preferences) {
@@ -130,7 +119,7 @@ impl SettingsWindow {
             text,
             draw.rcItem,
             self.form.theme.palette.text,
-            ELLIPSIZED_LINE | super::win32::rtl_text_format(self.form.values.language.is_rtl()),
+            ELLIPSIZED_LINE | win32::rtl_text_format(self.form.values.language.is_rtl()),
             Some(draw.rcItem.top + draw.rcItem.bottom - 1),
         );
         true
@@ -163,49 +152,38 @@ impl SettingsWindow {
     }
 }
 
-pub(super) unsafe fn prompt_settings(
+pub(super) fn prompt_settings(
     parent: HWND,
     resources: WindowResources,
     initial: Preferences,
     mut sync: impl FnMut(Vec<PreferenceUpdate>) -> Preferences,
 ) -> Result<()> {
-    let state = RefCell::new(SettingsWindow::new(initial, resources));
-    let client = (CLIENT_WIDTH, CLIENT_HEIGHT);
-    run_dialog(
-        &state,
+    let class = DialogClass {
+        name: SETTINGS_WINDOW_CLASS_NAME,
+        cursor_error: "load settings cursor",
+        create_error: "create settings window",
+        default_button: None,
+        icons: DialogIcons::BeforeControls,
+        checkboxes: Some(FORM.surface),
+    };
+    class.show(
         Some(parent),
         resources,
         initial.language.strings().settings_title(),
-        client,
-        &mut |hwnd| {
+        (CLIENT_WIDTH, CLIENT_HEIGHT),
+        |controls| SettingsWindow::create(controls, initial, resources),
+        |hwnd, state| {
             let updates = std::mem::take(&mut state.borrow_mut().pending_updates);
             let preferences = sync(updates);
             let mut settings = state.borrow_mut();
             settings.sync_preferences(hwnd, preferences);
             settings.done
         },
-    )
+    )?;
+    Ok(())
 }
 
 impl Dialog for SettingsWindow {
-    fn class(&self) -> DialogClass {
-        DialogClass {
-            name: SETTINGS_WINDOW_CLASS_NAME,
-            cursor_error: "load settings cursor",
-            create_error: "create settings window",
-            default_button: None,
-            icons: DialogIcons::BeforeControls,
-            checkboxes: Some(FORM.surface),
-        }
-    }
-
-    unsafe fn create_controls(&mut self, controls: ControlParent) -> Result<()> {
-        let hwnd = controls.hwnd;
-        self.form.create_controls(controls)?;
-        self.footer = SettingsFooter::create(controls, &self.form)?;
-        self.form.finish_controls(hwnd, self.footer.handles());
-        Ok(())
-    }
     fn draw(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
         if self.draw_heading(draw) {
             return Some(true);
@@ -223,10 +201,9 @@ impl Dialog for SettingsWindow {
             if matches!(update, PreferenceUpdate::Language(_)) {
                 self.refresh_text(hwnd);
             }
-            self.form.values = self.form.selected();
             if self.pending_updates.is_empty() {
                 // 동기로 전달된 컨트롤 알림도 다음 입력을 기다리지 않고 모달 루프에서 반영
-                let _ = super::win32::post(hwnd, windows::Win32::UI::WindowsAndMessaging::WM_NULL);
+                let _ = win32::post(hwnd, WM_NULL);
             }
             self.pending_updates.push(update);
         }
@@ -253,7 +230,7 @@ impl Dialog for SettingsWindow {
         } else {
             (theme.palette.text, theme.palette.panel)
         };
-        Some(super::win32::static_label_color(dc, color, background))
+        Some(win32::static_label_color(dc, color, background))
     }
 
     fn handle(
@@ -269,7 +246,7 @@ impl Dialog for SettingsWindow {
                 return Some(LRESULT(0));
             }
             WM_PAINT => {
-                super::win32::with_paint(hwnd, |dc| {
+                win32::with_paint(hwnd, |dc| {
                     self.paint_surface(hwnd, dc);
                 });
                 return Some(LRESULT(0));

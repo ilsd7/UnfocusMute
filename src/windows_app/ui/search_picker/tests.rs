@@ -1,44 +1,29 @@
+use super::super::prelude::*;
 use super::{KeyboardHighlight, PickerSuggestion, SearchEdit, SearchPicker};
-use super::{ime_handles_key, results::ResultsList, subclass::SearchWindows, win32};
-use win32::{ChildClass, TestWindow};
-use windows::Win32::Foundation::{HWND, WPARAM};
-use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_PROCESSKEY, VK_RETURN, VK_TAB};
-use windows::Win32::UI::WindowsAndMessaging::{
-    BS_OWNERDRAW, WINDOW_STYLE, WM_KEYDOWN, WM_MOUSEMOVE, WM_PAINT,
-};
+use super::{ime_handles_key, results::ResultsList};
+use win32::{TestWindow, accessible};
 
 pub(super) const TEST_BOUNDS: [i32; 4] = [0, 0, 120, 30];
 
-pub(super) fn accessible(hwnd: HWND) -> IAccessible {
-    use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
-    use windows::core::Interface;
-    let mut object = std::ptr::null_mut();
-    unsafe {
-        AccessibleObjectFromWindow(hwnd, OBJID_CLIENT.0 as u32, &IAccessible::IID, &mut object)
-            .unwrap();
-        assert!(!object.is_null());
-        IAccessible::from_raw(object)
-    }
-}
-
 impl SearchPicker {
-    pub(in crate::windows_app::ui) fn message_only() -> (TestWindow, Self) {
+    pub(in super::super) fn message_only() -> (TestWindow, std::rc::Rc<Self>) {
         let parent = TestWindow::hidden(TEST_BOUNDS);
         let hwnd = parent.controls.hwnd;
         let child = |class, style| parent.child(class, WINDOW_STYLE(style), TEST_BOUNDS);
-        let picker = Self::from_controls(SearchWindows {
+        let picker = Self {
             parent: hwnd,
-            edit: SearchEdit::new(child(ChildClass::Edit, 0), hwnd),
-            toggle: child(ChildClass::Button, BS_OWNERDRAW as u32),
-            results: ResultsList::new(child(ChildClass::ListBox, 0)),
-        })
+            edit: SearchEdit::new(child(win32::EDIT, 0), hwnd),
+            toggle: child(win32::BUTTON, BS_OWNERDRAW as u32),
+            results: ResultsList::new(child(win32::LIST, 0)),
+            text_height: 14.into(),
+        }
+        .attach()
         .unwrap();
         (parent, picker)
     }
 
     #[track_caller]
-    pub(in crate::windows_app::ui) fn assert_edit_text(&self, expected: &str) {
+    pub(in super::super) fn assert_edit_text(&self, expected: &str) {
         let mut text = String::new();
         win32::window_text_into(self.edit(), &mut text);
         assert_eq!(text, expected);
@@ -49,11 +34,10 @@ impl SearchPicker {
 fn empty_audio_hint_describes_the_edit_and_is_drawn_on_focus() {
     use crate::windows_app::com::ComApartment;
     use windows::Win32::System::Variant::VARIANT;
-    use windows::Win32::UI::WindowsAndMessaging::CHILDID_SELF;
 
     let _com = ComApartment::sta().unwrap();
     let (_parent, picker) = SearchPicker::message_only();
-    let edit = &picker.windows.edit;
+    let edit = &picker.edit;
     let me = VARIANT::from(CHILDID_SELF as i32);
     let description = || unsafe { accessible(edit.hwnd).get_accDescription(&me) }.ok();
     let original = description();
@@ -81,13 +65,13 @@ fn empty_audio_hint_describes_the_edit_and_is_drawn_on_focus() {
 fn hovering_does_not_choose_a_keyboard_suggestion() {
     use crate::i18n::Language;
 
-    let (_parent, mut picker) = SearchPicker::message_only();
+    let (_parent, picker) = SearchPicker::message_only();
     let choices = crate::windows_app::ui::process_choice::ProcessRows::names(
         [("game.exe", 1), ("game2.exe", 1)],
         Language::En.strings().process_count(),
     );
-    picker.show_matches("", true, &choices, true, None, false);
-    let list = picker.windows.results.hwnd;
+    picker.show_matches("", true, &choices, Some(Default::default()), None, false);
+    let list = picker.results.hwnd;
     unsafe { win32::send(list, WM_MOUSEMOVE, 0, 0) };
     assert_eq!(picker.selected_result_index(), Some(0));
     assert_eq!(picker.suggestion(picker.edit()), None);
@@ -104,15 +88,12 @@ fn hovering_does_not_choose_a_keyboard_suggestion() {
 fn clicking_the_edit_padding_returns_space_to_text_entry() {
     let (_parent, picker) = SearchPicker::message_only();
     win32::set_text(picker.edit(), "my app");
-    picker.windows.edit.just_focused.set(true);
-    picker
-        .windows
-        .edit
-        .set_highlight(KeyboardHighlight::Browsing);
+    picker.edit.just_focused.set(true);
+    picker.edit.set_highlight(KeyboardHighlight::Browsing);
     picker.click_edit_padding();
     assert!(!picker.accepts_open_key(picker.edit(), false));
     assert!(!picker.is_browsing_results(picker.edit()));
-    assert!(picker.windows.edit.has_keyboard_highlight());
+    assert!(picker.edit.has_keyboard_highlight());
 }
 
 #[test]

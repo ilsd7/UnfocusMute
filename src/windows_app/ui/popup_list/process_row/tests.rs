@@ -58,6 +58,12 @@ fn visible_rows_reuse_their_bitmap_until_its_render_inputs_change() {
         }
         assert_eq!(reads.get(), MAX_POPUP_ROWS);
     }
+    let cached_image = || {
+        let entry = images.0[0].take().unwrap();
+        let signature = (entry.0.size, entry.1.dc());
+        images.0[0].set(Some(entry));
+        signature
+    };
     let moved = edges(0, 4, 240, 36);
     paint(0, 2, moved, colors);
     assert_eq!(reads.get(), MAX_POPUP_ROWS);
@@ -71,14 +77,20 @@ fn visible_rows_reuse_their_bitmap_until_its_render_inputs_change() {
         (3, taller, (COLORREF(0xaaaaaa), COLORREF(0x111111))),
     ] {
         let previous = reads.get();
+        let before = cached_image();
         paint(0, count, rect, colors);
+        if rect_size(rect) == before.0 {
+            assert_eq!(cached_image(), before);
+        }
         paint(0, count, rect, colors);
         assert_eq!(reads.get(), previous + 1);
     }
     paint(0, 2, bounds, colors);
     let previous = reads.get();
+    let before = cached_image();
     paint(MAX_POPUP_ROWS as u32, 2, bounds, colors);
     paint(0, 2, bounds, colors);
+    assert_eq!(cached_image(), before);
     assert_eq!(reads.get(), previous + 2);
 }
 

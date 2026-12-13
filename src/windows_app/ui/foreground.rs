@@ -1,12 +1,7 @@
-use super::constants::WM_MONITOR_CHANGED;
-use crate::windows_app::error::{AppError, Result};
+use super::prelude::*;
 use crate::windows_app::process;
 use std::cell::RefCell;
-use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
-use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, WINEVENT_OUTOFCONTEXT,
-};
 
 pub(super) struct ForegroundEventHook {
     hook: HWINEVENTHOOK,
@@ -153,7 +148,7 @@ unsafe extern "system" fn foreground_event_proc(
         (!std::mem::replace(&mut events.posted, true)).then_some(events.target)
     });
     if let Some(target) = target
-        && super::win32::post(target, WM_MONITOR_CHANGED).is_err()
+        && win32::post(target, WM_MONITOR_CHANGED).is_err()
     {
         EVENTS.with_borrow_mut(|events| events.posted = false);
     }

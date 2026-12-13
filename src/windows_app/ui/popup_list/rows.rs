@@ -1,24 +1,20 @@
+use super::super::prelude::*;
 use super::super::{
-    constants::{ID_PROCESS_SOURCE, ID_TARGETS},
     drawing,
-    geometry::{edges, inset},
+    geometry::inset,
     process_choice::compact_group_label,
     shapes,
-    theme::{ThemePalette, active_palette, px},
-    win32,
+    theme::{ThemePalette, active_palette},
 };
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT};
-use windows::Win32::Graphics::Gdi::{DrawFocusRect, HGDIOBJ};
 use windows::Win32::UI::Controls::{
-    DRAWITEMSTRUCT, DRAWITEMSTRUCT_CTL_TYPE, MEASUREITEMSTRUCT, ODS_COMBOBOXEDIT, ODS_DISABLED,
-    ODS_SELECTED, ODT_COMBOBOX, ODT_LISTBOX,
+    DRAWITEMSTRUCT_CTL_TYPE, ODS_COMBOBOXEDIT, ODS_DISABLED, ODS_SELECTED, ODT_COMBOBOX,
+    ODT_LISTBOX,
 };
-use windows::Win32::UI::WindowsAndMessaging::{WM_DRAWITEM, WM_GETFONT, WM_MEASUREITEM};
 
 const MIN_ROW_HEIGHT: i32 = 26;
-pub(in crate::windows_app::ui) const TEXT_INSET: i32 = 12;
+pub(in super::super) const TEXT_INSET: i32 = 12;
 
-pub(in crate::windows_app::ui) fn row_height(hwnd: HWND, font: HGDIOBJ) -> i32 {
+pub(in super::super) fn row_height(hwnd: HWND, font: HGDIOBJ) -> i32 {
     (win32::font_text_height(hwnd, font).unwrap_or_default() + px(8)).max(px(MIN_ROW_HEIGHT))
 }
 
@@ -27,7 +23,7 @@ fn is_picker(kind: DRAWITEMSTRUCT_CTL_TYPE, id: u32) -> bool {
 }
 
 // 목록을 갱신하는 중에도 WM_DRAWITEM이 올 수 있어 컨트롤에 이미 들어 있는 문자열을 사용
-pub(in crate::windows_app::ui) unsafe fn owner_draw(message: u32, lp: LPARAM) -> Option<LRESULT> {
+pub(in super::super) unsafe fn owner_draw(message: u32, lp: LPARAM) -> Option<LRESULT> {
     match message {
         WM_MEASUREITEM => {
             let m = unsafe { (lp.0 as *mut MEASUREITEMSTRUCT).as_mut() }?;
@@ -76,9 +72,9 @@ fn paint(d: &DRAWITEMSTRUCT, palette: &ThemePalette) {
         return;
     }
     let items = if d.CtlType == ODT_COMBOBOX {
-        win32::NativeItems::Combo(d.hwndItem)
+        NativeItems::Combo(d.hwndItem)
     } else {
-        win32::NativeItems::List(d.hwndItem)
+        NativeItems::List(d.hwndItem)
     };
     win32::with_saved_dc(d.hDC, || {
         let text = || {
