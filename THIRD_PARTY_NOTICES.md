@@ -453,9 +453,9 @@ Used by:
 - itoa 1.0.19
 - proc-macro2 1.0.107
 - quote 1.0.47
-- serde 1.0.229
-- serde_core 1.0.229
-- serde_derive 1.0.229
+- serde 1.0.230
+- serde_core 1.0.230
+- serde_derive 1.0.230
 - serde_json 1.0.157
 - syn 2.0.119
 - syn 3.0.10
@@ -573,7 +573,7 @@ DEALINGS IN THE SOFTWARE.
 ### MIT License (`MIT`)
 
 Used by:
-- memchr 2.8.3
+- memchr 2.8.4
 
 <pre>
 The MIT License (MIT)
