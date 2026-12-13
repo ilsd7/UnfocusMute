@@ -80,11 +80,6 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn set_issue(&mut self, issue: StatusIssue) {
-        let changed = self.issues.set(issue);
-        self.refresh_changed_issue(changed);
-    }
-
     pub(super) fn set_issue_with_detail(&mut self, issue: StatusIssue, detail: impl Into<String>) {
         let changed = self.issues.set_with_detail(issue, detail);
         self.refresh_changed_issue(changed);

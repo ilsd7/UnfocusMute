@@ -1,5 +1,5 @@
 use super::keep_available;
-use super::session::{PROCESS_NAME_UNAVAILABLE, SessionSource, SessionVisit, SessionVisitor};
+use super::session::{PROCESS_NAME_UNAVAILABLE, SessionSource, SessionVisit};
 use super::{AppError, AudioController, Context, Result};
 use crate::windows_app::process::{ProcessInfo, ProcessNameResolver};
 
@@ -8,18 +8,17 @@ impl AudioController {
         &self,
         processes: &mut Vec<ProcessInfo>,
     ) -> Result<bool> {
-        collect_session_processes(processes, |visit| {
-            self.visit_sessions(Some(&mut ProcessNameResolver::default()), None, visit)
-        })
+        collect_session_processes(self, processes)
     }
 }
 
-fn collect_session_processes(
+fn collect_session_processes<S: SessionSource>(
+    source: S,
     processes: &mut Vec<ProcessInfo>,
-    enumerate: impl FnOnce(&mut SessionVisitor<'_>) -> Result<()>,
 ) -> Result<bool> {
     let mut failure = None;
-    let enumeration = enumerate(&mut |_, visit| {
+    let mut names = ProcessNameResolver::default();
+    let enumeration = source.visit_controls(true, &mut |_, visit| {
         let (control, name) = match visit {
             SessionVisit::Session(control, name) => (control, name),
             SessionVisit::ScannedOutput => return,
@@ -28,19 +27,18 @@ fn collect_session_processes(
                 return;
             }
         };
+        if control.pid == 0 {
+            return;
+        }
         let expired = control.expired().context("IAudioSessionControl::GetState");
         if keep_available(expired, &mut failure) == Some(true) {
             return;
         }
-        if let Some(name) = name {
-            processes.push(ProcessInfo {
-                pid: control.pid,
-                name: name.to_owned(),
-            });
-        } else {
+        if S::session_name(&mut names, &control, name).is_none() {
             failure.get_or_insert(AppError::from(PROCESS_NAME_UNAVAILABLE));
         }
     });
+    names.append_resolved(processes);
     match failure.or(enumeration.err()) {
         Some(error) if processes.is_empty() => Err(error),
         Some(_) => Ok(false),
@@ -50,7 +48,7 @@ fn collect_session_processes(
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_session::{NamedSession, session};
+    use super::super::test_session::{NamedSession, Outputs, session};
     use super::*;
     use crate::windows_app::process::{ListCoverage, ProcessList};
 
@@ -64,15 +62,13 @@ mod tests {
     #[test]
     fn picker_excludes_a_pid_only_after_all_its_sessions_expire() {
         let mut list = ProcessList::default();
-        let result = list.refresh(|next| {
-            collect_session_processes(next, |visit| {
-                for (pid, expired) in [(10, true), (20, true), (20, false), (20, false)] {
-                    visit("test", picker_session(pid, expired).visit());
-                }
-                visit("test", picker_session(30, true).unresolved());
-                Ok(())
-            })
-        });
+        let rows = [(10, true), (20, true), (20, false), (20, false)]
+            .map(|(pid, expired)| ("test", picker_session(pid, expired).visit()));
+        let events = rows
+            .into_iter()
+            .chain([("test", picker_session(30, true).unresolved())]);
+        let result =
+            list.refresh(|next| collect_session_processes(Outputs::new(events, None), next));
         assert_eq!(result, (true, None));
         assert_eq!(list.coverage, ListCoverage::Complete);
         assert_eq!(
@@ -87,43 +83,30 @@ mod tests {
     #[test]
     fn a_partial_audio_list_preserves_the_pids_available_for_selection() {
         let mut rows = Vec::new();
-        let complete = collect_session_processes(&mut rows, |visit| {
-            visit("test", picker_session(10, false).visit());
-            Err(AppError::from("second output is unavailable"))
-        })
-        .unwrap();
-        assert!(!complete);
+        let partial = Outputs::new(
+            [("test", picker_session(10, false).visit())],
+            Some("second output is unavailable"),
+        );
+        assert!(!collect_session_processes(partial, &mut rows).unwrap());
         assert_eq!(rows[0].pid, 10);
-
         rows.clear();
-        let error = collect_session_processes(&mut rows, |visit| {
-            visit(
-                "test",
-                SessionVisit::Unreadable(AppError::from("GetSession failed")),
-            );
-            Ok(())
-        })
-        .unwrap_err();
-        assert_eq!(error.to_string(), "GetSession failed");
+        let failure = SessionVisit::Unreadable("GetSession failed".into());
+        let error = collect_session_processes(Outputs::new([("test", failure)], None), &mut rows)
+            .unwrap_err();
+        assert_eq!(error, "GetSession failed");
         assert!(rows.is_empty());
     }
 
     #[test]
     fn empty_picker_distinguishes_unreadable_outputs_and_pids_from_a_healthy_empty_scan() {
-        let mut rows = Vec::new();
-        let scan = |rows: &mut Vec<_>, enumeration, expired| {
-            collect_session_processes(rows, |visit| {
-                visit("test", picker_session(42, expired).unresolved());
-                enumeration
-            })
+        let scan = |error, expired| {
+            let source = Outputs::new([("test", picker_session(42, expired).unresolved())], error);
+            collect_session_processes(source, &mut Vec::new())
         };
-        assert!(scan(&mut rows, Ok(()), true).unwrap());
-        let unavailable = Err(AppError::from("output activation failed"));
-        assert_eq!(
-            scan(&mut rows, unavailable, true).unwrap_err().to_string(),
-            "output activation failed"
-        );
-        let error = scan(&mut rows, Ok(()), false).unwrap_err();
+        assert!(scan(None, true).unwrap());
+        let detail = "output activation failed";
+        assert_eq!(scan(Some(detail), true).unwrap_err(), detail);
+        let error = scan(None, false).unwrap_err();
         assert!(error.contains("process name") && !error.contains("42"));
     }
 }

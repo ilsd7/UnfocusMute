@@ -89,7 +89,7 @@ fn picker_and_monitor_clear_only_their_own_errors() {
         Some("session list failed")
     );
 
-    app.set_issue(AudioUnavailable);
+    app.report_issue(AudioUnavailable, Some("monitor unavailable"));
     app.finish_process_read(ProcessRead::Prefetch, None);
     assert!(!app.issues.contains(ProcessListUnavailable));
     assert!(app.issues.contains(AudioUnavailable));

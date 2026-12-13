@@ -3,26 +3,68 @@ use crate::config::{TargetId, TargetLookup, TargetProcess};
 use crate::windows_app::error::windows_error;
 use crate::windows_app::process::ProcessLifetime;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use windows::Win32::Media::Audio::ISimpleAudioVolume;
 use windows::core::Interface;
 
+// 같은 프로세스의 세션끼리 이름과 종료 감시 핸들을 공유
+// PID가 재사용돼도 이전 프로세스의 핸들은 공유하지 않음
+#[derive(Default)]
+pub(super) struct SessionOwner {
+    pub(super) name: Rc<str>,
+    pub(super) pid: u32,
+    pub(super) lifetime: Option<ProcessLifetime>,
+}
+
+impl SessionOwner {
+    pub(super) fn open(name: &str, pid: u32) -> Rc<Self> {
+        Rc::new(Self {
+            name: name.into(),
+            pid,
+            lifetime: ProcessLifetime::open(pid).ok(),
+        })
+    }
+
+    pub(super) fn share(self: &Rc<Self>) -> Rc<Self> {
+        if self
+            .lifetime
+            .as_ref()
+            .is_some_and(ProcessLifetime::is_running)
+        {
+            self.clone()
+        } else {
+            Self::open(&self.name, self.pid)
+        }
+    }
+
+    pub(super) fn exited(&self) -> bool {
+        self.lifetime
+            .as_ref()
+            .is_some_and(ProcessLifetime::has_exited)
+    }
+}
+
 pub(super) struct OwnedSession {
     pub(super) record: SessionRecord,
-    pub(super) name: String,
-    pub(super) output: String,
+    pub(super) owner: Rc<SessionOwner>,
+    pub(super) output: Rc<str>,
     // 재시작 때 찾은 세션은 음소거 상태를 확인한 뒤에 볼륨 인터페이스를 보관
     volume: OnceCell<ISimpleAudioVolume>,
-    pub(super) process: Option<Rc<ProcessLifetime>>,
+    // 행이 바뀔 수 있어 일치 여부는 재생 목록에서 다시 확인
+    pub(super) stream_index: Cell<u32>,
     mute_in_flight: Cell<bool>,
     unmute_failed: Cell<bool>,
 }
 
 impl OwnedSession {
     pub(super) fn process_name_for(&self, pid: u32) -> Option<&str> {
-        (self.record.control.pid == pid && self.process.as_ref().is_some_and(|p| !p.has_exited()))
-            .then_some(self.name.as_str())
+        (self.record.control.pid == pid
+            && self
+                .owner
+                .lifetime
+                .as_ref()
+                .is_some_and(|p| !p.has_exited()))
+        .then_some(&self.owner.name)
     }
 
     pub(super) fn has_confirmed_mute(&self) -> bool {
@@ -45,24 +87,18 @@ impl OwnedSession {
     }
 
     pub(super) fn disconnected_after_error(&self) -> bool {
-        self.process_exited() && self.record.control.live_for_recovery().is_none()
+        self.owner.exited() && self.record.control.live_for_recovery().is_none()
     }
 
     // 공유 세션은 생성 프로세스가 종료된 뒤에도 같은 인스턴스 ID로 소리를 복구할 수 있음
     pub(super) fn accepts_control(&self, pid: u32, name: Option<&str>) -> bool {
         self.record.control.pid == pid
-            && (name.is_none_or(|n| n == self.name) || self.process_exited())
+            && (name.is_none_or(|n| n == &*self.owner.name) || self.owner.exited())
             && (self.has_confirmed_mute() || !self.record.control.expired().unwrap_or(false))
     }
 
     pub(super) fn ended(&self) -> bool {
-        self.process_exited() || self.record.control.expired().unwrap_or(false)
-    }
-
-    pub(super) fn process_exited(&self) -> bool {
-        self.process
-            .as_deref()
-            .is_some_and(ProcessLifetime::has_exited)
+        self.owner.exited() || self.record.control.expired().unwrap_or(false)
     }
 }
 
@@ -80,8 +116,7 @@ pub(super) fn sessions_for_pid(
 
 #[derive(Default)]
 pub(crate) struct LiveMutes {
-    controls: RefCell<HashMap<usize, Rc<OwnedSession>>>,
-    ordered: RefCell<Option<SessionSnapshot>>,
+    controls: RefCell<SessionSnapshot>,
     ending: Cell<bool>,
 }
 
@@ -96,23 +131,25 @@ impl LiveMutes {
 
     // COM 호출 중 종료 메시지가 와도 순회 중인 세션을 계속 쓸 수 있도록 참조를 따로 보관
     pub(super) fn snapshot(&self) -> SessionSnapshot {
-        self.ordered
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                let mut rows: Vec<_> = self.controls.borrow().values().cloned().collect();
-                // 복구할 때 PID와 세션 인스턴스 ID로 이진 탐색하므로 이 순서를 유지
-                rows.sort_unstable_by(|a, b| a.record.instance_key().cmp(&b.record.instance_key()));
-                Rc::new(rows)
-            })
-            .clone()
+        self.controls.borrow().clone()
+    }
+
+    // 스냅샷이 살아 있는 동안 수정하면 Rc::make_mut이 복사하므로 같은 버퍼면 재탐색 생략
+    pub(super) fn unchanged(&self, previous: &[Rc<OwnedSession>]) -> bool {
+        std::ptr::eq(self.controls.borrow().as_slice(), previous)
     }
 
     pub(super) fn get(&self, token: usize) -> Option<Rc<OwnedSession>> {
-        self.controls.borrow().get(&token).cloned()
+        self.controls
+            .borrow()
+            .iter()
+            .find(|s| s.record.token == token)
+            .cloned()
     }
 
-    pub(super) fn contains(&self, token: usize) -> bool {
-        self.controls.borrow().contains_key(&token)
+    pub(super) fn contains(&self, session: &OwnedSession) -> bool {
+        sessions_for_pid(&self.controls.borrow(), session.record.control.pid)
+            .any(|s| s.record.token == session.record.token)
     }
 
     pub(super) fn known_control(&self, control: &SessionControl) -> Option<Rc<OwnedSession>> {
@@ -129,30 +166,24 @@ impl LiveMutes {
     }
 
     pub(crate) fn process_name(&self, pid: u32) -> Option<String> {
-        self.controls
-            .borrow()
-            .values()
+        sessions_for_pid(&self.controls.borrow(), pid)
             .find_map(|s| s.process_name_for(pid).map(str::to_owned))
     }
 
     pub(super) fn remember(
         &self,
-        name: &str,
-        output: &str,
+        owner: Rc<SessionOwner>,
+        output: Rc<str>,
         record: SessionRecord,
         volume: Option<ISimpleAudioVolume>,
         previous: Option<&OwnedSession>,
     ) -> Rc<OwnedSession> {
-        let process = previous.map_or_else(
-            || ProcessLifetime::open(record.control.pid).ok().map(Rc::new),
-            |old| old.process.clone(),
-        );
         let session = Rc::new(OwnedSession {
             record,
-            name: name.to_owned(),
-            output: output.to_owned(),
+            owner,
+            output,
             volume: volume.map_or_else(OnceCell::new, OnceCell::from),
-            process,
+            stream_index: Cell::new(0),
             mute_in_flight: Cell::new(false),
             unmute_failed: Cell::new(previous.is_some_and(|old| old.unmute_failed.get())),
         });
@@ -161,16 +192,22 @@ impl LiveMutes {
     }
 
     pub(super) fn track(&self, session: &Rc<OwnedSession>, previous: Option<&OwnedSession>) {
-        let replaced = self
-            .controls
-            .borrow_mut()
-            .insert(session.record.token, session.clone());
-        self.ordered.take();
+        // PID와 인스턴스 ID로 정렬한 목록 하나를 조회와 종료 처리에서 공유
+        let mut current = self.controls.borrow_mut();
+        let rows = Rc::make_mut(&mut current);
+        let replaced = rows
+            .iter()
+            .position(|s| s.record.token == session.record.token)
+            .map(|i| rows.remove(i));
+        let at = rows.partition_point(|s| s.record.instance_key() < session.record.instance_key());
+        rows.insert(at, session.clone());
+        // COM 해제 중 재진입에 대비해 가변 대여부터 끝냄
+        drop(current);
         drop(replaced);
         if let Some(old) = previous
             && old.record.token != session.record.token
         {
-            self.forget(old.record.token);
+            self.forget(old);
         }
     }
 
@@ -181,7 +218,6 @@ impl LiveMutes {
         observed: Option<bool>,
     ) -> Result<bool, String> {
         let control = &session.record.control;
-        let token = session.record.token;
         let (volume, current) = match session.volume.get() {
             Some(volume) => (
                 volume,
@@ -225,7 +261,7 @@ impl LiveMutes {
             let result = set_mute(true);
             session.mute_in_flight.set(false);
             if !matches!(result, Ok(true)) && current == Some(false) {
-                self.forget(token);
+                self.forget(session);
                 return result;
             }
             result?;
@@ -240,16 +276,17 @@ impl LiveMutes {
         }
         session.unmute_failed.set(false);
         if !session.mute_in_flight.get() {
-            self.forget(token);
+            self.forget(session);
         }
         Ok(false)
     }
 
-    pub(super) fn forget(&self, token: usize) -> Option<Rc<OwnedSession>> {
-        // COM 참조를 해제할 때 콜백이 세션 맵에 다시 접근할 수 있어 가변 대여를 먼저 끝냄
-        let removed = self.controls.borrow_mut().remove(&token)?;
-        self.ordered.take();
-        Some(removed)
+    pub(super) fn forget(&self, session: &OwnedSession) -> Option<Rc<OwnedSession>> {
+        let mut rows = self.controls.borrow_mut();
+        let i = rows
+            .iter()
+            .position(|s| s.record.token == session.record.token)?;
+        Some(Rc::make_mut(&mut rows).remove(i))
     }
 
     pub(crate) fn release_all(&self) -> Option<String> {
@@ -287,13 +324,13 @@ impl LiveMutes {
     pub(crate) fn any(&self, matches: impl Fn(&str, u32) -> bool) -> bool {
         self.controls
             .borrow()
-            .values()
-            .any(|s| matches(&s.name, s.record.control.pid))
+            .iter()
+            .any(|s| matches(&s.owner.name, s.record.control.pid))
     }
 
     pub(super) fn awaiting_release(&self, target: &TargetId) -> bool {
-        self.controls.borrow().values().any(|s| {
-            target.name.as_ref() == s.name
+        self.controls.borrow().iter().any(|s| {
+            target.name == s.owner.name
                 && target.matches_pid(s.record.control.pid)
                 && s.awaiting_release()
         })
@@ -304,8 +341,8 @@ impl LiveMutes {
         targets: &[TargetProcess],
         mut visit: impl FnMut(usize, bool),
     ) {
-        for session in self.controls.borrow().values() {
-            let matches = targets.session_targets(&session.name, session.record.control.pid);
+        for session in self.controls.borrow().iter() {
+            let matches = targets.session_targets(&session.owner.name, session.record.control.pid);
             let has_enabled = matches.iter().flatten().any(|&i| targets[i].enabled);
             let mut assigned = matches.map(|rule| {
                 rule.filter(|&i| targets[i].enabled || (!has_enabled && targets[i].managed_muted))

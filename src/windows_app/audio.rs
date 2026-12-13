@@ -6,6 +6,7 @@ mod endpoints;
 mod live;
 mod mute;
 mod notifications;
+mod observations;
 mod outputs;
 mod playback;
 mod process_picker;
@@ -51,25 +52,20 @@ impl AudioController {
         Ok(controller)
     }
 
-    pub fn take_notification(&self) -> bool {
-        self.wake.take()
-    }
-
-    pub fn prune_announcements(&self) {
-        if let Some(events) = &self.session_notifications {
+    pub fn take_notification(&self, monitoring: bool) -> bool {
+        let changed = self.wake.take();
+        if changed
+            && !monitoring
+            && let Some(events) = &self.session_notifications
+        {
             events.prune();
         }
+        changed
     }
 
     pub fn refresh_endpoints(&mut self) -> Result<()> {
         let notified = match &self.endpoint_notification {
-            Some(events) => {
-                let changed = events.take_changed();
-                for id in events.removed.try_iter() {
-                    self.outputs.disconnected(&id);
-                }
-                changed
-            }
+            Some(events) => events.take_changes(|id| self.outputs.disconnected(id)),
             None => {
                 self.endpoint_notification =
                     unsafe { EndpointNotification::new(&self.enumerator, &self.wake) }.ok();
@@ -90,7 +86,7 @@ impl AudioController {
                 self.session_notifications = SessionNotifications::start(&self.wake);
             }
             if let Some(events) = &self.session_notifications
-                && events.endpoints.send(current).is_err()
+                && !events.subscribe(current)
             {
                 self.session_notifications = None;
             }

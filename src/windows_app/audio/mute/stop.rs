@@ -1,4 +1,4 @@
-use super::{LiveMutes, MutePass, MutePlanner, MuteRecovery, OwnedSession, SessionSource};
+use super::{LiveMutes, MutePlanner, MuteRecovery, OwnedSession, Scope, SessionSource};
 use crate::config::{TargetLookup, TargetProcess};
 use crate::windows_app::{error::Result, process::ProcessNameResolver};
 
@@ -32,7 +32,7 @@ impl MuteRecovery {
                     .flatten()
                     .any(|t| !paused || t.enabled)
         };
-        let exclusive_session = |s: &OwnedSession| exclusive(&s.name, s.record.control.pid);
+        let exclusive_session = |s: &OwnedSession| exclusive(&s.owner.name, s.record.control.pid);
         let mut stopped = self.take_targets(targets, exclusive);
         let mut names = ProcessNameResolver::default();
         let (remaining, direct_error) = live.release_sessions(exclusive_session, |s| {
@@ -53,15 +53,21 @@ impl MuteRecovery {
                 registrations: if paused { targets } else { &[] },
                 ..Default::default()
             };
-            let mut pass = MutePass::new(&planner, live, &remaining, false);
-            pass.release_only = Some(&exclusive);
-            pass.run(audio, names, &mut stopped)
+            stopped
+                .apply(
+                    audio,
+                    &mut names,
+                    &planner,
+                    live,
+                    Scope::Stopped(&remaining, &exclusive),
+                )
                 .or_else(|| query_error.map(Into::into))
         } else {
             None
         };
         if !paused {
-            self.hand_off(&mut stopped, registrations, owners);
+            self.queue
+                .hand_off(&mut stopped.queue, registrations, owners);
         }
         let unresolved = !stopped.is_empty() || live.any(exclusive);
         let detail = stopped
@@ -74,7 +80,7 @@ impl MuteRecovery {
             self.keep_paused_recovery(&mut stopped, live);
         } else if unresolved {
             for session in live.snapshot().iter().filter(|s| exclusive_session(s)) {
-                live.forget(session.record.token);
+                live.forget(session);
             }
         }
         self.background

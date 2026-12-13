@@ -126,23 +126,20 @@ fn process_name_snapshot_indexes_the_first_name_for_each_pid() {
         (20, "second.exe"),
         (10, "duplicate.exe"),
     ];
-    let names = index_snapshot(|visit| {
-        for (pid, name) in entries {
-            visit(pid, name.into());
-        }
-        Ok::<_, ()>(())
-    })
-    .unwrap();
-    assert_eq!(names.get(&10).map(String::as_str), Some("first.exe"));
-    assert_eq!(names.get(&20).map(String::as_str), Some("second.exe"));
-    assert!(!names.contains_key(&99));
+    let mut names = ProcessNames::default();
+    for (pid, name) in entries {
+        names.push(pid, &crate::wide::to_wide(name));
+    }
+    assert_eq!(names.resolve(10).as_deref(), Some("first.exe"));
+    assert_eq!(names.resolve(20).as_deref(), Some("second.exe"));
+    assert_eq!(names.resolve(99), None);
 }
 
 #[test]
 fn process_name_resolver_caches_direct_first_lookup_failures() {
     let mut names = ProcessNameResolver::default();
     assert_eq!(
-        names.name_with(42, |_| None, || true, || Some(ProcessNames::new())),
+        names.name_with(42, |_| None, || true, || Some(ProcessNames::default())),
         None
     );
     assert_eq!(cached_name(&mut names, 42), None);
@@ -167,7 +164,11 @@ fn process_name_resolver_does_not_retry_failed_snapshot_load() {
 #[test]
 fn expired_session_skips_snapshot_and_a_live_sibling_can_still_resolve_its_pid() {
     let mut names = ProcessNameResolver::default();
-    let snapshot = || Some(ProcessNames::from([(42, "game.exe".into())]));
+    let snapshot = || {
+        let mut names = ProcessNames::default();
+        names.push(42, &crate::wide::to_wide("game.exe"));
+        Some(names)
+    };
     assert_eq!(
         names.name_with(42, |_| None, || false, || unreachable!()),
         None

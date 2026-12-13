@@ -43,7 +43,8 @@ impl AudioWake {
     }
 
     pub(super) fn take(&self) -> bool {
-        self.delivery.swap(Self::QUIET, Ordering::AcqRel) != Self::QUIET
+        self.delivery.load(Ordering::Acquire) != Self::QUIET
+            && self.delivery.swap(Self::QUIET, Ordering::AcqRel) != Self::QUIET
     }
 
     pub(super) fn disconnect(&self) {

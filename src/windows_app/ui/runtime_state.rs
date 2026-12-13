@@ -1,12 +1,13 @@
-use super::ForegroundEventHook;
-use crate::config::{AppConfig, TargetProcess};
+use super::foreground::{ForegroundChanges, ForegroundEventHook};
+use crate::config::AppConfig;
 use crate::engine::{Foreground, MutePlanner, TargetRules};
 use crate::windows_app::audio::{self, AudioController, LiveMutes, MuteRecovery};
-use crate::windows_app::process::ProcessNameResolver;
+use crate::windows_app::process::{ProcessNameResolver, foreground_pid};
 use std::rc::Rc;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
-const MANAGED_MUTE_FOREGROUND_RETRY_INTERVAL_MS: u32 = 300;
+const RETRY_FOREGROUND_MS: u32 = 300;
 
 #[derive(Default)]
 pub(super) enum MonitorPhase {
@@ -19,21 +20,28 @@ pub(super) enum MonitorPhase {
     Stopped,
 }
 
+pub(super) enum Scan {
+    Monitor,
+    Restore,
+}
+
 #[derive(Default)]
-pub(super) struct RuntimeCoordinator {
+pub(super) struct Monitor {
+    pub(super) rules: TargetRules,
     pub(super) audio: Option<AudioController>,
     pub(super) foreground_hook: Option<ForegroundEventHook>,
-    foreground_name_cache: Option<(u32, String)>,
+    session_names: ProcessNameResolver,
+    pub(super) foreground: ForegroundCache,
     pub(super) live: Rc<LiveMutes>,
     pub(super) recovery: MuteRecovery,
     pub(super) paused: bool,
     pub(super) phase: MonitorPhase,
-    pub(super) config_reload_timer_ready: bool,
-    pub(super) audio_fallback_timer_interval_ms: Option<u32>,
-    pub(super) managed_mute_foreground_retry_pending: bool,
+    pub(super) reload_timer_active: bool,
+    pub(super) poll_interval_ms: Option<u32>,
+    pub(super) retry_foreground: bool,
 }
 
-impl RuntimeCoordinator {
+impl Monitor {
     pub(super) fn new(previous: Option<HWND>, config: &AppConfig) -> Self {
         let recovery = MuteRecovery::new(config);
         Self {
@@ -43,7 +51,8 @@ impl RuntimeCoordinator {
                     legacy_pause: None,
                 }
             }),
-            managed_mute_foreground_retry_pending: !recovery.is_empty(),
+            retry_foreground: !recovery.is_empty(),
+            rules: TargetRules::new(&config.targets),
             recovery,
             ..Default::default()
         }
@@ -65,7 +74,7 @@ impl RuntimeCoordinator {
         if self.active() {
             self.phase = MonitorPhase::Stopped;
         }
-        self.managed_mute_foreground_retry_pending = false;
+        self.retry_foreground = false;
     }
 
     pub(super) fn has_managed_mutes(&self) -> bool {
@@ -75,71 +84,88 @@ impl RuntimeCoordinator {
     pub(super) fn audio_poll_interval(&self, monitoring: bool, interval_ms: u64) -> Option<u32> {
         let managed = self.has_managed_mutes();
         let interval = interval_ms as u32;
-        if managed && self.managed_mute_foreground_retry_pending {
-            Some(interval.min(MANAGED_MUTE_FOREGROUND_RETRY_INTERVAL_MS))
+        if managed && self.retry_foreground {
+            Some(interval.min(RETRY_FOREGROUND_MS))
         } else {
             (monitoring || managed).then_some(interval)
         }
     }
 
-    pub(super) fn apply_mute_plan(
+    pub(super) fn scan(
         &mut self,
-        scan_endpoints: bool,
-        targets: &TargetRules,
-        registrations: &[TargetProcess],
-        foreground: Option<u32>,
-        previous_foregrounds: &[u32],
+        config: &AppConfig,
+        ready: bool,
+        changes: ForegroundChanges,
+        mode: Scan,
     ) -> Option<String> {
-        // PID가 재사용될 수 있어 세션의 실행 파일명을 확인할 때는 전면 프로세스의 이름 캐시를 쓰지 않음
-        let mut process_names = ProcessNameResolver::default();
-        self.recovery
-            .observe_intermediate_foregrounds(previous_foregrounds, &mut process_names);
-        if !targets.is_empty() {
-            self.update_foreground_process_name(foreground, |pid| {
-                process_names.name(pid).map(str::to_owned)
-            });
-        }
-        let name = self
-            .foreground_name_cache
-            .as_ref()
-            .filter(|(pid, _)| Some(*pid) == foreground)
-            .map(|(_, name)| name.as_str());
-        let planner = MutePlanner {
-            targets,
-            registrations,
-            foreground: Foreground {
-                pid: foreground,
-                name,
-            },
+        let (targets, pid, earlier) = match mode {
+            Scan::Monitor => {
+                if !changes.is_empty() {
+                    self.foreground.clear();
+                }
+                let (pid, earlier) =
+                    changes.finish(unsafe { GetForegroundWindow() }, foreground_pid);
+                (&self.rules, pid, earlier)
+            }
+            Scan::Restore => (
+                <&TargetRules>::default(),
+                None,
+                changes.observed_for_restore(),
+            ),
         };
         let exiting = !self.active();
-        audio::apply_mute_plan(
-            self.audio.as_ref().filter(|_| scan_endpoints),
-            process_names,
+        // PID가 재사용될 수 있어 세션 이름은 매번 새로 조회하고 전면 창 이름만 유지
+        let names = &mut self.session_names;
+        self.recovery
+            .observe_intermediate_foregrounds(&earlier, names);
+        let foreground = if targets.is_empty() {
+            Foreground::default()
+        } else {
+            self.foreground.resolve(pid, |pid| {
+                names
+                    .name(pid)
+                    .map(str::to_owned)
+                    .or_else(|| self.live.process_name(pid))
+            })
+        };
+        let planner = MutePlanner {
+            targets,
+            registrations: &config.targets,
+            foreground,
+        };
+        let detail = audio::apply_mute_plan(
+            self.audio.as_ref().filter(|_| ready),
+            names,
             &planner,
             &self.live,
             &mut self.recovery,
             exiting,
-        )
+        );
+        names.clear();
+        detail
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ForegroundCache(Option<(u32, String)>);
+
+impl ForegroundCache {
+    pub(super) fn clear(&mut self) {
+        self.0 = None;
     }
 
-    fn update_foreground_process_name(
+    fn resolve(
         &mut self,
-        foreground_pid: Option<u32>,
+        pid: Option<u32>,
         lookup: impl FnOnce(u32) -> Option<String>,
-    ) {
-        let cached_pid = self.foreground_name_cache.as_ref().map(|(pid, _)| *pid);
-        if cached_pid != foreground_pid {
-            self.foreground_name_cache = foreground_pid.and_then(|pid| {
-                lookup(pid)
-                    .or_else(|| self.live.process_name(pid))
-                    .map(|name| (pid, name))
-            });
+    ) -> Foreground<'_> {
+        if self.0.as_ref().map(|p| p.0) != pid {
+            self.0 = pid.and_then(|p| Some((p, lookup(p)?)));
         }
-    }
-
-    pub(super) fn clear_foreground_process_name(&mut self) {
-        self.foreground_name_cache = None;
+        Foreground {
+            pid,
+            name: self.0.as_ref().map(|(_, name)| name.as_str()),
+        }
     }
 }
 
@@ -151,20 +177,20 @@ mod tests {
         let mut config = AppConfig::default();
         config.add_target("game.exe");
         config.targets_mut()[0].managed_muted = true;
-        let runtime = RuntimeCoordinator::new(None, &config);
-        assert!(runtime.managed_mute_foreground_retry_pending);
+        let runtime = Monitor::new(None, &config);
+        assert!(runtime.retry_foreground);
     }
 
     #[test]
     fn foreground_name_cache_retries_misses_and_reuses_only_the_current_pid() {
-        let mut runtime = RuntimeCoordinator::default();
-        runtime.update_foreground_process_name(Some(42), |_| Some("game.exe".into()));
-        runtime.update_foreground_process_name(Some(42), |_| unreachable!());
-        runtime.update_foreground_process_name(Some(43), |_| None);
-        assert!(runtime.foreground_name_cache.is_none());
-        runtime.update_foreground_process_name(Some(43), |_| Some("chat.exe".into()));
-        assert_eq!(runtime.foreground_name_cache, Some((43, "chat.exe".into())));
-        runtime.update_foreground_process_name(None, |_| unreachable!());
-        assert!(runtime.foreground_name_cache.is_none());
+        let mut cache = ForegroundCache::default();
+        cache.resolve(Some(42), |_| Some("game.exe".into()));
+        cache.resolve(Some(42), |_| unreachable!());
+        cache.resolve(Some(43), |_| None);
+        assert!(cache.0.is_none());
+        cache.resolve(Some(43), |_| Some("chat.exe".into()));
+        assert_eq!(cache.0, Some((43, "chat.exe".into())));
+        cache.resolve(None, |_| unreachable!());
+        assert!(cache.0.is_none());
     }
 }

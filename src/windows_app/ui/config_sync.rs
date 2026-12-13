@@ -98,7 +98,7 @@ impl AppWindow {
         self.runtime
             .recovery
             .measure(&self.runtime.live, &self.config.targets);
-        self.runtime.managed_mute_foreground_retry_pending = !self.runtime.recovery.is_empty();
+        self.runtime.retry_foreground = !self.runtime.recovery.is_empty();
         true
     }
 
@@ -124,7 +124,8 @@ impl AppWindow {
         let targets_changed = before.targets != self.config.targets;
         let matcher_changed = targets_changed
             && self
-                .target_rules
+                .runtime
+                .rules
                 .update(&before.targets, &self.config.targets);
         let has_pending_recovery = !self.runtime.recovery.is_empty();
         // 설정에서 항목이나 복구 기록을 지워도 이미 확보한 세션은 복원하거나 다시 기록해야 함
@@ -135,7 +136,7 @@ impl AppWindow {
                 && self
                     .runtime
                     .live
-                    .any(|name, pid| !self.target_rules.matches(name, pid)));
+                    .any(|name, pid| !self.runtime.rules.matches(&self.config.targets, name, pid)));
         if before.theme != self.config.theme {
             self.apply_resolved_theme(resolve_theme(self.config.theme));
         }

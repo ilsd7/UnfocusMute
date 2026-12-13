@@ -110,27 +110,6 @@ pub(in crate::windows_app) trait SessionSource {
         names.name_with_snapshot_if(control.pid, || !control.expired().unwrap_or(false))
     }
 
-    fn visit_sessions(
-        &self,
-        mut names: Option<&mut ProcessNameResolver>,
-        include_pid: Option<&dyn Fn(u32) -> bool>,
-        visit: &mut SessionVisitor<'_>,
-    ) -> super::Result<()> {
-        self.visit_controls(names.is_some(), &mut |output, event| {
-            let SessionVisit::Session(mut control, reported) = event else {
-                return visit(output, event);
-            };
-            if control.pid == 0 || include_pid.is_some_and(|include| !include(control.pid)) {
-                return;
-            }
-            control.output_generation = self.output_generation(output);
-            let name = names
-                .as_deref_mut()
-                .and_then(|names| Self::session_name(names, &control, reported));
-            visit(output, SessionVisit::Session(control, name));
-        })
-    }
-
     fn process_name(names: &mut ProcessNameResolver, pid: u32) -> Option<&str> {
         names.name(pid)
     }
@@ -295,6 +274,10 @@ impl SessionControl {
         let id = read(&self.interface).or_else(|| read(self.alternate.as_ref()?))?;
         lookup.unavailable.set(false);
         Some(lookup.value.get_or_init(|| id.into()).clone())
+    }
+
+    pub(super) fn known_token(&self, token: usize) -> bool {
+        self.identity.get() == token
     }
 
     pub(super) fn identity_token(&self) -> usize {

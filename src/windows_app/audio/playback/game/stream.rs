@@ -1,7 +1,6 @@
-use super::{
-    OwnedSession, PlaybackPhase, PlaybackRestore, RestoreBlock, RestoreStream, SessionControl,
-};
+use super::{OwnedSession, PlaybackPhase, PlaybackRestore, Restore, RestoreBlock, SessionControl};
 use crate::windows_app::audio::session::VolumeReading;
+use StreamKind::*;
 use std::cell::OnceCell;
 use std::rc::Rc;
 use windows::core::HRESULT;
@@ -16,6 +15,12 @@ pub(super) struct PlaybackStream {
     pub(super) source: StreamSource,
     pub(super) observed: Observation,
     pub(super) checks: HandleChecks,
+    pub(super) links: Option<Box<StreamLinks>>,
+}
+
+// ID가 늦게 확인되는 경우에만 서로 다른 세션이라는 근거를 보관
+#[derive(Default)]
+pub(super) struct StreamLinks {
     pub(super) separate_handles: Vec<usize>,
     // 이 핸들에서 소리를 처음 확인했을 때 이미 다른 세션으로 채워져 있던 자리
     pub(super) covered_at_arrival: Vec<usize>,
@@ -93,20 +98,16 @@ impl PlaybackStream {
     pub(super) fn can_replace(&self) -> bool {
         self.observed.present()
             && !self.source.is_original()
-            && matches!(self.kind, StreamKind::Previous | StreamKind::Candidate)
+            && matches!(self.kind, Previous | Candidate)
     }
 
     pub(super) fn is_expired_candidate(&self) -> bool {
-        self.kind == StreamKind::Candidate
-            && self.control.is_none()
-            && self.observed == Observation::Missing
+        self.kind == Candidate && self.control.is_none() && self.observed == Observation::Missing
     }
 
     pub(super) fn may_be_returning(&self) -> bool {
-        matches!(
-            self.kind,
-            StreamKind::Candidate | StreamKind::AudibleCandidate
-        ) || (self.kind == StreamKind::WasAudible && !self.source.is_original())
+        matches!(self.kind, Candidate | AudibleCandidate)
+            || (self.kind == WasAudible && !self.source.is_original())
     }
 
     pub(super) fn has_handle(&self, token: usize) -> bool {
@@ -123,38 +124,45 @@ impl PlaybackStream {
         if let (Some(a), Some(b)) = (&self.instance, &other.instance) {
             return a == b;
         }
-        !self.seen_apart(other)
-            && !self.separate_handles.contains(&other.key)
-            && !other.separate_handles.contains(&self.key)
+        !self.seen_apart(other) && !self.separate(other) && !other.separate(self)
+    }
+
+    fn separate(&self, other: &Self) -> bool {
+        self.links
+            .as_ref()
+            .is_some_and(|l| l.separate_handles.contains(&other.key))
+    }
+
+    pub(super) fn covered(&self, other: &Self) -> bool {
+        self.links
+            .as_ref()
+            .is_some_and(|l| l.covered_at_arrival.contains(&other.key))
     }
 
     pub(super) fn previous_original(&self) -> bool {
-        self.kind == StreamKind::Previous && self.source.is_original()
-    }
-
-    pub(super) fn note_separate_handle(&mut self, key: usize) {
-        if !self.separate_handles.contains(&key) {
-            self.separate_handles.push(key);
-        }
+        self.kind == Previous && self.source.is_original()
     }
 
     pub(super) fn restore(
         &mut self,
-        name: &str,
-        apply: &mut RestoreStream<'_>,
+        owner: &Rc<super::SessionOwner>,
+        restore: &mut Restore<'_>,
         known: bool,
         reading: Option<VolumeReading>,
     ) -> bool {
         let Some(control) = &self.control else {
             return false;
         };
-        let result = apply(name, &self.output, control, known, reading);
+        let result = restore.apply(owner, &self.output, control, known, reading);
         self.kind = match result {
-            PlaybackRestore::Restored => StreamKind::Returned,
-            PlaybackRestore::AlreadyAudible if known => StreamKind::Returned,
-            PlaybackRestore::AlreadyAudible => StreamKind::WasAudible,
-            PlaybackRestore::Pending => StreamKind::Owned,
-            PlaybackRestore::Unavailable => self.kind,
+            PlaybackRestore::Restored => Returned,
+            PlaybackRestore::AlreadyAudible if known => Returned,
+            PlaybackRestore::AlreadyAudible => WasAudible,
+            PlaybackRestore::Pending => Owned,
+            PlaybackRestore::Unavailable => {
+                restore.unreadable = true;
+                self.kind
+            }
         };
         result == PlaybackRestore::Restored
     }
@@ -164,9 +172,9 @@ impl PlaybackStream {
             self.source = StreamSource::DisplacedOriginal;
         }
         self.kind = match self.kind {
-            StreamKind::AudibleCandidate => StreamKind::WasAudible,
-            StreamKind::Owned if self.source.is_original() => StreamKind::MissingOriginal,
-            kind if kind.occupies_slot() => StreamKind::Previous,
+            AudibleCandidate => WasAudible,
+            Owned if self.source.is_original() => MissingOriginal,
+            kind if kind.occupies_slot() => Previous,
             kind => kind,
         };
         let keep = self.kind.was_missing() || keep_independent;
@@ -227,11 +235,11 @@ impl PlaybackStream {
         process_tracked: bool,
         tally: &mut ScanTally,
     ) -> bool {
-        tally.returned += usize::from(self.kind == StreamKind::Returned);
+        tally.returned += usize::from(self.kind == Returned);
         tally.missing_originals += usize::from(self.previous_original());
         // 대체 세션이 먼저 풀렸어도, 직접 끄고 아직 풀지 못한 원본은 돌아오면 해제
-        if self.kind == StreamKind::MissingOriginal && self.observed.present() {
-            self.kind = StreamKind::Owned;
+        if self.kind == MissingOriginal && self.observed.present() {
+            self.kind = Owned;
         }
         let disconnected = !self.kind.was_missing()
             && self
@@ -243,14 +251,14 @@ impl PlaybackStream {
                     _ => false,
                 });
         // 장치가 끊겨도 기존 핸들이 응답하면 사용자가 마지막에 다시 끈 소리를 확인할 수 있음
-        if self.kind == StreamKind::Returned
+        if self.kind == Returned
             && phase.in_foreground()
             && let Some(control) = &self.control
             && control.muted() == Ok(true)
             && (self.observed != Observation::Unverified || !self.expired(control))
         {
             let _ = self.checks.muted.set(Ok(true));
-            self.kind = StreamKind::PreservedMute;
+            self.kind = PreservedMute;
             tally.remuted += 1;
             tally.remuted_others += usize::from(self.source != StreamSource::ContinuousOriginal);
             if self.source == StreamSource::ContinuedReplacement {
@@ -263,10 +271,10 @@ impl PlaybackStream {
                 usize::from(!self.source.is_original() && self.kind.occupies_slot());
             return true;
         }
-        if self.kind == StreamKind::Returned && self.source == StreamSource::DisplacedOriginal {
+        if self.kind == Returned && self.source == StreamSource::DisplacedOriginal {
             tally.lost_returns += 1;
         } else if !self.source.is_original()
-            && (self.kind == StreamKind::Returned || self.uses_replacement_slot())
+            && (self.kind == Returned || self.uses_replacement_slot())
         {
             tally.lost_replacements += 1;
             self.source = StreamSource::Other;
@@ -274,8 +282,7 @@ impl PlaybackStream {
         let keep_independent = if self.observed == Observation::OutputRemoved {
             phase != PlaybackPhase::Observing || process_tracked
         } else {
-            self.instance.is_some()
-                && (phase.in_foreground() || self.kind == StreamKind::PreservedMute)
+            self.instance.is_some() && (phase.in_foreground() || self.kind == PreservedMute)
         };
         self.keep_after_disconnect(keep_independent)
     }
@@ -301,7 +308,7 @@ impl PlaybackStream {
     pub(super) fn source_priority(&self) -> (bool, StreamSource) {
         let claimed = self.occupies_original_slot()
             || self.uses_replacement_slot()
-            || self.kind == StreamKind::MissingOriginal;
+            || self.kind == MissingOriginal;
         (claimed, self.source)
     }
 }

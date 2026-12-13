@@ -196,7 +196,11 @@ fn process_names_match_windows_lookup_and_survive_config_reload() {
         fs::File::create_new(&path).unwrap();
         let key: std::rc::Rc<str> = supported_wide(&path.to_string_lossy()).unwrap().into();
         assert_eq!(key.as_ref(), expected);
-        assert!(!crate::engine::TargetRules::new(&config.targets).matches(&key, 42));
+        assert!(!crate::engine::TargetRules::new(&config.targets).matches(
+            &config.targets,
+            &key,
+            42
+        ));
         for pid in [None, Some(42)] {
             assert!(config.add_normalized_target(key.clone(), pid));
         }

@@ -177,19 +177,16 @@ impl AppConfig {
         self.set_mute_markers(|_| false)
     }
 
-    pub(crate) fn set_mute_markers(&mut self, muted: impl Fn(usize) -> bool) -> bool {
-        let Some(first) = self
-            .targets
-            .iter()
-            .enumerate()
-            .position(|(i, row)| row.managed_muted != muted(i))
-        else {
-            return false;
-        };
-        for (i, row) in self.targets_mut().iter_mut().enumerate().skip(first) {
-            row.managed_muted = muted(i);
+    pub(crate) fn set_mute_markers(&mut self, mut muted: impl FnMut(usize) -> bool) -> bool {
+        let mut changed = false;
+        for i in 0..self.targets.len() {
+            let next = muted(i);
+            if self.targets[i].managed_muted != next {
+                self.targets_mut()[i].managed_muted = next;
+                changed = true;
+            }
         }
-        true
+        changed
     }
 }
 

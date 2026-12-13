@@ -140,6 +140,7 @@ impl SessionSource for Outputs<'_> {
 
 #[derive(Default)]
 pub(super) struct SessionState {
+    instance: &'static str,
     pub(super) id_reads: AtomicUsize,
     pub(super) state_reads: AtomicUsize,
     pub(super) mute_writes: AtomicUsize,
@@ -156,15 +157,13 @@ pub(super) struct SessionState {
 
 #[implement(IAudioSessionControl2, ISimpleAudioVolume)]
 struct TestSession {
-    instance: &'static str,
     state: Arc<SessionState>,
 }
 
 impl NamedSession {
-    fn new(instance: &'static str, state: SessionState) -> Self {
+    fn new(state: SessionState) -> Self {
         let state = Arc::new(state);
         let session = TestSession {
-            instance,
             state: state.clone(),
         };
         Self {
@@ -186,36 +185,31 @@ impl NamedSession {
         self.state.expired.set(true);
     }
 
-    pub(super) fn fresh_handle(&self, instance: &'static str) -> Self {
-        Self::new(
-            instance,
-            SessionState {
-                muted: self.state.muted.clone(),
-                ..Default::default()
-            },
-        )
+    // 새 COM 핸들은 같은 세션의 ID와 음소거 상태만 공유
+    pub(super) fn fresh_handle(&self) -> Self {
+        Self::new(SessionState {
+            instance: self.state.instance,
+            muted: self.state.muted.clone(),
+            ..Default::default()
+        })
         .with_process(self.process_name, self.control.pid)
     }
 }
 
 pub(super) fn session(instance: &'static str, muted: bool) -> NamedSession {
-    NamedSession::new(
+    NamedSession::new(SessionState {
         instance,
-        SessionState {
-            muted: Arc::new(Flag(muted.into())),
-            ..Default::default()
-        },
-    )
+        muted: Arc::new(Flag(muted.into())),
+        ..Default::default()
+    })
 }
 
 pub(super) fn disconnectable_session(instance: &'static str, error: HRESULT) -> NamedSession {
-    NamedSession::new(
+    NamedSession::new(SessionState {
         instance,
-        SessionState {
-            state_error: Some(error),
-            ..Default::default()
-        },
-    )
+        state_error: Some(error),
+        ..Default::default()
+    })
 }
 
 #[allow(non_snake_case)]
@@ -271,7 +265,7 @@ impl IAudioSessionControl2_Impl for TestSession_Impl {
         if self.state.hidden_id.get() {
             return Err(windows::core::Error::from_hresult(HRESULT(-1)));
         }
-        let units = crate::wide::to_wide(self.instance);
+        let units = crate::wide::to_wide(self.state.instance);
         let ptr = unsafe { CoTaskMemAlloc(size_of_val(units.as_slice())) }.cast::<u16>();
         assert!(!ptr.is_null());
         unsafe { ptr.copy_from_nonoverlapping(units.as_ptr(), units.len()) };

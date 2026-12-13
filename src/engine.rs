@@ -1,26 +1,33 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use crate::config::TargetProcess;
-use std::rc::Rc;
+use crate::config::{TargetLookup, TargetProcess};
 
-// PID로만 등록했을 때는 파일명을 조회하기 전에 대상 PID를 가려낼 수 있도록 정렬
+// 파일명은 이미 정렬된 등록 목록에서 검색. PID 사전 필터에는 번호만 보관
 #[derive(Default)]
-pub(crate) struct TargetRules(Vec<(Option<u32>, Rc<str>)>);
+pub(crate) struct TargetRules {
+    by_name: bool,
+    pids: Vec<u32>,
+}
 
-fn enabled_rules(targets: &[TargetProcess]) -> impl Iterator<Item = (Option<u32>, &Rc<str>)> {
+fn enabled_rules(targets: &[TargetProcess]) -> impl Iterator<Item = (&str, Option<u32>)> {
     targets
         .iter()
         .filter(|t| t.enabled)
-        .map(|t| (t.pid, &t.name))
+        .map(TargetProcess::identity)
 }
 
 impl TargetRules {
     pub(crate) fn new(targets: &[TargetProcess]) -> Self {
-        let mut rules: Vec<_> = enabled_rules(targets)
-            .map(|(pid, name)| (pid, Rc::clone(name)))
-            .collect();
-        rules.sort_unstable();
-        Self(rules)
+        let mut rules = Self::default();
+        for (_, pid) in enabled_rules(targets) {
+            match pid {
+                None => rules.by_name = true,
+                Some(pid) => rules.pids.push(pid),
+            }
+        }
+        rules.pids.sort_unstable();
+        rules.pids.dedup();
+        rules
     }
 
     pub(crate) fn update(&mut self, previous: &[TargetProcess], current: &[TargetProcess]) -> bool {
@@ -33,33 +40,29 @@ impl TargetRules {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        !self.by_name && self.pids.is_empty()
     }
 
     pub(crate) fn needs_all_session_process_names(&self) -> bool {
-        self.0.first().is_some_and(|(pid, _)| pid.is_none())
+        self.by_name
     }
 
     pub(crate) fn has_pid_target(&self, pid: u32) -> bool {
-        self.0
-            .binary_search_by_key(&Some(pid), |(id, _)| *id)
-            .is_ok()
+        self.pids.binary_search(&pid).is_ok()
     }
 
-    pub(crate) fn matches(&self, name: &str, pid: u32) -> bool {
-        let registered = |key| {
-            self.0
-                .binary_search_by(|(id, exe)| (*id, exe.as_ref()).cmp(&(key, name)))
-                .is_ok()
-        };
-        (self.needs_all_session_process_names() && registered(None))
-            || (self.0.last().is_some_and(|(key, _)| key.is_some()) && registered(Some(pid)))
+    pub(crate) fn matches(&self, targets: &[TargetProcess], name: &str, pid: u32) -> bool {
+        let enabled = |id| targets.find_target((name, id)).is_some_and(|t| t.enabled);
+        (self.by_name && enabled(None)) || (self.has_pid_target(pid) && enabled(Some(pid)))
     }
 }
 
 impl Default for &TargetRules {
     fn default() -> Self {
-        const EMPTY: &TargetRules = &TargetRules(Vec::new());
+        const EMPTY: &TargetRules = &TargetRules {
+            by_name: false,
+            pids: Vec::new(),
+        };
         EMPTY
     }
 }
@@ -82,6 +85,12 @@ pub(crate) struct MutePlanner<'a> {
     pub(crate) targets: &'a TargetRules,
     pub(crate) registrations: &'a [TargetProcess],
     pub(crate) foreground: Foreground<'a>,
+}
+
+impl MutePlanner<'_> {
+    pub(crate) fn monitors(&self, name: &str, pid: u32) -> bool {
+        self.targets.matches(self.registrations, name, pid)
+    }
 }
 
 #[cfg(test)]
@@ -114,7 +123,11 @@ mod tests {
             ] {
                 let expected =
                     active().any(|t| t.name.as_ref() == name && t.pid.is_none_or(|id| id == pid));
-                assert_eq!(rules.matches(name, pid), expected, "{name} ({pid})");
+                assert_eq!(
+                    rules.matches(targets, name, pid),
+                    expected,
+                    "{name} ({pid})"
+                );
                 assert_eq!(
                     targets.session_targets(name, pid),
                     [None, Some(pid)]
@@ -154,7 +167,7 @@ mod tests {
         let mut matcher = TargetRules::new(&active);
         assert!(!matcher.update(&active, &changed));
         assert!(!matcher.update(&changed, &active));
-        assert!(matcher.matches("game.exe", 7));
+        assert!(matcher.matches(&active, "game.exe", 7));
     }
 
     #[test]

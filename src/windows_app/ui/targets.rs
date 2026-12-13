@@ -30,7 +30,7 @@ impl AppWindow {
         self.runtime
             .recovery
             .sync_registrations(&self.config.targets);
-        self.target_rules = TargetRules::new(&self.config.targets);
+        self.runtime.rules = TargetRules::new(&self.config.targets);
         self.refresh_target_list();
         self.release_idle_audio();
         self.update_status();

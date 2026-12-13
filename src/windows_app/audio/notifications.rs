@@ -7,7 +7,7 @@ use super::wake::AudioWake;
 use crate::windows_app::com::ComApartment;
 use std::cell::{RefCell, RefMut};
 use std::sync::{
-    Arc, Weak,
+    Arc, Condvar, Mutex, Weak,
     mpsc::{self, Receiver, Sender},
 };
 use std::thread;
@@ -47,7 +47,7 @@ impl IAudioSessionNotification_Impl for SessionCreated_Impl {
 
 /// 세션 생성 알림은 MTA 스레드에서 구독해야 받을 수 있음
 pub(super) struct SessionNotifications {
-    pub(super) endpoints: Sender<EndpointSubscriptions>,
+    updates: Weak<SubscriptionUpdates>,
     created: Receiver<Creation>,
     pending: RefCell<Vec<(Weak<str>, SessionRecord)>>,
 }
@@ -65,13 +65,23 @@ fn pending_session(
     let same = SessionRecord::matching(control);
     pending
         .iter()
-        .position(|(source, s)| output(source) && same(s))
+        .position(|(source, s)| s.control.pid == control.pid && output(source) && same(s))
 }
 
 impl SessionNotifications {
-    pub(super) fn start(wake: &Arc<AudioWake>) -> Option<Self> {
-        let (endpoints, updates) = mpsc::channel();
+    fn channel(updates: &Arc<SubscriptionUpdates>) -> (Sender<Creation>, Self) {
         let (sender, created) = mpsc::channel();
+        let events = Self {
+            updates: Arc::downgrade(updates),
+            created,
+            pending: RefCell::default(),
+        };
+        (sender, events)
+    }
+
+    pub(super) fn start(wake: &Arc<AudioWake>) -> Option<Self> {
+        let updates = Arc::default();
+        let (sender, events) = Self::channel(&updates);
         let wake = Arc::downgrade(wake);
         thread::Builder::new()
             .name("audio-session-events".into())
@@ -81,10 +91,13 @@ impl SessionNotifications {
                 }
             })
             .ok()?;
-        Some(Self {
-            endpoints,
-            created,
-            pending: RefCell::default(),
+        Some(events)
+    }
+
+    pub(super) fn subscribe(&self, current: EndpointSubscriptions) -> bool {
+        self.updates.upgrade().is_some_and(|updates| {
+            updates.send(Update::Devices(current));
+            true
         })
     }
 
@@ -148,20 +161,13 @@ impl SessionNotifications {
     }
 }
 
-fn listen(
-    wake: Weak<AudioWake>,
-    created: Sender<Creation>,
-    updates: Receiver<EndpointSubscriptions>,
-) {
+fn listen(wake: Weak<AudioWake>, created: Sender<Creation>, updates: Arc<SubscriptionUpdates>) {
     let mut enumerator = None;
     let mut subscriptions: Vec<SessionSubscription> = Vec::new();
     let mut pending = Vec::new();
-    while receive_updates(
-        &mut pending,
-        &updates,
-        std::time::Duration::from_secs(3),
-        |id| subscriptions.iter().any(|sub| sub.client.source.ptr_eq(id)),
-    ) {
+    while updates.receive(&mut pending, std::time::Duration::from_secs(3), |id| {
+        subscriptions.iter().any(|sub| sub.client.source.ptr_eq(id))
+    }) {
         subscriptions.retain(|sub| sub.client.source.strong_count() > 0);
         if enumerator.is_none() {
             enumerator = unsafe { device_enumerator() }.ok();
@@ -188,29 +194,59 @@ fn listen(
     }
 }
 
-fn receive_updates(
-    pending: &mut EndpointSubscriptions,
-    updates: &Receiver<EndpointSubscriptions>,
-    retry: std::time::Duration,
-    subscribed: impl Fn(&Weak<str>) -> bool,
-) -> bool {
-    let update = if pending.is_empty() {
-        updates
-            .recv()
-            .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-    } else {
-        updates.recv_timeout(retry)
-    };
-    match update {
-        Ok(mut current) => {
-            // 새 목록에는 현재 연결된 출력이 모두 있으므로 이전 재시도 목록은 버려도 됨
-            current.retain(|id| !subscribed(id));
-            *pending = current;
-        }
-        Err(mpsc::RecvTimeoutError::Timeout) => {}
-        Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+// 연결된 장치 전체를 한 번에 전달하므로 작업 스레드가 바쁠 때는 최신 목록 하나만 보관
+#[derive(Default)]
+struct SubscriptionUpdates {
+    next: Mutex<Update>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+enum Update {
+    #[default]
+    Idle,
+    Devices(EndpointSubscriptions),
+    Stop,
+}
+
+impl SubscriptionUpdates {
+    // UI와 구독 스레드 사이에서만 잠금. COM 콜백과 장치 조회는 잠금 밖에서 실행
+    fn send(&self, update: Update) {
+        *self.next.lock().unwrap() = update;
+        self.ready.notify_one();
     }
-    true
+
+    fn receive(
+        &self,
+        pending: &mut EndpointSubscriptions,
+        retry: std::time::Duration,
+        subscribed: impl Fn(&Weak<str>) -> bool,
+    ) -> bool {
+        let idle = |state: &mut Update| matches!(state, Update::Idle);
+        let next = self.next.lock().unwrap();
+        let mut next = if pending.is_empty() {
+            self.ready.wait_while(next, idle).unwrap()
+        } else {
+            self.ready.wait_timeout_while(next, retry, idle).unwrap().0
+        };
+        if matches!(*next, Update::Stop) {
+            return false;
+        }
+        if let Update::Devices(current) = std::mem::take(&mut *next) {
+            drop(next);
+            *pending = current;
+            pending.retain(|id| !subscribed(id));
+        }
+        true
+    }
+}
+
+impl Drop for SessionNotifications {
+    fn drop(&mut self) {
+        if let Some(updates) = self.updates.upgrade() {
+            updates.send(Update::Stop);
+        }
+    }
 }
 
 struct SessionSubscription {
@@ -259,36 +295,36 @@ mod tests {
 
     #[test]
     fn subscription_updates_retry_pending_outputs_and_wake_on_removal_or_shutdown() {
-        let (send, updates) = mpsc::channel();
+        let updates = Arc::default();
+        let (_, events) = SessionNotifications::channel(&updates);
+        let send = |current| assert!(events.subscribe(current));
         let mut pending = Vec::new();
-        let receive = |pending: &mut _| {
-            receive_updates(pending, &updates, std::time::Duration::ZERO, |_| false)
-        };
+        let receive =
+            |pending: &mut _| updates.receive(pending, std::time::Duration::ZERO, |_| false);
         let source = Arc::<str>::from("b");
         let fresh = Arc::<str>::from("b");
-        send.send(vec![Arc::downgrade(&source)]).unwrap();
+        send(vec![Arc::downgrade(&source)]);
         assert!(receive(&mut pending));
         assert!(receive(&mut pending)); // 등록 실패 후 새 장치 없이 재시도
         assert_eq!(pending.len(), 1);
         let added = Arc::<str>::from("a");
-        send.send(vec![Arc::downgrade(&added), Arc::downgrade(&fresh)])
-            .unwrap();
+        send(Vec::new());
+        send(vec![Arc::downgrade(&source)]);
+        send(vec![Arc::downgrade(&added), Arc::downgrade(&fresh)]);
         assert!(receive(&mut pending));
         assert!(pending[0].ptr_eq(&Arc::downgrade(&added)));
         assert!(pending[1].ptr_eq(&Arc::downgrade(&fresh)));
         assert_eq!(pending.len(), 2);
-        send.send(pending.clone()).unwrap();
-        assert!(receive_updates(
-            &mut pending,
-            &updates,
-            std::time::Duration::ZERO,
-            |id| id.ptr_eq(&Arc::downgrade(&added))
-        ));
+        send(pending.clone());
+        assert!(
+            updates.receive(&mut pending, std::time::Duration::ZERO, |id| id
+                .ptr_eq(&Arc::downgrade(&added)))
+        );
         assert_eq!(pending.len(), 1);
         assert!(pending[0].ptr_eq(&Arc::downgrade(&fresh)));
-        send.send(Vec::new()).unwrap();
+        send(Vec::new());
         assert!(receive(&mut pending) && pending.is_empty());
-        drop(send);
+        drop(events);
         assert!(!receive(&mut pending));
         pending.push(Arc::downgrade(&source));
         assert!(!receive(&mut pending));
@@ -298,13 +334,9 @@ mod tests {
     fn callback_only_session_survives_until_the_enumerator_reports_it_once() {
         let _ui = ComApartment::sta().unwrap();
         let wake = Arc::new(AudioWake::new(|| true));
-        let (sender, created) = mpsc::channel();
+        let (sender, events) = SessionNotifications::channel(&Arc::default());
         let lifetime = Arc::<str>::from("first");
-        let events = SessionNotifications {
-            endpoints: mpsc::channel().0,
-            created,
-            pending: RefCell::default(),
-        };
+        assert!(!events.subscribe(Vec::new()));
         let source = Arc::downgrade(&lifetime);
         let weak = Arc::downgrade(&wake);
         thread::spawn(move || {

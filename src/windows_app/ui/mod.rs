@@ -45,11 +45,9 @@ mod window_position;
 mod window_proc;
 
 use crate::config::AppConfig;
-use crate::engine::TargetRules;
 use crate::i18n::Strings;
 pub use bootstrap::run;
 pub(crate) use bootstrap::show_startup_error;
-use foreground::ForegroundEventHook;
 use process_search::ProcessSearch;
 use windows::Win32::Foundation::HWND;
 
@@ -58,7 +56,7 @@ use config_store::ConfigStore;
 use constants::*;
 use controls::Controls;
 use issues::{InfoDialogRequest, IssueDialogRequest};
-use runtime_state::RuntimeCoordinator;
+use runtime_state::Monitor;
 use state::{IssueState, StatusSnapshot};
 use target_model::TargetList;
 use theme::{Fonts, ThemeSurface};
@@ -77,11 +75,10 @@ struct AppWindow {
     search: ProcessSearch,
     config: AppConfig,
     config_store: ConfigStore,
-    target_rules: TargetRules,
     target_list: TargetList,
     target_drag: Option<target_drag::TargetDrag>,
     strings: &'static Strings,
-    runtime: RuntimeCoordinator,
+    runtime: Monitor,
     status_display_text: &'static str,
     tray_tip_text_buffer: String,
     display_text_buffer: String,
@@ -117,12 +114,11 @@ impl AppWindow {
         }
         let strings = config.language.strings();
         let config_store = ConfigStore::new(&config, origin);
-        let runtime = RuntimeCoordinator::new(handoff_source, &config);
+        let runtime = Monitor::new(handoff_source, &config);
         Self {
             hwnd: HWND::default(),
             controls: Controls::default(),
             search: ProcessSearch::default(),
-            target_rules: TargetRules::new(&config.targets),
             target_list: TargetList::default(),
             target_drag: None,
             config_store,

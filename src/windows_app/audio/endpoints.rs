@@ -18,7 +18,7 @@ use windows::core::{ComObject, PCWSTR, implement};
 pub(super) struct EndpointNotification {
     enumerator: IMMDeviceEnumerator,
     client: ComObject<EndpointNotificationClient>,
-    pub(super) removed: Receiver<String>,
+    removed: Receiver<String>,
 }
 
 impl EndpointNotification {
@@ -42,8 +42,17 @@ impl EndpointNotification {
         })
     }
 
-    pub(super) fn take_changed(&self) -> bool {
-        self.client.changed.swap(false, Ordering::AcqRel)
+    pub(super) fn take_changes(&self, mut disconnected: impl FnMut(&str)) -> bool {
+        // 장치 ID를 큐에 넣은 뒤 changed를 게시하므로 보통은 채널을 확인할 필요가 없음
+        if !self.client.changed.load(Ordering::Acquire)
+            || !self.client.changed.swap(false, Ordering::AcqRel)
+        {
+            return false;
+        }
+        for id in self.removed.try_iter() {
+            disconnected(&id);
+        }
+        true
     }
 }
 

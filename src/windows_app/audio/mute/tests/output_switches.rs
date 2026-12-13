@@ -17,7 +17,7 @@ fn a_replacement_waits_for_the_original_to_disappear_on_any_output() {
                 continue;
             }
             for candidate_first in [false, true] {
-                let (mut app, [a, b, c]) = playback_case([("A", false), ("B", true), ("C", true)]);
+                let (mut app, a, [b, c]) = switching(["B", "C"]);
                 let original = ("speakers", &a);
                 let candidate = (output, &b);
                 let mut both = [original, candidate];
@@ -29,37 +29,30 @@ fn a_replacement_waits_for_the_original_to_disappear_on_any_output() {
                 } else {
                     &[original]
                 };
-                app.outputs(Mode::Background, at_focus_loss);
+                app.outputs(Background, at_focus_loss);
                 assert!(a.muted() && b.muted());
                 if late_in_front {
-                    app.outputs(Mode::Foreground, &[original]);
+                    app.outputs(Foreground, &[original]);
                     assert!(!a.muted());
                 }
-                app.outputs(
-                    if unplug {
-                        Mode::Background
-                    } else {
-                        Mode::Foreground
-                    },
-                    &both,
-                );
+                app.outputs(if unplug { Background } else { Foreground }, &both);
                 assert_eq!(a.muted(), unplug);
                 assert!(b.muted());
                 if unplug {
-                    app.on_device(Mode::Background, output, &[&b]);
+                    app.on_device(Background, output, &[&b]);
                     assert!(b.muted());
                 } else {
                     a.expire();
                 }
-                let same_b = b.fresh_handle("B");
+                let same_b = b.fresh_handle();
                 let candidate = (output, &same_b);
-                app.outputs(Mode::Foreground, &[candidate]);
+                app.outputs(Foreground, &[candidate]);
                 assert_eq!(b.muted(), present_in_background);
                 let mut current = [candidate, ("usb", &c)];
                 if !candidate_first {
                     current.reverse();
                 }
-                app.outputs(Mode::Foreground, &current);
+                app.outputs(Foreground, &current);
                 let (replacement, independent) = if present_in_background {
                     (&c, &b)
                 } else {
@@ -71,34 +64,34 @@ fn a_replacement_waits_for_the_original_to_disappear_on_any_output() {
                 }
                 let returned_a = audio_session("A", true);
                 let restored = [("speakers", &returned_a), candidate, ("usb", &c)];
-                app.outputs(Mode::Foreground, &restored);
+                app.outputs(Foreground, &restored);
                 assert!(returned_a.muted() && independent.muted() && !replacement.muted());
                 replacement.set_muted(true);
                 for rows in [&restored[1..], &restored[..]] {
-                    app.outputs(Mode::Foreground, rows);
+                    app.outputs(Foreground, rows);
                     assert!(replacement.muted() && returned_a.muted() && independent.muted());
                 }
             }
         }
     }
     for unplugged in [false, true] {
-        let (mut app, [a, b, c]) = playback_case([("A", false), ("B", true), ("C", true)]);
+        let (mut app, a, [b, c]) = switching(["B", "C"]);
         let both = [("speakers", &a), ("headset", &b)];
-        app.outputs(Mode::Background, &both[..1]);
-        app.outputs(Mode::Foreground, &both);
+        app.outputs(Background, &both[..1]);
+        app.outputs(Foreground, &both);
         assert!(!a.muted() && b.muted());
         if unplugged {
-            for mode in [Mode::Foreground, Mode::Background] {
+            for mode in [Foreground, Background] {
                 app.on_device(mode, "speakers", &[&a]);
             }
         } else {
-            app.outputs(Mode::Foreground, &both[..1]);
+            app.outputs(Foreground, &both[..1]);
             b.state.fail_read.set(true);
-            app.outputs(Mode::Background, &both);
+            app.outputs(Background, &both);
             b.state.fail_read.set(false);
         }
         a.expire();
-        app.outputs(Mode::Foreground, &[both[1], ("usb", &c)]);
+        app.outputs(Foreground, &[both[1], ("usb", &c)]);
         assert!(b.muted() && !c.muted());
     }
 }
@@ -116,7 +109,7 @@ fn only_the_process_actually_muted_in_the_background_can_get_a_replacement() {
             let other = audio_session("other game", true).with_process("other.exe", u32::MAX - 1);
             app.use_game_pid(pid_only.then_some(a.control.pid));
             expire_muted_speakers(&mut app, &a);
-            app.at_output(Mode::Foreground, "headset", &[&sibling, &other, &b]);
+            app.at_output(Foreground, "headset", &[&sibling, &other, &b]);
             assert_eq!(b.muted(), initially_muted);
             assert!(sibling.muted() && other.muted());
         }
@@ -125,24 +118,20 @@ fn only_the_process_actually_muted_in_the_background_can_get_a_replacement() {
 
 #[test]
 fn a_missing_session_waits_through_empty_and_partial_foreground_scans() {
-    let (mut app, [a, b]) = playback_case([("A", false), ("B", true)]);
+    let (mut app, a, [b]) = switching(["B"]);
     expire_muted_speakers(&mut app, &a);
-    app.scan(&[], Mode::Background);
-    assert!(app.config.has_mute_recovery() && app.recovery.confirmed_count() == 0);
+    app.scan(Background, &[]);
+    assert!(app.config.has_mute_recovery() && app.recovery.confirmed().is_empty());
     for partial in [false, true, false] {
-        app.inventory(
-            Mode::Foreground,
-            &[],
-            partial.then_some("enumeration failed"),
-        );
+        app.inventory(Foreground, &[], partial.then_some("enumeration failed"));
         assert!(app.config.has_mute_recovery());
     }
     let audible = audio_session("X", false);
     let current = [("headset", &b), ("headset", &audible)];
-    app.outputs(Mode::UnidentifiedForeground, &current);
+    app.outputs(UnidentifiedForeground, &current);
     assert!(b.muted() && !audible.muted());
     assert!(app.config.has_mute_recovery());
-    app.outputs(Mode::Foreground, &current);
+    app.outputs(Foreground, &current);
     assert!(!b.muted() && !audible.muted());
     assert!(!app.config.has_mute_recovery());
 }
@@ -160,11 +149,11 @@ fn batched_foreground_changes_end_only_a_return_that_the_game_left() {
         (false, &[RELATED, OTHER][..], false),
     ] {
         let (mut app, [old]) = playback_case([("old", false)]);
-        app.at_output(Mode::Background, "speakers", &[&old]);
+        app.at_output(Background, "speakers", &[&old]);
         old.expire();
-        app.scan(&[], Mode::Background);
+        app.scan(Background, &[]);
         if already_returned {
-            app.scan(&[], Mode::Foreground);
+            app.scan(Foreground, &[]);
         }
 
         let mut names = ProcessNameResolver::default();
@@ -178,7 +167,7 @@ fn batched_foreground_changes_end_only_a_return_that_the_game_left() {
         app.recovery
             .observe_intermediate_foregrounds(earlier, &mut names);
         let late = audio_session("late session", true);
-        app.at_output(Mode::Foreground, "headset", &[&late]);
+        app.at_output(Foreground, "headset", &[&late]);
         assert_eq!(!late.muted(), should_restore);
     }
 }
@@ -186,16 +175,16 @@ fn batched_foreground_changes_end_only_a_return_that_the_game_left() {
 #[test]
 fn failed_unmute_survives_focus_changes_until_the_new_game_audio_appears() {
     let (mut app, [old, voice]) = playback_case([("old game audio", false), ("voice", true)]);
-    app.scan(&[&old, &voice], Mode::Foreground);
-    app.scan(&[&old, &voice], Mode::Background);
+    app.scan(Foreground, &[&old, &voice]);
+    app.scan(Background, &[&old, &voice]);
     old.state.fail_write.set(true);
-    assert!(app.scan(&[&old, &voice], Mode::Foreground).is_some());
+    assert!(app.scan(Foreground, &[&old, &voice]).is_some());
     old.expire();
-    app.scan(&[&voice], Mode::Background);
+    app.scan(Background, &[&voice]);
     assert!(app.config.has_mute_recovery());
-    app.scan(&[&voice], Mode::Foreground);
+    app.scan(Foreground, &[&voice]);
     let next = audio_session("new game audio", true);
-    app.scan(&[&voice, &next], Mode::Foreground);
+    app.scan(Foreground, &[&voice, &next]);
     assert!(!next.muted() && voice.muted() && !app.config.has_mute_recovery());
 }
 
@@ -203,14 +192,14 @@ fn failed_unmute_survives_focus_changes_until_the_new_game_audio_appears() {
 fn a_failed_release_does_not_carry_other_sessions_into_the_next_cycle() {
     let (mut app, [a, x], [c]) = two_audible_sources(["C"]);
     let both = [("speakers", &a), ("usb", &x)];
-    app.outputs(Mode::Background, &both);
+    app.outputs(Background, &both);
     x.state.fail_write.set(true);
-    assert!(app.outputs(Mode::Foreground, &both).is_some());
+    assert!(app.outputs(Foreground, &both).is_some());
     assert!(!a.muted() && x.muted());
 
-    app.on_device(Mode::Background, "usb", &[&x]);
+    app.on_device(Background, "usb", &[&x]);
     x.state.fail_write.set(false);
-    app.on_device(Mode::Foreground, "usb", &[&x, &c]);
+    app.on_device(Foreground, "usb", &[&x, &c]);
     assert!(!x.muted() && c.muted() && !app.config.has_mute_recovery());
 }
 
@@ -220,26 +209,26 @@ fn intermediate_focus_loss_keeps_failed_handles_and_known_manual_streams() {
         let (mut app, [source, independent]) =
             playback_case([("source", false), ("independent", true)]);
         let rows = [("speakers", &source), ("headset", &independent)];
-        app.outputs(Mode::Background, &rows);
+        app.outputs(Background, &rows);
         source.state.fail_write.set(true);
-        assert!(app.outputs(Mode::Foreground, &rows).is_some());
+        assert!(app.outputs(Foreground, &rows).is_some());
 
         leave_game_between_scans(&mut app);
         assert!(!app.live.is_empty());
         assert!(source.muted() && independent.muted());
         if unplugged {
             let next = audio_session("replacement", true);
-            app.on_device(Mode::Foreground, "headset", &[&independent, &next]);
+            app.on_device(Foreground, "headset", &[&independent, &next]);
             assert!(!next.muted() && independent.muted() && !app.config.has_mute_recovery());
             continue;
         }
         source.state.fail_write.set(false);
         independent.state.inactive.set(true);
-        app.outputs(Mode::Foreground, &rows);
+        app.outputs(Foreground, &rows);
         assert!(!source.muted() && app.live.is_empty());
-        app.outputs(Mode::Background, &rows);
+        app.outputs(Background, &rows);
         independent.state.inactive.set(false);
-        app.outputs(Mode::Foreground, &rows);
+        app.outputs(Foreground, &rows);
         assert!(independent.muted());
     }
 }
@@ -255,33 +244,33 @@ fn each_missing_member_of_the_background_group_can_be_replaced_again() {
     let next_speaker = ("speakers", &e);
     let manual = ("headset", &unmanaged);
 
-    app.outputs(Mode::Background, &[speaker]);
-    app.outputs(Mode::Background, &[speaker, headset]);
+    app.outputs(Background, &[speaker]);
+    app.outputs(Background, &[speaker, headset]);
     assert!(a.muted() && b.muted());
-    app.outputs(Mode::Foreground, &[manual, headset, speaker]);
+    app.outputs(Foreground, &[manual, headset, speaker]);
     assert!(!a.muted() && !b.muted());
     unmanaged.set_muted(true);
-    app.outputs(Mode::Foreground, &[manual, speaker, headset]);
+    app.outputs(Foreground, &[manual, speaker, headset]);
 
     a.expire();
-    app.outputs(Mode::Foreground, &[manual, replacement, headset]);
+    app.outputs(Foreground, &[manual, replacement, headset]);
     assert!(!c.muted());
-    app.outputs(Mode::Foreground, &[usb, replacement, headset, manual]);
+    app.outputs(Foreground, &[usb, replacement, headset, manual]);
     assert!(d.muted());
 
     c.expire();
-    let fresh_c = c.fresh_handle("C");
+    let fresh_c = c.fresh_handle();
     b.expire();
-    app.outputs(Mode::Foreground, &[("headset", &fresh_c), usb, manual]);
+    app.outputs(Foreground, &[("headset", &fresh_c), usb, manual]);
     assert!(!c.muted() && !d.muted());
     app.outputs(
-        Mode::Foreground,
+        Foreground,
         &[next_speaker, usb, ("headset", &fresh_c), manual],
     );
     assert!(e.muted());
 
     fresh_c.state.expired.set(true);
-    app.outputs(Mode::Foreground, &[manual, next_speaker, usb]);
+    app.outputs(Foreground, &[manual, next_speaker, usb]);
     assert!(!e.muted() && !d.muted());
     assert!(unmanaged.muted());
 }
@@ -293,7 +282,7 @@ fn simultaneous_candidates_only_fill_missing_members_across_outputs() {
             for reverse in [false, true] {
                 let (mut app, [a, b], [c, d, e]) = two_audible_sources(["C", "D", "E"]);
                 let originals = [("speakers", &a), ("headset", &b)];
-                app.outputs(Mode::Background, &originals[..lost]);
+                app.outputs(Background, &originals[..lost]);
                 assert!(a.muted());
                 assert_eq!(b.muted(), lost == 2);
                 a.expire();
@@ -304,11 +293,11 @@ fn simultaneous_candidates_only_fill_missing_members_across_outputs() {
                     candidates.reverse();
                 }
                 let current_mutes = || [&c, &d, &e].map(NamedSession::muted);
-                app.outputs(Mode::Foreground, &candidates);
+                app.outputs(Foreground, &candidates);
                 let first = current_mutes();
                 assert_eq!(first.iter().filter(|&&muted| !muted).count(), lost);
                 candidates.reverse();
-                app.outputs(Mode::Foreground, &candidates);
+                app.outputs(Foreground, &candidates);
                 assert_eq!(current_mutes(), first);
             }
         }
@@ -318,22 +307,22 @@ fn simultaneous_candidates_only_fill_missing_members_across_outputs() {
 #[test]
 fn a_fresh_control_for_the_original_instance_takes_precedence_over_a_candidate() {
     for (candidate_first, delayed_id) in [(false, false), (true, false), (true, true)] {
-        let (mut app, [a, b]) = playback_case([("A", false), ("B", true)]);
+        let (mut app, a, [b]) = switching(["B"]);
         a.state.hidden_id.set(delayed_id);
         observe_muted_speakers(&mut app, &a);
         if delayed_id {
             a.state.hidden_id.set(false);
-            app.at_output(Mode::Foreground, "speakers", &[&a]);
+            app.at_output(Foreground, "speakers", &[&a]);
             assert!(!a.muted());
         }
         a.expire();
-        let same_a = a.fresh_handle("A");
+        let same_a = a.fresh_handle();
         let mut current = [("speakers", &same_a), ("headset", &b)];
         if candidate_first {
             current.reverse();
         }
         for _ in 0..2 {
-            app.outputs(Mode::Foreground, &current);
+            app.outputs(Foreground, &current);
             assert!(!a.muted() && b.muted());
             current.reverse();
         }
@@ -342,23 +331,23 @@ fn a_fresh_control_for_the_original_instance_takes_precedence_over_a_candidate()
     for original_missing in [false, true] {
         let (mut app, [b, a]) = playback_case([("B", true), ("A", false)]);
         a.state.hidden_id.set(original_missing);
-        let alias = a.fresh_handle("A");
+        let alias = a.fresh_handle();
         alias.state.hidden_id.set(!original_missing);
-        app.at_output(Mode::Background, "speakers", &[&a]);
+        app.at_output(Background, "speakers", &[&a]);
         let current = [("speakers", &alias), ("headset", &b)];
-        app.outputs(Mode::Foreground, &current);
+        app.outputs(Foreground, &current);
         assert!(!a.muted() && b.muted());
         if !original_missing {
             a.expire();
-            app.outputs(Mode::Foreground, &current[..1]);
-            app.outputs(Mode::Foreground, &current);
+            app.outputs(Foreground, &current[..1]);
+            app.outputs(Foreground, &current);
             assert!(!alias.muted() && b.muted());
             a.set_muted(true);
         }
         a.state.hidden_id.set(false);
         alias.state.hidden_id.set(false);
         a.expire();
-        app.outputs(Mode::Foreground, &current);
+        app.outputs(Foreground, &current);
         assert_eq!(a.muted(), !original_missing);
         assert!(b.muted());
     }
@@ -376,15 +365,15 @@ fn unidentified_handles_only_reserve_originals_they_could_have_replaced() {
         let (mut app, [a, b, d]) = playback_case([("A", false), ("B", false), ("D", false)]);
         b.state.hidden_id.set(manual_expires == Some(true));
         let originals = [&a, &b, &d];
-        for mode in [Mode::Background, Mode::Foreground] {
+        for mode in [Background, Foreground] {
             app.on_device(mode, "speakers", &originals[..count]);
         }
         if let Some(expires) = manual_expires {
             b.set_muted(true);
-            app.on_device(Mode::Foreground, "speakers", &originals[..count]);
+            app.on_device(Foreground, "speakers", &originals[..count]);
             if expires {
                 b.expire();
-                app.on_device(Mode::Foreground, "speakers", &[&a]);
+                app.on_device(Foreground, "speakers", &[&a]);
             }
         }
         let [x, y, z] = sessions([("X", false), ("Y", false), ("Z", false)]);
@@ -392,7 +381,7 @@ fn unidentified_handles_only_reserve_originals_they_could_have_replaced() {
         for s in unknowns {
             s.state.hidden_id.set(true);
         }
-        app.on_device(Mode::Foreground, "aux", unknowns);
+        app.on_device(Foreground, "aux", unknowns);
         let outputs = ["speakers", "aux", "headset"];
         let seen_together: &[_] = match count {
             1 => &[(&a, &x)],
@@ -417,14 +406,14 @@ fn unidentified_handles_only_reserve_originals_they_could_have_replaced() {
 
 #[test]
 fn simultaneous_outputs_stay_distinct_across_focus_changes() {
-    for mode in [Mode::Background, Mode::UnidentifiedForeground] {
+    for mode in [Background, UnidentifiedForeground] {
         let (mut app, [a, x, c]) = playback_case([("A", false), ("X", true), ("C", true)]);
         x.state.hidden_id.set(true);
-        app.on_device(Mode::UnidentifiedForeground, "speakers", &[&a]);
+        app.on_device(UnidentifiedForeground, "speakers", &[&a]);
         assert!(!a.muted());
-        app.on_device(Mode::Background, "speakers", &[&a]);
-        if matches!(mode, Mode::UnidentifiedForeground) {
-            app.on_device(Mode::Foreground, "speakers", &[&a]);
+        app.on_device(Background, "speakers", &[&a]);
+        if matches!(mode, UnidentifiedForeground) {
+            app.on_device(Foreground, "speakers", &[&a]);
             x.set_muted(false);
         }
         let before = (a.muted(), x.muted());
@@ -440,23 +429,23 @@ fn simultaneous_outputs_stay_distinct_across_focus_changes() {
 fn an_audible_return_cannot_claim_a_later_independent_loss() {
     for already_replaced in [false, true] {
         for (late_id, focus) in [
-            (false, Mode::Foreground),
-            (true, Mode::Foreground),
-            (false, Mode::UnidentifiedForeground),
-            (true, Mode::UnidentifiedForeground),
+            (false, Foreground),
+            (true, Foreground),
+            (false, UnidentifiedForeground),
+            (true, UnidentifiedForeground),
         ] {
             let (mut app, [a, d, b, c]) =
                 playback_case([("A", false), ("D", false), ("B", true), ("C", true)]);
             let devices = ["speakers", "second", "usb"];
             let original = [("speakers", &a), ("second", &d)];
-            for mode in [Mode::Background, Mode::Foreground] {
+            for mode in [Background, Foreground] {
                 app.on_outputs(mode, &devices, &original);
             }
             if already_replaced {
                 app.foreground_on(&devices[1..], &[("second", &d), ("usb", &b)]);
                 assert!(!b.muted());
             }
-            let back = a.fresh_handle("A");
+            let back = a.fresh_handle();
             back.state.hidden_id.set(late_id);
             let stable = if already_replaced {
                 ("usb", &b)
@@ -490,29 +479,29 @@ fn an_audible_handle_waiting_for_its_id_preserves_other_mutes() {
             (true, false, false),
             (true, true, true),
         ] {
-            let (mut app, [a, b, c]) = playback_case([("A", false), ("B", true), ("C", true)]);
+            let (mut app, a, [b, c]) = switching(["B", "C"]);
             let restored = if replacement { &b } else { &a };
             restored.state.hidden_id.set(old_id_delayed);
-            app.on_device(Mode::Background, "speakers", &[&a]);
-            app.on_device(Mode::Foreground, "speakers", &[&a]);
-            let (output, id) = if replacement {
-                app.on_device(Mode::Foreground, "headset", &[&b]);
-                ("headset", "B")
+            app.on_device(Background, "speakers", &[&a]);
+            app.on_device(Foreground, "speakers", &[&a]);
+            let output = if replacement {
+                app.on_device(Foreground, "headset", &[&b]);
+                "headset"
             } else {
-                ("speakers", "A")
+                "speakers"
             };
             assert!(!restored.muted());
-            let back = restored.fresh_handle(id);
+            let back = restored.fresh_handle();
             back.state.hidden_id.set(new_id_delayed);
             back.state.fail_next_read.set(failed_read);
-            app.on_device(Mode::Foreground, output, &[&back]);
+            app.on_device(Foreground, output, &[&back]);
             restored.expire();
-            let again = restored.fresh_handle(id);
+            let again = restored.fresh_handle();
             let back = if old_id_delayed && !new_id_delayed {
-                app.outputs(Mode::Foreground, &[("usb", &c), (output, &back)]);
+                app.outputs(Foreground, &[("usb", &c), (output, &back)]);
                 assert!(!back.muted() && c.muted());
                 back.expire();
-                app.on_device(Mode::Foreground, "other", &[]);
+                app.on_device(Foreground, "other", &[]);
                 &again
             } else {
                 &back
@@ -520,7 +509,7 @@ fn an_audible_handle_waiting_for_its_id_preserves_other_mutes() {
             for hidden in [true, false] {
                 restored.state.hidden_id.set(hidden && old_id_delayed);
                 back.state.hidden_id.set(hidden && new_id_delayed);
-                app.outputs(Mode::Foreground, &[("usb", &c), (output, back)]);
+                app.outputs(Foreground, &[("usb", &c), (output, back)]);
                 assert!(
                     !back.muted() && c.muted(),
                     "replacement={replacement} old_id_delayed={old_id_delayed} new_id_delayed={new_id_delayed}"
@@ -533,11 +522,11 @@ fn an_audible_handle_waiting_for_its_id_preserves_other_mutes() {
 #[test]
 fn one_handle_cannot_reserve_both_an_original_and_a_replacement() {
     let (mut app, originals, [b, c, d]) = two_audible_sources(["B1", "C", "D"]);
-    for mode in [Mode::Background, Mode::Foreground] {
+    for mode in [Background, Foreground] {
         app.on_device(mode, "speakers", &[&originals[0], &originals[1]]);
     }
-    app.on_device(Mode::Foreground, "headset", &[&b]);
-    let back = b.fresh_handle("B1");
+    app.on_device(Foreground, "headset", &[&b]);
+    let back = b.fresh_handle();
     back.state.hidden_id.set(true);
     b.expire();
     let rows = [("headset", &back), ("usb", &c), ("usb", &d)];
@@ -553,13 +542,13 @@ fn one_handle_cannot_reserve_both_an_original_and_a_replacement() {
 fn two_handles_for_one_unmute_leave_room_for_a_second_session() {
     for restored in [true, false] {
         let (mut app, [a, x], [c]) = two_audible_sources(["C"]);
-        app.on_device(Mode::Background, "speakers", &[&a, &x]);
+        app.on_device(Background, "speakers", &[&a, &x]);
         if restored {
-            app.on_device(Mode::Foreground, "speakers", &[&a, &x]);
+            app.on_device(Foreground, "speakers", &[&a, &x]);
         }
-        app.on_device(Mode::Foreground, "usb", &[]);
-        let back = a.fresh_handle("A");
-        let alias = a.fresh_handle("A");
+        app.on_device(Foreground, "usb", &[]);
+        let back = a.fresh_handle();
+        let alias = a.fresh_handle();
         back.set_muted(true);
         alias.state.hidden_id.set(true);
         let rows = [("speakers", &back), ("speakers", &alias), ("usb", &c)];
@@ -576,11 +565,11 @@ fn two_handles_for_one_unmute_leave_room_for_a_second_session() {
 
 #[test]
 fn an_idle_session_or_an_incomplete_inventory_does_not_open_another_stream() {
-    let (mut app, [a, b]) = playback_case([("A", false), ("B", true)]);
-    app.at_output(Mode::Background, "speakers", &[&a]);
+    let (mut app, a, [b]) = switching(["B"]);
+    app.at_output(Background, "speakers", &[&a]);
     a.state.inactive.set(true);
     let both = [("headset", &b), ("speakers", &a)];
-    app.outputs(Mode::Foreground, &both);
+    app.outputs(Foreground, &both);
     assert!(!a.muted() && b.muted());
 
     let only_b = [("headset", &b)];
@@ -588,7 +577,7 @@ fn an_idle_session_or_an_incomplete_inventory_does_not_open_another_stream() {
     assert!(b.muted());
     assert!(
         app.inventory(
-            Mode::Foreground,
+            Foreground,
             &[("headset", b.visit())],
             Some("enumeration failed")
         )
@@ -596,16 +585,16 @@ fn an_idle_session_or_an_incomplete_inventory_does_not_open_another_stream() {
     );
     assert!(b.muted());
     a.state.inactive.set(false);
-    app.outputs(Mode::Foreground, &both);
+    app.outputs(Foreground, &both);
     assert!(!a.muted() && b.muted());
 
     for failed_output in ["speakers", "unrelated"] {
-        let (mut app, [a, b]) = playback_case([("A", false), ("B", true)]);
-        app.at_output(Mode::Background, "speakers", &[&a]);
-        app.at_output(Mode::Foreground, "speakers", &[&a]);
+        let (mut app, a, [b]) = switching(["B"]);
+        app.at_output(Background, "speakers", &[&a]);
+        app.at_output(Foreground, "speakers", &[&a]);
         a.expire();
         app.inventory(
-            Mode::Foreground,
+            Foreground,
             &[
                 ("headset", b.visit()),
                 (failed_output, unreadable("session query failed")),
@@ -614,8 +603,8 @@ fn an_idle_session_or_an_incomplete_inventory_does_not_open_another_stream() {
         );
         assert_eq!(b.muted(), failed_output == "speakers");
         if failed_output == "speakers" {
-            let same_a = a.fresh_handle("A");
-            app.outputs(Mode::Foreground, &[("headset", &b), ("speakers", &same_a)]);
+            let same_a = a.fresh_handle();
+            app.outputs(Foreground, &[("headset", &b), ("speakers", &same_a)]);
             assert!(!a.muted() && b.muted());
         }
     }
@@ -651,7 +640,7 @@ fn confirmed_device_removal_releases_one_replacement_even_if_the_old_handle_is_u
             ),
             (Outputs::named(&candidate).with_devices(&["headset"]), false),
         ] {
-            app.scan_source(Mode::Foreground, snapshot);
+            app.scan_source(Foreground, snapshot);
             assert_eq!(b.muted(), muted);
         }
         let both = [("headset", &c), ("headset", &b)];
@@ -663,14 +652,14 @@ fn confirmed_device_removal_releases_one_replacement_even_if_the_old_handle_is_u
         let a = disconnectable_session("A", AUDCLNT_E_SERVICE_NOT_RUNNING);
         let b = audio_session("B", true);
         let c = audio_session("C", true);
-        app.on_device(Mode::Background, "usb", &[&a]);
+        app.on_device(Background, "usb", &[&a]);
         a.state.disconnected.set(unresponsive);
         let rows = [("usb", &b), ("usb", &c)];
         for current in [&rows[..1], &rows[..]] {
             let reconnect = Outputs::named(current)
                 .with_devices(&["usb"])
                 .after_reconnect("usb");
-            app.scan_source(Mode::Foreground, reconnect);
+            app.scan_source(Foreground, reconnect);
             assert!(!b.muted() && c.muted());
         }
     }
@@ -688,23 +677,23 @@ fn speaker_headset_speaker_recovers_the_game_on_the_first_foreground_return() {
             let (mut app, [speaker, headset]) =
                 playback_case([("speaker A", false), ("headset B", true)]);
             let returned = if same_instance {
-                speaker.fresh_handle("speaker A")
+                speaker.fresh_handle()
             } else {
                 audio_session("speaker C", true)
             };
             let late = audio_session("D", true);
             for (device, session) in [("speakers", &speaker), ("headset", &headset)] {
-                app.on_device(Mode::Background, device, &[session]);
+                app.on_device(Background, device, &[session]);
                 assert!(session.muted());
             }
             if foreground_on_headset {
-                app.on_device(Mode::Foreground, "headset", &[&headset]);
+                app.on_device(Foreground, "headset", &[&headset]);
                 assert!(!headset.muted());
                 if remute_headset {
                     headset.set_muted(true);
                 }
                 if observe_remute_first {
-                    app.on_device(Mode::Foreground, "headset", &[&headset]);
+                    app.on_device(Foreground, "headset", &[&headset]);
                 }
                 if same_instance {
                     let both = [
@@ -715,24 +704,24 @@ fn speaker_headset_speaker_recovers_the_game_on_the_first_foreground_return() {
                     let snapshot = Outputs::named(&both)
                         .with_devices(&["headset", "speakers"])
                         .after_reconnect("headset");
-                    app.scan_source(Mode::Foreground, snapshot);
+                    app.scan_source(Foreground, snapshot);
                     assert!(!speaker.muted() && headset.muted() == remute_headset && late.muted());
                 }
             } else {
-                app.on_device(Mode::Background, "speakers", &[&returned]);
+                app.on_device(Background, "speakers", &[&returned]);
                 assert!(returned.muted());
             }
 
             let speakers = [&late, &returned];
             app.on_device(
-                Mode::Foreground,
+                Foreground,
                 "speakers",
                 &speakers[usize::from(!same_instance)..],
             );
             let still_muted = remute_headset && !same_instance;
             assert_eq!(returned.muted(), still_muted);
             assert_eq!(headset.muted(), !foreground_on_headset || remute_headset);
-            app.on_device(Mode::Foreground, "speakers", &speakers);
+            app.on_device(Foreground, "speakers", &speakers);
             assert_eq!(returned.muted(), still_muted);
             assert_eq!(
                 late.muted(),
@@ -740,7 +729,7 @@ fn speaker_headset_speaker_recovers_the_game_on_the_first_foreground_return() {
             );
             if remute_headset {
                 let next = audio_session("new output", true);
-                app.on_device(Mode::Foreground, "usb", &[&next]);
+                app.on_device(Foreground, "usb", &[&next]);
                 assert!(next.muted() && headset.muted());
             }
         }
@@ -750,8 +739,8 @@ fn speaker_headset_speaker_recovers_the_game_on_the_first_foreground_return() {
 #[test]
 fn a_failed_unmute_keeps_its_idle_replacement_across_focus_changes() {
     for (unplugged, between_scans) in [(true, false), (true, true), (false, true), (false, false)] {
-        let (mut app, [speaker, headset]) = playback_case([("A", false), ("B", true)]);
-        app.on_device(Mode::Background, "speakers", &[&speaker]);
+        let (mut app, speaker, [headset]) = switching(["B"]);
+        app.on_device(Background, "speakers", &[&speaker]);
         headset.state.inactive.set(true);
         speaker.state.fail_write.set(!unplugged);
         let scan = |app: &mut Monitor, mode| {
@@ -761,15 +750,15 @@ fn a_failed_unmute_keeps_its_idle_replacement_across_focus_changes() {
                 app.outputs(mode, &[("speakers", &speaker), ("headset", &headset)]);
             }
         };
-        scan(&mut app, Mode::Foreground);
+        scan(&mut app, Foreground);
         assert!(headset.muted() && app.config.has_mute_recovery());
         if between_scans {
             leave_game_between_scans(&mut app);
         } else {
-            scan(&mut app, Mode::Background);
+            scan(&mut app, Background);
         }
         headset.state.inactive.set(false);
-        app.on_device(Mode::Foreground, "headset", &[&headset]);
+        app.on_device(Foreground, "headset", &[&headset]);
         assert!(!headset.muted() && !app.config.has_mute_recovery());
     }
 }
@@ -778,14 +767,14 @@ fn a_failed_unmute_keeps_its_idle_replacement_across_focus_changes() {
 fn a_new_replacement_waits_until_playback_starts() {
     for (idle_first, headset_starts) in [(false, false), (true, false), (true, true)] {
         let outputs = ["headset", "speakers"];
-        let (mut app, [a, b, c]) = playback_case([("A", false), ("B", true), ("C", true)]);
-        app.on_outputs(Mode::Background, &outputs, &[("speakers", &a)]);
+        let (mut app, a, [b, c]) = switching(["B", "C"]);
+        app.on_outputs(Background, &outputs, &[("speakers", &a)]);
         assert!(a.muted());
         a.expire();
-        app.on_outputs(Mode::Background, &outputs, &[("headset", &b)]);
+        app.on_outputs(Background, &outputs, &[("headset", &b)]);
         b.state.inactive.set(true);
         let current = [("headset", &b), ("speakers", &c)];
-        app.on_outputs(Mode::Background, &outputs, &current);
+        app.on_outputs(Background, &outputs, &current);
         assert!(b.muted() && c.muted());
         if idle_first {
             app.foreground_on(&outputs, &current[..1]);
@@ -805,15 +794,14 @@ fn a_new_replacement_waits_until_playback_starts() {
 fn a_returning_original_does_not_displace_its_audible_replacement() {
     for already_restored in [false, true] {
         for overlap in [false, true] {
-            let (mut app, [a, b, c, d]) =
-                playback_case([("A", false), ("B", true), ("C", true), ("D", true)]);
-            app.on_device(Mode::Background, "speakers", &[&a]);
+            let (mut app, a, [b, c, d]) = switching(["B", "C", "D"]);
+            app.on_device(Background, "speakers", &[&a]);
             if already_restored {
-                app.on_device(Mode::Foreground, "speakers", &[&a]);
+                app.on_device(Foreground, "speakers", &[&a]);
             }
-            app.on_device(Mode::Foreground, "headset", &[&b]);
+            app.on_device(Foreground, "headset", &[&b]);
             assert!(!b.muted());
-            let back = a.fresh_handle("A");
+            let back = a.fresh_handle();
             back.state.inactive.set(true);
             let all = ["speakers", "headset", "usb"];
             if overlap {
@@ -842,12 +830,12 @@ fn simultaneous_returns_cannot_cover_a_later_loss_on_another_output() {
         let (mut app, [a, x, d]) = playback_case([("A", false), ("X", false), ("D", false)]);
         let [b, c] = sessions([("B", true), ("C", true)]);
         let originals = [("speakers", &a), ("speakers", &x), ("usb", &d)];
-        for mode in [Mode::Background, Mode::Foreground] {
+        for mode in [Background, Foreground] {
             app.outputs(mode, &originals);
         }
         app.foreground_on(&["headset", "usb"], &[("headset", &b), ("usb", &d)]);
         assert!(!b.muted());
-        let back = a.fresh_handle("A");
+        let back = a.fresh_handle();
         let rows = [
             ("speakers", &back),
             ("speakers", &x),
@@ -856,14 +844,14 @@ fn simultaneous_returns_cannot_cover_a_later_loss_on_another_output() {
         ];
         for hidden in [delayed, false] {
             back.state.hidden_id.set(hidden);
-            app.outputs(Mode::Foreground, &rows);
+            app.outputs(Foreground, &rows);
         }
         b.set_muted(remuted);
         let next = [rows[0], rows[1], rows[2], ("usb", &c)];
-        app.outputs(Mode::Foreground, &next);
+        app.outputs(Foreground, &next);
         assert!(c.muted());
         d.expire();
-        app.outputs(Mode::Foreground, &next);
+        app.outputs(Foreground, &next);
         assert_eq!((c.muted(), b.muted()), (false, remuted));
     }
 }
@@ -871,23 +859,23 @@ fn simultaneous_returns_cannot_cover_a_later_loss_on_another_output() {
 #[test]
 fn a_late_instance_id_only_continues_a_real_replacement() {
     for played_on_headset in [false, true] {
-        let (mut app, [a, b, c]) = playback_case([("A", false), ("B", true), ("C", true)]);
-        app.on_device(Mode::Background, "speakers", &[&a]);
+        let (mut app, a, [b, c]) = switching(["B", "C"]);
+        app.on_device(Background, "speakers", &[&a]);
         let headset = [&b];
         app.on_device(
-            Mode::Foreground,
+            Foreground,
             "headset",
             &headset[..usize::from(played_on_headset)],
         );
         assert_eq!(b.muted(), !played_on_headset);
-        let back = a.fresh_handle("A");
+        let back = a.fresh_handle();
         back.state.hidden_id.set(true);
         for _ in 0..2 {
-            app.on_device(Mode::Foreground, "speakers", &[&back]);
+            app.on_device(Foreground, "speakers", &[&back]);
             assert!(!back.muted());
         }
         back.state.hidden_id.set(false);
-        app.on_device(Mode::Foreground, "speakers", &[&back, &c]);
+        app.on_device(Foreground, "speakers", &[&back, &c]);
         assert_eq!(c.muted(), !played_on_headset);
     }
 }
@@ -898,8 +886,8 @@ fn reconnecting_both_original_outputs_preserves_an_independent_headset_mute() {
     let (mut app, [a, b], [independent]) = two_audible_sources(["C"]);
     let speakers = ("speakers", &a);
     let headset = ("headset", &b);
-    app.on_outputs(Mode::Background, &["speakers"], &[speakers]);
-    app.on_outputs(Mode::Background, &["headset"], &[headset]);
+    app.on_outputs(Background, &["speakers"], &[speakers]);
+    app.on_outputs(Background, &["headset"], &[headset]);
     assert!(a.muted() && b.muted());
     app.foreground_on(&outputs, &[("headset", &independent), headset, speakers]);
     assert!(!a.muted() && !b.muted());
@@ -909,39 +897,39 @@ fn reconnecting_both_original_outputs_preserves_an_independent_headset_mute() {
 #[test]
 fn a_held_process_identifies_its_headset_when_the_name_lookup_fails() {
     let (mut app, [speaker, headset]) = playback_case([("speaker", false), ("headset", true)]);
-    app.at_output(Mode::Background, "speakers", &[&speaker]);
+    app.at_output(Background, "speakers", &[&speaker]);
     speaker.expire();
-    app.scan(&[], Mode::Background);
+    app.scan(Background, &[]);
     assert!(app.live.is_empty());
-    app.inventory(Mode::Foreground, &[("headset", headset.unresolved())], None);
+    app.inventory(Foreground, &[("headset", headset.unresolved())], None);
     assert!(!headset.muted());
 }
 
 #[test]
 fn a_failed_replacement_attempt_cannot_eventually_unmute_two_candidates() {
     for read_fails in [false, true] {
-        let (mut app, [a, b]) = playback_case([("A", false), ("B", true)]);
+        let (mut app, a, [b]) = switching(["B"]);
         b.state.fail_read.set(read_fails);
         b.state.fail_write.set(!read_fails);
         let c = audio_session("C", true);
 
-        app.at_output(Mode::Background, "speakers", &[&a]);
-        app.at_output(Mode::Foreground, "speakers", &[&a]);
+        app.at_output(Background, "speakers", &[&a]);
+        app.at_output(Foreground, "speakers", &[&a]);
         assert!(!a.muted());
         a.expire();
-        app.at_output(Mode::Foreground, "headset", &[&b]);
+        app.at_output(Foreground, "headset", &[&b]);
         assert!(b.muted());
         let mut both = [("usb", &c), ("headset", &b)];
-        app.outputs(Mode::Foreground, &both);
+        app.outputs(Foreground, &both);
 
         b.state.fail_read.set(false);
         b.state.fail_write.set(false);
         both.reverse();
-        app.outputs(Mode::Foreground, &both);
+        app.outputs(Foreground, &both);
         let first = (b.muted(), c.muted());
         assert_ne!(first.0, first.1);
         both.reverse();
-        app.outputs(Mode::Foreground, &both);
+        app.outputs(Foreground, &both);
         assert_eq!((b.muted(), c.muted()), first);
     }
 }
@@ -949,16 +937,15 @@ fn a_failed_replacement_attempt_cannot_eventually_unmute_two_candidates() {
 #[test]
 fn a_failed_replacement_keeps_only_the_recovery_it_inherited() {
     for (headset_was_restored, left_again) in [(false, false), (true, false), (true, true)] {
-        let (mut app, [a, b, c, d]) =
-            playback_case([("A", false), ("B", true), ("C", true), ("D", true)]);
-        app.on_device(Mode::Background, "speakers", &[&a]);
+        let (mut app, a, [b, c, d]) = switching(["B", "C", "D"]);
+        app.on_device(Background, "speakers", &[&a]);
         if headset_was_restored {
-            app.on_device(Mode::Foreground, "headset", &[&b]);
+            app.on_device(Foreground, "headset", &[&b]);
             assert!(!b.muted());
         }
         c.state.fail_write.set(true);
-        assert!(app.on_device(Mode::Foreground, "usb", &[&c]).is_some());
-        let back = a.fresh_handle("A");
+        assert!(app.on_device(Foreground, "usb", &[&c]).is_some());
+        let back = a.fresh_handle();
         let all = ["speakers", "usb"];
         let current = [("speakers", &back), ("usb", &c), ("usb", &d)];
         app.foreground_on(&all, &current);
@@ -970,4 +957,20 @@ fn a_failed_replacement_keeps_only_the_recovery_it_inherited() {
         app.foreground_on(&all, &[current[0], current[2]]);
         assert_eq!(d.muted(), !headset_was_restored || left_again);
     }
+}
+
+#[test]
+fn reappearing_handle_with_no_id_does_not_leave_an_extra_recovery_marker() {
+    let (mut app, [original, other]) = playback_case([("b", false), ("a", false)]);
+    app.at_output(Background, "usb", &[&original]);
+    let alias = original.fresh_handle();
+    original.state.hidden_id.set(true);
+    app.outputs(
+        Background,
+        &[("hdmi", &alias), ("speakers", &other), ("usb", &original)],
+    );
+    assert!(original.muted() && other.muted());
+    app.scan(Foreground, &[]);
+    assert!(!original.muted() && !other.muted());
+    assert!(app.recovery.is_empty() && !app.config.has_mute_recovery());
 }

@@ -5,22 +5,29 @@ use super::playback::{BackgroundMutes, RestoreBlock};
 use super::session::SessionControl;
 use super::{endpoints::endpoint_index, live::LiveMutes};
 use crate::config::{AppConfig, TargetId, TargetLookup, TargetProcess};
-use std::collections::HashSet;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use target::RecoveryTarget;
 
 // 재시작 전후의 세션을 인스턴스 ID로 짝짓기 어려워 설정에는 등록별 복구 여부만 남김
 // 비정상 종료나 해제 실패로 기록이 남으면 해당 등록에서 처음 찾은 음소거 세션을 함께 복구. 이때는 누가 껐는지 구분할 수 없음
 #[derive(Default)]
 pub(crate) struct MuteRecovery {
-    pending: Vec<RecoveryTarget>,
+    pub(super) queue: RecoveryQueue,
+    pub(super) observations: super::observations::Observations,
     // 같은 이름의 다른 PID까지 복구하지 않도록 함께 일시 중지한 등록 쌍은 메모리에만 보관
     pub(super) joint_pauses: Vec<TargetId>,
-    pub(super) retry_registrations: Vec<(String, Option<u32>)>,
     pub(super) background: BackgroundMutes,
-    // Some(false)도 복구 대상으로 저장. 목록과 트레이에는 Some(true)만 음소거로 표시
-    markers: Vec<Option<bool>>,
-    confirmed: usize,
+    // 화면에는 확인한 세션만 표시하고 파일에는 해제 대기 중인 등록도 기록
+    confirmed: Vec<usize>,
+    marked: Vec<usize>,
+    saved: Vec<usize>,
+    source: Weak<Vec<TargetProcess>>,
+}
+
+#[derive(Default)]
+pub(super) struct RecoveryQueue {
+    pending: Vec<RecoveryTarget>,
+    pub(super) retries: Vec<(Rc<str>, Option<u32>)>,
 }
 
 #[derive(Default)]
@@ -65,7 +72,7 @@ impl OutputCoverage {
 #[derive(Default)]
 pub(super) struct RecoveryInventory {
     coverage: OutputCoverage,
-    pub(super) identified: HashSet<usize>,
+    pub(super) identified: Vec<usize>,
     pub(super) unidentified: Vec<(Rc<str>, SessionControl)>,
     pub(super) found: Vec<(Rc<str>, Rc<str>, SessionControl)>,
     pub(super) blocked: Vec<(Rc<str>, u32, RestoreBlock)>,
@@ -88,31 +95,31 @@ impl RecoveryInventory {
 
 impl MuteRecovery {
     pub(crate) fn new(config: &AppConfig) -> Self {
-        Self {
-            pending: config
-                .targets
-                .iter()
-                .filter(|t| t.managed_muted)
-                .map(|target| {
-                    let mut rule = RecoveryTarget::new(target.owned_identity(), target.pid, None);
-                    rule.restart_search();
-                    rule
-                })
-                .collect(),
-            ..Self::default()
+        let mut recovery = Self::default();
+        for t in config.targets.iter().filter(|t| t.managed_muted) {
+            let rule = RecoveryTarget::new(t.owned_identity(), t.pid, None);
+            recovery.queue.pending.push_mut(rule).restart_search();
         }
+        recovery
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        !self.pending.iter().any(RecoveryTarget::active)
-            && self.retry_registrations.is_empty()
-            && !self.background.armed()
+        self.queue.is_empty() && !self.background.armed()
+    }
+
+    pub(crate) fn observe_intermediate_foregrounds(
+        &mut self,
+        pids: &[u32],
+        names: &mut crate::windows_app::process::ProcessNameResolver,
+    ) {
+        self.background
+            .observe_intermediate_foregrounds(pids, names);
     }
 
     pub(crate) fn finish_pause(&mut self, live: &LiveMutes) {
         for (name, pid) in self.background.pending() {
             if !live.any(|n, p| n == name && p == pid) {
-                self.retry_registrations.push((name.to_owned(), Some(pid)));
+                self.queue.retries.push((name.into(), Some(pid)));
             }
         }
         self.background.stop_waiting();
@@ -120,9 +127,8 @@ impl MuteRecovery {
 
     pub(super) fn keep_paused_recovery(&mut self, stopped: &mut Self, live: &LiveMutes) {
         stopped.finish_pause(live);
-        self.pending.append(&mut stopped.pending);
-        self.retry_registrations
-            .append(&mut stopped.retry_registrations);
+        self.queue.pending.append(&mut stopped.queue.pending);
+        self.queue.retries.append(&mut stopped.queue.retries);
     }
 
     pub(crate) fn sync_registrations(&mut self, targets: &[TargetProcess]) {
@@ -131,7 +137,8 @@ impl MuteRecovery {
                 .into_iter()
                 .all(|key| targets.find_target(key).is_some_and(|t| !t.enabled))
         });
-        self.pending
+        self.queue
+            .pending
             .retain(|rule| targets.target_index(rule.owner()).is_some());
         self.background.retain_registrations(targets);
     }
@@ -141,18 +148,97 @@ impl MuteRecovery {
         targets: &[TargetProcess],
         release: impl Fn(&str, u32) -> bool,
     ) -> Self {
-        Self {
-            pending: self
-                .pending
-                .extract_if(.., |rule| targets.target_index(rule.owner()).is_some())
-                .collect(),
-            background: self.background.take_where(release),
-            ..Self::default()
-        }
+        let mut stopped = Self::default();
+        stopped.queue.pending = self
+            .queue
+            .pending
+            .extract_if(.., |rule| targets.target_index(rule.owner()).is_some())
+            .collect();
+        stopped.background = self.background.take_where(release);
+        stopped
     }
 
     pub(crate) fn pending_detail(&self) -> Option<String> {
-        self.pending.iter().find_map(RecoveryTarget::pending_detail)
+        self.queue
+            .pending
+            .iter()
+            .find_map(RecoveryTarget::pending_detail)
+    }
+
+    pub(crate) fn reload(&mut self, config: &mut AppConfig, live: &LiveMutes) -> bool {
+        self.sync_registrations(&config.targets);
+        self.update_markers(live, config)
+    }
+
+    pub(crate) fn update_markers(&mut self, live: &LiveMutes, config: &mut AppConfig) -> bool {
+        let targets = &config.targets;
+        self.measure(live, targets);
+        self.queue.arm_retries(targets);
+        self.queue
+            .pending
+            .retain(|r| r.active() || live.awaiting_release(&r.scope));
+        for rule in self.queue.pending.iter().filter(|r| r.active()) {
+            if let Some(i) = targets.target_index(rule.owner()) {
+                self.marked.push(i);
+            }
+        }
+        for (name, pid) in self.background.pending() {
+            for i in targets.session_targets(name, pid).into_iter().flatten() {
+                if targets[i].enabled {
+                    self.marked.push(i);
+                }
+            }
+        }
+        self.marked.sort_unstable();
+        self.marked.dedup();
+        // Weak로 직전 목록을 식별하면 편집 시 Rc::make_mut이 목록을 복사하지 않고 Weak만 무효화할 수 있음
+        let changed = if self.source.as_ptr() == Rc::as_ptr(targets) {
+            if self.saved == self.marked {
+                return false;
+            }
+            // 등록 목록이 그대로면 행 번호도 같으므로 전체 목록을 다시 훑을 필요가 없음
+            let rows = config.targets_mut();
+            for &i in &self.saved {
+                rows[i].managed_muted = false;
+            }
+            for &i in &self.marked {
+                rows[i].managed_muted = true;
+            }
+            true
+        } else {
+            let mut indices = self.marked.iter().copied().peekable();
+            config.set_mute_markers(|i| indices.next_if_eq(&i).is_some())
+        };
+        self.source = Rc::downgrade(&config.targets);
+        std::mem::swap(&mut self.saved, &mut self.marked);
+        changed
+    }
+
+    pub(crate) fn measure(&mut self, live: &LiveMutes, targets: &[TargetProcess]) {
+        self.confirmed.clear();
+        self.marked.clear();
+        live.visit_registered_targets(targets, |i, confirmed| {
+            self.marked.push(i);
+            if confirmed {
+                self.confirmed.push(i);
+            }
+        });
+        self.confirmed.sort_unstable();
+        self.confirmed.dedup();
+    }
+
+    pub(crate) fn is_confirmed(&self, index: usize) -> bool {
+        self.confirmed.binary_search(&index).is_ok()
+    }
+
+    pub(crate) fn confirmed(&self) -> &[usize] {
+        &self.confirmed
+    }
+}
+
+impl RecoveryQueue {
+    pub(super) fn is_empty(&self) -> bool {
+        self.retries.is_empty() && !self.pending.iter().any(RecoveryTarget::active)
     }
 
     pub(super) fn may_match_pid(&self, pid: u32) -> bool {
@@ -188,69 +274,23 @@ impl MuteRecovery {
             })
     }
 
-    pub(crate) fn reload(&mut self, config: &mut AppConfig, live: &LiveMutes) -> bool {
-        self.sync_registrations(&config.targets);
-        self.update_markers(live, config)
-    }
-
     pub(super) fn arm_retries(&mut self, targets: &[TargetProcess]) {
         self.pending.retain_mut(|rule| {
             if rule.refresh_retry_scope(targets) {
                 return true;
             }
             if rule.active() {
-                self.retry_registrations
-                    .push((rule.scope.name.to_string(), None));
+                self.retries.push((rule.scope.name.clone(), None));
             }
             false
         });
-        for (name, pid) in std::mem::take(&mut self.retry_registrations) {
+        for (name, pid) in std::mem::take(&mut self.retries) {
             let [file, exact] = targets.recovery_targets(&name, pid, false);
             for owner in [file, exact].into_iter().flatten() {
                 self.rule_for(exact.unwrap_or(owner).owned_identity(), owner.pid, pid)
                     .restart_search();
             }
         }
-    }
-
-    pub(crate) fn update_markers(&mut self, live: &LiveMutes, config: &mut AppConfig) -> bool {
-        let targets = &config.targets;
-        self.measure(live, targets);
-        self.arm_retries(targets);
-        self.pending
-            .retain(|r| r.active() || live.awaiting_release(&r.scope));
-        for rule in self.pending.iter().filter(|r| r.active()) {
-            if let Some(i) = targets.target_index(rule.owner()) {
-                self.markers[i].get_or_insert(false);
-            }
-        }
-        for (name, pid) in self.background.pending() {
-            for i in targets.session_targets(name, pid).into_iter().flatten() {
-                if targets[i].enabled {
-                    self.markers[i].get_or_insert(false);
-                }
-            }
-        }
-        config.set_mute_markers(|i| self.markers[i].is_some())
-    }
-
-    pub(crate) fn measure(&mut self, live: &LiveMutes, targets: &[TargetProcess]) {
-        self.confirmed = 0;
-        self.markers.clear();
-        self.markers.resize(targets.len(), None);
-        live.visit_registered_targets(targets, |i, confirmed| {
-            let previous = self.markers[i].get_or_insert(false);
-            self.confirmed += usize::from(confirmed && !*previous);
-            *previous |= confirmed;
-        });
-    }
-
-    pub(crate) fn is_confirmed(&self, index: usize) -> bool {
-        matches!(self.markers.get(index), Some(Some(true)))
-    }
-
-    pub(crate) fn confirmed_count(&self) -> usize {
-        self.confirmed
     }
 }
 

@@ -1,4 +1,6 @@
-use super::{LiveMutes, MuteRecovery, OutputCoverage, RecoveryInventory, session::RecoverySession};
+use super::{
+    LiveMutes, OutputCoverage, RecoveryInventory, RecoveryQueue, session::RecoverySession,
+};
 use crate::config::{TargetId, TargetLookup, TargetProcess};
 use crate::windows_app::{
     audio::session::{SessionControl, SessionRecord},
@@ -152,7 +154,7 @@ impl RecoveryTarget {
     }
 }
 
-impl MuteRecovery {
+impl RecoveryQueue {
     pub(in crate::windows_app::audio) fn held_sessions(
         &self,
     ) -> impl Iterator<Item = &RecoverySession> {
@@ -286,7 +288,7 @@ impl MuteRecovery {
             let same_name = Some(rule.scope.name.as_ref()) == name;
             let mut found = same_name && rule.is_new_on_output(output, control);
             for held in rule.held_for(control) {
-                inventory.identified.insert(held.session.token);
+                inventory.identified.push(held.session.token);
                 found = true;
             }
             if same_name && found {

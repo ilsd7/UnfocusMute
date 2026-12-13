@@ -15,7 +15,7 @@ pub(super) enum TimerUpdate {
 }
 
 impl AppWindow {
-    pub(super) fn desired_audio_interval(&self) -> Option<u32> {
+    fn desired_audio_interval(&self) -> Option<u32> {
         self.runtime
             .audio_poll_interval(self.monitors_targets(), self.config.polling_interval_ms)
     }
@@ -44,8 +44,8 @@ impl AppWindow {
                 );
             }
             AUDIO_FALLBACK_TIMER_ID => {
-                self.runtime.clear_foreground_process_name();
-                self.runtime.managed_mute_foreground_retry_pending = false;
+                self.runtime.foreground.clear();
+                self.runtime.retry_foreground = false;
                 self.tick();
             }
             _ => {}
@@ -55,47 +55,41 @@ impl AppWindow {
     pub(super) fn update_timers(&mut self, update: TimerUpdate) {
         let retry = update == TimerUpdate::RetryMissing;
         let set_config =
-            update == TimerUpdate::RestartAll || (retry && !self.runtime.config_reload_timer_ready);
+            update == TimerUpdate::RestartAll || (retry && !self.runtime.reload_timer_active);
         if set_config {
-            self.runtime.config_reload_timer_ready =
+            self.runtime.reload_timer_active =
                 self.set_timer(CONFIG_RELOAD_TIMER_ID, CONFIG_RELOAD_TIMER_INTERVAL_MS);
         }
         let desired = self.desired_audio_interval();
-        let audio_changed = desired != self.runtime.audio_fallback_timer_interval_ms;
+        let audio_changed = desired != self.runtime.poll_interval_ms;
         if retry && !set_config && !audio_changed {
             return;
         }
         if audio_changed || matches!(update, TimerUpdate::RestartAll | TimerUpdate::RestartAudio) {
             match desired {
                 Some(interval) if self.set_timer(AUDIO_FALLBACK_TIMER_ID, interval) => {
-                    self.runtime.audio_fallback_timer_interval_ms = desired;
+                    self.runtime.poll_interval_ms = desired;
                 }
                 None => self.clear_audio_fallback_timer(),
                 _ => {}
             }
         }
-        if self.runtime.config_reload_timer_ready
-            && desired == self.runtime.audio_fallback_timer_interval_ms
-        {
-            self.clear_issue(StatusIssue::TimerSetupFailed);
-        } else {
-            self.set_issue(StatusIssue::TimerSetupFailed);
+        let issue = StatusIssue::TimerSetupFailed;
+        if self.runtime.reload_timer_active && desired == self.runtime.poll_interval_ms {
+            self.clear_issues(issue.bit());
+        } else if self.issues.set(issue) {
+            self.update_status();
         }
     }
 
     pub(super) fn clear_timers(&mut self) {
         self.clear_timer(CONFIG_RELOAD_TIMER_ID);
-        self.runtime.config_reload_timer_ready = false;
+        self.runtime.reload_timer_active = false;
         self.clear_audio_fallback_timer();
     }
 
     fn clear_audio_fallback_timer(&mut self) {
-        if self
-            .runtime
-            .audio_fallback_timer_interval_ms
-            .take()
-            .is_some()
-        {
+        if self.runtime.poll_interval_ms.take().is_some() {
             self.clear_timer(AUDIO_FALLBACK_TIMER_ID);
         }
     }
@@ -129,7 +123,7 @@ impl AppWindow {
 #[cfg(test)]
 mod tests {
     use crate::fixtures::config;
-    use crate::windows_app::ui::runtime_state::RuntimeCoordinator;
+    use crate::windows_app::ui::runtime_state::Monitor;
 
     #[test]
     fn polling_stops_when_idle_and_shortens_only_for_a_pending_restore() {
@@ -142,8 +136,8 @@ mod tests {
             (true, true, true, 100, Some(100)),
         ] {
             config.targets_mut()[0].managed_muted = managed;
-            let mut runtime = RuntimeCoordinator::new(None, &config);
-            runtime.managed_mute_foreground_retry_pending = retry;
+            let mut runtime = Monitor::new(None, &config);
+            runtime.retry_foreground = retry;
             assert_eq!(runtime.audio_poll_interval(monitoring, interval), expected);
         }
     }

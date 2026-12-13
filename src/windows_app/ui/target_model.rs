@@ -89,7 +89,7 @@ impl TargetList {
         recovery: &MuteRecovery,
         status: impl Fn(usize, bool) -> &'static str,
     ) -> bool {
-        let count = recovery.confirmed_count();
+        let count = recovery.confirmed().len();
         if !rebuilt && count == 0 && self.muted_count == 0 {
             return false;
         }

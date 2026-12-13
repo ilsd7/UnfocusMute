@@ -2,14 +2,14 @@ use super::*;
 
 fn pause_game(app: &mut Monitor, global: bool, source: Outputs<'_>) -> (Mode, Option<String>) {
     if global {
-        (Mode::Paused, app.scan_source(Mode::Paused, source))
+        (Paused, app.scan_source(Paused, source))
     } else {
-        (Mode::Background, app.stop_target(0, false, source))
+        (Background, app.stop_target(0, false, source))
     }
 }
 
 pub(super) fn expire_during_pause(app: &mut Monitor, old: &NamedSession, global: bool) -> Mode {
-    app.scan(&[old], Mode::Background);
+    app.scan(Background, &[old]);
     old.state.fail_write.set(true);
     let (mode, error) = pause_game(app, global, Outputs::at("test", &[old]));
     assert!(error.is_some());
@@ -24,11 +24,11 @@ fn pause_waits_for_the_first_matching_audio_and_retries_a_failed_control() {
         a.state.fail_write.set(true);
         let speakers = [("speakers", &a)];
         let available = &speakers[..usize::from(present)];
-        app.outputs(Mode::Background, available);
-        assert_eq!(app.outputs(Mode::Paused, available).is_some(), present);
+        app.outputs(Background, available);
+        assert_eq!(app.outputs(Paused, available).is_some(), present);
         assert_eq!(app.recovery.is_empty(), present);
         a.state.fail_write.set(false);
-        for mode in [Mode::Paused, Mode::Background, Mode::Foreground] {
+        for mode in [Paused, Background, Foreground] {
             app.outputs(mode, &[("headset", &late)]);
         }
         assert_eq!(a.muted(), !present);
@@ -42,7 +42,7 @@ fn removing_a_registration_between_partial_scans_restores_the_held_session() {
     let (mut app, [game]) = muted_recovery(["known"]);
     let muted = game.state.muted.clone();
     app.inventory(
-        Mode::Background,
+        Background,
         &[("test", game.visit())],
         Some("another output is unavailable"),
     );
@@ -51,10 +51,10 @@ fn removing_a_registration_between_partial_scans_restores_the_held_session() {
 
     app.config.remove_target_at(0);
     app.recovery.reload(&mut app.config, &app.live);
-    app.inventory(Mode::Paused, &[], Some("game output unavailable"));
+    app.inventory(Paused, &[], Some("game output unavailable"));
     assert!(!muted.get() && app.live.is_empty());
     muted.set(true);
-    app.scan(&[], Mode::Paused);
+    app.scan(Paused, &[]);
     assert!(muted.get());
 }
 
@@ -65,7 +65,7 @@ fn removal_keeps_shared_sessions_and_reports_only_real_restore_failures() {
             playback_case([("shared", false), ("exclusive", false)]);
         exclusive.control.pid = u32::MAX;
         app.config.add_pid_target("game.exe", shared.control.pid);
-        app.scan(&[&shared, &exclusive], Mode::Background);
+        app.scan(Background, &[&shared, &exclusive]);
         exclusive.state.fail_write.set(fail);
         if expired {
             exclusive.expire();
@@ -81,7 +81,7 @@ fn removal_keeps_shared_sessions_and_reports_only_real_restore_failures() {
         assert_eq!(exclusive.muted(), fail);
         assert!(shared.muted() && app.config.targets.len() == 1 && app.live.snapshot().len() == 1);
         exclusive.state.fail_write.set(false);
-        app.scan(&[&shared, &exclusive], Mode::Foreground);
+        app.scan(Foreground, &[&shared, &exclusive]);
         assert!(!shared.muted());
         assert_eq!(exclusive.muted(), fail);
     }
@@ -106,16 +106,16 @@ fn stopping_from_background_restores_the_current_replacement_and_ends_discovery(
             assert_eq!(app.live.is_empty(), remove || !fails);
 
             let late = audio_session("C", true);
-            let fresh_b = b.fresh_handle("B");
-            app.outputs(Mode::Background, &[("usb", &late), ("headset", &fresh_b)]);
+            let fresh_b = b.fresh_handle();
+            app.outputs(Background, &[("usb", &late), ("headset", &fresh_b)]);
             assert_eq!(b.muted(), remove && fails);
             assert!(sibling.muted() && late.muted());
             assert!(app.live.is_empty());
         }
     }
     for remove in [false, true] {
-        let (mut app, [original, headset]) = playback_case([("A", false), ("B", true)]);
-        app.on_device(Mode::Background, "speakers", &[&original]);
+        let (mut app, original, [headset]) = switching(["B"]);
+        app.on_device(Background, "speakers", &[&original]);
         let rows = [("headset", &headset)];
         let reconnected = Outputs::named(&rows).with_devices(&["headset"]);
         assert!(app.stop_target(0, remove, reconnected).is_none());
@@ -123,19 +123,19 @@ fn stopping_from_background_restores_the_current_replacement_and_ends_discovery(
     }
     for global in [false, true] {
         let (mut app, [a]) = playback_case([("A", false)]);
-        app.on_device(Mode::Background, "usb", &[&a]);
-        app.on_outputs(Mode::Background, &[], &[]);
-        let returned = a.fresh_handle("A");
+        app.on_device(Background, "usb", &[&a]);
+        app.on_outputs(Background, &[], &[]);
+        let returned = a.fresh_handle();
         returned.state.fail_read.set(true);
         let rows = [("usb", &returned)];
         if global {
-            app.on_outputs(Mode::Paused, &["usb"], &rows);
+            app.on_outputs(Paused, &["usb"], &rows);
         } else {
             app.stop_target(0, false, Outputs::named(&rows));
         }
         assert!(a.muted() && !app.live.is_empty());
         returned.state.fail_read.set(false);
-        app.scan(&[], Mode::Paused);
+        app.scan(Paused, &[]);
         assert!(!a.muted() && app.live.is_empty());
     }
 }
@@ -150,17 +150,17 @@ fn pausing_completes_an_outstanding_return_but_removal_ends_it() {
     }
     use End::*;
     for end in [FocusLoss, GlobalPause, TargetPause, Removal] {
-        let (mut app, [a, b, c]) = playback_case([("A", false), ("B", true), ("C", true)]);
+        let (mut app, a, [b, c]) = switching(["B", "C"]);
         expire_muted_speakers(&mut app, &a);
-        app.scan(&[], Mode::Foreground);
+        app.scan(Foreground, &[]);
 
         let at_boundary = [("headset", &b)];
         match end {
             FocusLoss => {
-                app.outputs(Mode::Background, &at_boundary);
+                app.outputs(Background, &at_boundary);
             }
             GlobalPause => {
-                app.outputs(Mode::Paused, &at_boundary);
+                app.outputs(Paused, &at_boundary);
             }
             TargetPause => {
                 app.stop_target(0, false, Outputs::named(&at_boundary));
@@ -173,7 +173,7 @@ fn pausing_completes_an_outstanding_return_but_removal_ends_it() {
         }
         let restored_on_pause = matches!(end, GlobalPause | TargetPause);
         assert_eq!(b.muted(), !restored_on_pause);
-        app.outputs(Mode::Foreground, &[at_boundary[0], ("usb", &c)]);
+        app.outputs(Foreground, &[at_boundary[0], ("usb", &c)]);
         assert_eq!(b.muted(), !restored_on_pause);
         assert!(c.muted());
     }
@@ -186,9 +186,9 @@ fn stopping_a_target_applies_observed_focus_loss_before_its_final_restore() {
             playback_case([("held", false), ("new output", true)]);
         source.control.pid = u32::MAX;
         late.control.pid = source.control.pid;
-        app.outputs(Mode::Background, &[("speakers", &source)]);
+        app.outputs(Background, &[("speakers", &source)]);
         source.state.fail_write.set(true);
-        assert!(app.outputs(Mode::Foreground, &[]).is_some());
+        assert!(app.outputs(Foreground, &[]).is_some());
 
         let target = app.stop_registration(0, remove);
         source.state.fail_write.set(false);
@@ -237,19 +237,19 @@ fn both_pauses_restore_only_the_first_matching_batch_after_startup_or_expiry() {
                     _ => {
                         if matches!(origin, Startup) {
                             app.config.targets_mut()[0].managed_muted = true;
-                            app.recovery = MuteRecovery::new(&app.config);
+                            app.restart_recovery();
                         } else {
-                            app.scan(&[&old], Mode::Background);
+                            app.scan(Background, &[&old]);
                             old.state.fail_write.set(true);
                             old.expire();
-                            app.scan(&[], Mode::Background);
+                            app.scan(Background, &[]);
                         }
                         let (mode, error) = pause_game(&mut app, global, Outputs::default());
                         assert!(error.is_none());
                         mode
                     }
                 };
-                app.scan(&[], mode);
+                app.scan(mode, &[]);
                 assert!(app.config.has_mute_recovery());
                 let [first, late, sibling] =
                     ["first", "late", "sibling"].map(|id| audio_session(id, true));
@@ -285,12 +285,12 @@ fn a_writable_alias_settles_the_retry_before_other_paused_audio_is_adopted() {
     for alias_first in [true, false] {
         let (mut app, [old, manual]) = playback_case([("original", false), ("manual", true)]);
         expire_during_pause(&mut app, &old, true);
-        let alias = old.fresh_handle("original");
+        let alias = old.fresh_handle();
         let mut batch = [&manual, &alias];
         if alias_first {
             batch.reverse();
         }
-        app.scan(&batch, Mode::Paused);
+        app.scan(Paused, &batch);
         assert!(!old.muted() && manual.muted() && !app.config.has_mute_recovery());
     }
 }
@@ -299,22 +299,22 @@ fn a_writable_alias_settles_the_retry_before_other_paused_audio_is_adopted() {
 fn pausing_during_an_output_switch_restores_the_new_stream_once() {
     for (global, initially_together) in [(true, true), (false, true), (true, false), (false, false)]
     {
-        let (mut app, [a, b, c]) = playback_case([("A", false), ("B", true), ("C", true)]);
+        let (mut app, a, [b, c]) = switching(["B", "C"]);
         app.config.add_target("other.exe");
         b.state.hidden_id.set(true);
         if initially_together {
-            app.outputs(Mode::Background, &[("usb", &a), ("speakers", &b)]);
+            app.outputs(Background, &[("usb", &a), ("speakers", &b)]);
         } else {
-            app.on_device(Mode::Foreground, "speakers", &[&b]);
-            app.on_device(Mode::Background, "usb", &[&a]);
+            app.on_device(Foreground, "speakers", &[&b]);
+            app.on_device(Background, "usb", &[&a]);
         }
-        app.on_device(Mode::Background, "speakers", &[&b]);
+        app.on_device(Background, "speakers", &[&b]);
         let (mode, error) = pause_game(&mut app, global, Outputs::at("speakers", &[&b]));
         assert!(error.is_none() && b.muted());
         app.on_device(mode, "speakers", &[&b]);
         assert!(b.muted() && app.config.has_mute_recovery());
         b.state.hidden_id.set(false);
-        let same_b = b.fresh_handle("B");
+        let same_b = b.fresh_handle();
         app.on_device(mode, "speakers", &[&same_b]);
         assert!(b.muted() && app.config.has_mute_recovery());
         app.on_device(mode, "speakers", &[&same_b, &c]);
@@ -340,12 +340,12 @@ fn both_pauses_preserve_manual_streams_on_resume_and_release_the_handles_on_remo
                 app.config.add_target("player.exe");
                 let [a, b] = sessions([(a_id, startup), (b_id, true)]);
                 let rows = [("speakers", &a), ("headset", &b)];
-                app.outputs(Mode::Background, &[]);
+                app.outputs(Background, &[]);
                 assert_eq!(app.config.has_mute_recovery(), startup);
-                app.outputs(Mode::Background, &rows);
+                app.outputs(Background, &rows);
                 assert!(a.muted() && b.muted());
                 if returned {
-                    app.outputs(Mode::Foreground, &rows);
+                    app.outputs(Foreground, &rows);
                     assert_eq!((a.muted(), b.muted()), (false, !startup));
                 }
                 let audio = if startup {
@@ -361,13 +361,10 @@ fn both_pauses_preserve_manual_streams_on_resume_and_release_the_handles_on_remo
                 assert!(late.muted());
                 app.config.set_target_enabled_at(0, true);
                 b.set_muted(true);
-                app.outputs(Mode::Background, &rows);
+                app.outputs(Background, &rows);
                 assert!(a.muted() && b.muted() && app.live.snapshot().len() == 1);
                 let restored = || assert!(!a.muted() && b.muted());
-                app.scan_source(
-                    Mode::Foreground,
-                    Outputs::named(&rows).before_read(&restored),
-                );
+                app.scan_source(Foreground, Outputs::named(&rows).before_read(&restored));
                 restored();
                 assert!(!app.config.has_mute_recovery());
                 let next = audio_session("new output", false);
@@ -375,9 +372,9 @@ fn both_pauses_preserve_manual_streams_on_resume_and_release_the_handles_on_remo
                 a.state.inactive.set(true);
                 b.state.inactive.set(true);
                 let resumed = [rows[0], rows[1], ("hdmi", &next)];
-                app.outputs(Mode::Background, &resumed);
+                app.outputs(Background, &resumed);
                 assert!(next.muted());
-                app.outputs(Mode::Foreground, &resumed);
+                app.outputs(Foreground, &resumed);
                 assert!(a.muted() && b.muted() && !next.muted());
                 let muted = b.state.muted.clone();
                 app.stop_target(0, true, Outputs::default());
@@ -396,11 +393,11 @@ fn deleting_one_of_two_paused_registrations_preserves_the_pending_unmute() {
             app.config.add_pid_target("game.exe", game.control.pid);
             app.config.set_target_enabled_at(1 - removed, shared);
             let sessions = [&game];
-            app.scan(&sessions, Mode::Background);
+            app.scan(Background, &sessions);
             assert!(game.muted());
             game.state.fail_write.set(true);
             app.stop_all(true, Outputs::at("test", &sessions));
-            app.scan(&sessions, Mode::Foreground);
+            app.scan(Foreground, &sessions);
             assert_eq!(app.config.targets[1 - removed].managed_muted, shared);
             let warning = app.stop_target(removed, true, Outputs::at("test", &sessions));
             assert_eq!(warning.is_none(), shared);
@@ -413,7 +410,7 @@ fn deleting_one_of_two_paused_registrations_preserves_the_pending_unmute() {
                 game.state.fail_write.set(false);
                 &game
             };
-            app.scan(&[next], Mode::Foreground);
+            app.scan(Foreground, &[next]);
             assert_eq!(next.muted(), !shared);
             assert!(!app.config.has_mute_recovery());
         }
@@ -427,16 +424,16 @@ fn a_filename_registration_inherits_the_pid_waiting_for_its_first_session() {
         other.control.pid += 1;
         app.config.add_pid_target("game.exe", late.control.pid);
         app.config.set_mute_markers(|i| i == 1);
-        app.recovery = MuteRecovery::new(&app.config);
-        app.scan(&[], Mode::Foreground);
+        app.restart_recovery();
+        app.scan(Foreground, &[]);
         if pause_together {
             app.stop_all(true, Outputs::default());
         }
         let unavailable = Outputs::new([], Some("devices temporarily unavailable"));
         assert!(app.stop_target(1, true, unavailable).is_none());
-        app.scan(&[&other], Mode::Foreground);
+        app.scan(Foreground, &[&other]);
         assert!(other.muted() && app.config.has_mute_recovery());
-        app.scan(&[&late], Mode::Foreground);
+        app.scan(Foreground, &[&late]);
         assert!(!late.muted() && !app.config.has_mute_recovery());
     }
 }
@@ -446,14 +443,14 @@ fn removing_a_filename_hands_off_an_unidentified_session_without_adopting_its_si
     for name in ["game.exe", "other.exe"] {
         let (mut app, [mut held, mut sibling]) = muted_recovery(["held", "manual"]);
         app.config.add_pid_target("game.exe", held.control.pid);
-        app.scan_events(Mode::Foreground, &[held.unresolved()], None);
+        app.scan_events(Foreground, &[held.unresolved()], None);
         assert!(app.recovery.pending_detail().is_some());
         assert!(app.stop_target(0, true, Outputs::default()).is_none());
         assert!(app.config.has_mute_recovery());
 
         held.process_name = name;
         sibling.process_name = name;
-        app.scan(&[&sibling, &held], Mode::Foreground);
+        app.scan(Foreground, &[&sibling, &held]);
         assert_eq!(held.muted(), name != "game.exe");
         assert!(sibling.muted() && !app.config.has_mute_recovery());
     }
@@ -472,7 +469,7 @@ fn bulk_pause_and_removal_use_one_output_inventory() {
             })
             .collect();
         let rows: Vec<_> = games.iter().map(|s| ("test", s)).collect();
-        app.outputs(Mode::Background, &rows);
+        app.outputs(Background, &rows);
         assert!(games.iter().all(NamedSession::muted));
         let scans = std::cell::Cell::new(0);
         let count = || scans.set(scans.get() + 1);
@@ -496,24 +493,24 @@ fn deletion_transfers_only_the_overlapping_pid_and_preserves_completed_sessions(
             };
             app.config.add_pid_target("game.exe", pid);
             app.config.set_mute_markers(|i| i == owner);
-            app.recovery = MuteRecovery::new(&app.config);
+            app.restart_recovery();
             old.state.fail_write.set(true);
-            app.scan(&[&known, &old], Mode::Foreground);
+            app.scan(Foreground, &[&known, &old]);
             assert!(!known.muted() && old.muted());
             known.set_muted(true);
             let source = if expired {
                 old.expire();
-                app.scan(&[], Mode::Foreground);
+                app.scan(Foreground, &[]);
                 Outputs::new([], Some("device offline"))
             } else {
                 Outputs::at("test", &[&known, &old])
             };
             assert_eq!(app.stop_target(owner, true, source).is_none(), overlap);
             old.expire();
-            app.scan(&[&known, &other], Mode::Foreground);
+            app.scan(Foreground, &[&known, &other]);
             assert!(known.muted() && other.muted());
             assert_eq!(app.config.has_mute_recovery(), overlap);
-            app.scan(&[&next, &known], Mode::Foreground);
+            app.scan(Foreground, &[&next, &known]);
             assert_eq!(next.muted(), !overlap);
             assert!(known.muted() && !app.config.has_mute_recovery());
         }
@@ -530,7 +527,7 @@ fn removing_a_marked_rule_transfers_only_its_own_muted_sessions_to_overlapping_r
             app.config.add_pid_target("game.exe", shared.control.pid);
             let index = usize::from(remove_pid);
             app.config.targets_mut()[index].managed_muted = marked;
-            app.recovery = MuteRecovery::new(&app.config);
+            app.restart_recovery();
             let rows = [("test", &shared), ("test", &audible), ("test", &other)];
 
             assert!(
@@ -539,7 +536,7 @@ fn removing_a_marked_rule_transfers_only_its_own_muted_sessions_to_overlapping_r
             );
             assert!(shared.muted() && !audible.muted());
             assert_eq!(app.config.has_mute_recovery(), marked);
-            app.outputs(Mode::Foreground, &rows);
+            app.outputs(Foreground, &rows);
             assert_eq!(shared.muted(), !marked);
             assert_eq!(other.muted(), !marked || remove_pid);
         }
@@ -552,7 +549,7 @@ fn removal_reports_only_still_unidentified_sessions_after_the_first_matching_sca
         let (mut app, [held, mut known]) = muted_recovery(["unidentified", "known"]);
         let muted = held.state.muted.clone();
         known.control.pid = u32::MAX;
-        app.scan_events(Mode::Foreground, &[known.visit(), held.unresolved()], None);
+        app.scan_events(Foreground, &[known.visit(), held.unresolved()], None);
         drop(known);
         let rows = [
             ("unrelated", unreadable("another output failed")),
@@ -589,7 +586,7 @@ fn removing_a_startup_record_consumes_partial_results_once() {
         );
         assert_eq!(detail.is_some(), api_error);
         assert!(!seen.muted() && app.config.targets.is_empty() && app.recovery.is_empty());
-        app.scan(&[&later], Mode::Foreground);
+        app.scan(Foreground, &[&later]);
         assert!(later.muted());
     }
 }
@@ -600,26 +597,26 @@ fn removing_an_unseen_registration_cancels_only_its_own_recovery() {
     let mut app = Monitor::new(true);
     app.config.add_pid_target("game.exe", pid);
     app.config.targets_mut()[1].managed_muted = true;
-    app.recovery = MuteRecovery::new(&app.config);
+    app.restart_recovery();
     app.config.remove_target_at(0);
     app.recovery.sync_registrations(&app.config.targets);
-    assert!(!app.recovery.may_match_pid(pid + 1));
-    assert!(app.recovery.may_match_pid(pid));
+    assert!(!app.recovery.queue.may_match_pid(pid + 1));
+    assert!(app.recovery.queue.may_match_pid(pid));
 
     app.config.targets_mut().clear();
     app.recovery.reload(&mut app.config, &app.live);
     app.config.add_target("game.exe");
     let manual = audio_session("new", true);
-    app.scan(&[&manual], Mode::Foreground);
+    app.scan(Foreground, &[&manual]);
     assert!(manual.muted() && !app.config.has_mute_recovery());
 }
 
 #[test]
 fn reloading_a_stale_marker_while_paused_preserves_manual_mutes() {
-    let (mut app, [a, b]) = playback_case([("A", false), ("B", true)]);
-    app.scan(&[&a, &b], Mode::Background);
+    let (mut app, a, [b]) = switching(["B"]);
+    app.scan(Background, &[&a, &b]);
     let mut saved = app.config.clone();
-    app.scan(&[&a, &b], Mode::Paused);
+    app.scan(Paused, &[&a, &b]);
     saved.targets_mut()[0].note = Some("edited".into());
     assert!(app.recovery.reload(&mut saved, &app.live));
     assert!(!saved.targets[0].managed_muted);
@@ -627,7 +624,7 @@ fn reloading_a_stale_marker_while_paused_preserves_manual_mutes() {
     assert!(!app.recovery.reload(&mut saved, &app.live));
     app.config = saved;
     assert!(!a.muted() && b.muted());
-    app.scan(&[&a, &b], Mode::Background);
-    app.scan(&[&a, &b], Mode::Foreground);
+    app.scan(Background, &[&a, &b]);
+    app.scan(Foreground, &[&a, &b]);
     assert!(!a.muted() && b.muted());
 }

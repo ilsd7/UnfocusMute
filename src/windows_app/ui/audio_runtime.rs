@@ -1,14 +1,13 @@
 use super::AppWindow;
 use super::constants::WM_MONITOR_CHANGED;
 use super::foreground::ForegroundEventHook;
+use super::runtime_state::Scan;
 use super::state::StatusIssue;
 use super::timers::TimerUpdate;
 use crate::config::{TargetProcess, stopped_targets};
 use crate::windows_app::audio::AudioController;
 use crate::windows_app::error::Result;
-use crate::windows_app::process;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 pub(super) fn refresh_audio_controller(
     slot: &mut Option<AudioController>,
@@ -33,16 +32,13 @@ pub(super) fn refresh_audio_controller(
 
 impl AppWindow {
     fn take_audio_notification(&mut self) -> bool {
-        let Some(audio) = self
+        if !self
             .runtime
             .audio
             .as_ref()
-            .filter(|audio| audio.take_notification())
-        else {
+            .is_some_and(|audio| audio.take_notification(self.monitoring_needs_audio()))
+        {
             return false;
-        };
-        if !self.monitoring_needs_audio() {
-            audio.prune_announcements();
         }
         self.search.invalidate_audio_sessions();
         self.refresh_focused_audio_search();
@@ -70,7 +66,7 @@ impl AppWindow {
         self.reload_config_if_due();
 
         if !self.monitors_targets() {
-            self.clear_issue(StatusIssue::ForegroundHookUnavailable);
+            self.clear_issues(StatusIssue::ForegroundHookUnavailable.bit());
             // 마지막 항목을 중지한 직후에도 해제된 음소거 기록은 설정에 반영
             let _ = self.restore_managed_mutes();
         } else {
@@ -79,22 +75,12 @@ impl AppWindow {
             let scan_endpoints = self.ensure_audio_controller();
             let changes = ForegroundEventHook::take_pending();
             let changed = !changes.is_empty();
-            if changed {
-                self.runtime.clear_foreground_process_name();
-            }
-            let (pid, earlier) =
-                changes.finish(unsafe { GetForegroundWindow() }, process::foreground_pid);
-            let detail = self.runtime.apply_mute_plan(
-                scan_endpoints,
-                &self.target_rules,
-                &self.config.targets,
-                pid,
-                &earlier,
-            );
+            let detail = self
+                .runtime
+                .scan(&self.config, scan_endpoints, changes, Scan::Monitor);
             self.finish_mute_plan(detail);
             if changed {
-                self.runtime.managed_mute_foreground_retry_pending =
-                    self.runtime.has_managed_mutes();
+                self.runtime.retry_foreground = self.runtime.has_managed_mutes();
                 self.update_timers(TimerUpdate::RestartAudio);
             }
         }
@@ -112,15 +98,8 @@ impl AppWindow {
         let changes = ForegroundEventHook::take_pending();
         self.runtime.foreground_hook = None;
         let detail = if restoring {
-            let earlier = changes.observed_for_restore();
             self.runtime
-                .apply_mute_plan(
-                    scan_endpoints,
-                    Default::default(),
-                    &self.config.targets,
-                    None,
-                    &earlier,
-                )
+                .scan(&self.config, scan_endpoints, changes, Scan::Restore)
                 .or_else(|| self.runtime.recovery.pending_detail())
         } else {
             None
@@ -145,7 +124,7 @@ impl AppWindow {
         if markers_changed {
             self.save_runtime_mute_state();
         }
-        self.runtime.managed_mute_foreground_retry_pending &= self.runtime.has_managed_mutes();
+        self.runtime.retry_foreground &= self.runtime.has_managed_mutes();
         let issue = self.report_issue(StatusIssue::AudioUpdateFailed, detail);
         self.refresh_live_mute_display();
         issue
@@ -174,7 +153,7 @@ impl AppWindow {
                 || refresh_audio_controller(&mut self.runtime.audio, self.hwnd),
             );
             if !pause && let Some(detail) = detail {
-                self.set_issue_with_detail(StatusIssue::MuteRestoreIncomplete, detail);
+                self.report_issue(StatusIssue::MuteRestoreIncomplete, Some(detail));
             }
         }
     }
@@ -188,11 +167,11 @@ impl AppWindow {
     pub(super) fn monitors_targets(&self) -> bool {
         !self.runtime.paused
             && !self.config_store.awaiting_initial_load
-            && !self.target_rules.is_empty()
+            && !self.runtime.rules.is_empty()
     }
 
     pub(super) fn monitoring_needs_audio(&self) -> bool {
-        self.desired_audio_interval().is_some()
+        self.monitors_targets() || self.runtime.has_managed_mutes()
     }
 
     pub(super) fn release_idle_audio(&mut self) {
@@ -207,15 +186,15 @@ impl AppWindow {
     }
 
     fn ensure_foreground_hook(&mut self) {
-        if self.runtime.foreground_hook.is_some() {
-            return;
-        }
-        match unsafe { ForegroundEventHook::new(self.hwnd) } {
-            Ok(hook) => {
-                self.runtime.foreground_hook = Some(hook);
-                self.clear_issue(StatusIssue::ForegroundHookUnavailable);
-            }
-            Err(error) => self.set_issue_with_detail(StatusIssue::ForegroundHookUnavailable, error),
+        if self.runtime.foreground_hook.is_none() {
+            let error = match unsafe { ForegroundEventHook::new(self.hwnd) } {
+                Ok(hook) => {
+                    self.runtime.foreground_hook = Some(hook);
+                    None
+                }
+                Err(error) => Some(error),
+            };
+            self.report_issue(StatusIssue::ForegroundHookUnavailable, error);
         }
     }
 

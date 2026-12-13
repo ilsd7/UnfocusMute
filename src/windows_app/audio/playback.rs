@@ -1,12 +1,15 @@
-use super::live::OwnedSession;
-use super::recovery::MuteRecovery;
-use super::session::{SessionControl, VolumeReading};
+use super::live::{OwnedSession, SessionOwner};
+use super::session::SessionControl;
 use crate::config::{TargetLookup, TargetProcess};
 use crate::engine::{Foreground, MutePlanner};
 use crate::windows_app::process::ProcessNameResolver;
+use std::rc::Rc;
 
 mod game;
+mod restore;
 use game::{GamePlayback, PlaybackPhase};
+use restore::PlaybackRestore;
+pub(super) use restore::Restore;
 
 #[derive(Default)]
 pub(super) struct BackgroundMutes(Vec<GamePlayback>);
@@ -39,7 +42,7 @@ impl RestoreBlock {
 
 impl MutePlanner<'_> {
     pub(super) fn playback_mode(&self, name: &str, pid: u32) -> PlaybackMode {
-        if !self.targets.matches(name, pid) {
+        if !self.monitors(name, pid) {
             PlaybackMode::Restore
         } else if self.foreground.matches(name, pid) {
             PlaybackMode::Foreground
@@ -51,30 +54,14 @@ impl MutePlanner<'_> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PlaybackRestore {
-    Restored,
-    AlreadyAudible,
-    Pending,
-    Unavailable,
-}
-
-type RestoreStream<'a> =
-    dyn FnMut(&str, &str, &SessionControl, bool, Option<VolumeReading>) -> PlaybackRestore + 'a;
-
-impl MuteRecovery {
-    pub(crate) fn observe_intermediate_foregrounds(
+impl BackgroundMutes {
+    pub(super) fn observe_intermediate_foregrounds(
         &mut self,
         pids: &[u32],
         names: &mut ProcessNameResolver,
     ) {
         for &pid in pids {
-            if !self
-                .background
-                .0
-                .iter()
-                .any(|g| g.phase != PlaybackPhase::Observing)
-            {
+            if !self.0.iter().any(|g| g.phase != PlaybackPhase::Observing) {
                 break;
             }
             let name = names.name(pid);
@@ -82,21 +69,26 @@ impl MuteRecovery {
                 pid: Some(pid),
                 name,
             };
-            self.background
-                .0
+            self.0
                 .retain_mut(|game| game.advance_focus(foreground, false));
         }
     }
-}
-
-impl BackgroundMutes {
     fn index(&self, name: &str, pid: u32) -> Option<usize> {
-        self.0.iter().position(|g| g.pid == pid && g.name == name)
+        self.0
+            .iter()
+            .position(|g| g.owner.pid == pid && &*g.owner.name == name)
     }
 
     pub(super) fn find_game(&mut self, name: &str, pid: u32) -> Option<&mut GamePlayback> {
         let i = self.index(name, pid)?;
         Some(&mut self.0[i])
+    }
+
+    pub(super) fn owner(&self, name: &str, pid: u32) -> Rc<SessionOwner> {
+        self.index(name, pid).map_or_else(
+            || SessionOwner::open(name, pid),
+            |i| self.0[i].owner.share(),
+        )
     }
 
     pub(super) fn track_game(&mut self, name: &str, pid: u32) -> &mut GamePlayback {
@@ -108,7 +100,7 @@ impl BackgroundMutes {
 
     pub(super) fn retain_registrations(&mut self, targets: &[TargetProcess]) {
         self.0.retain_mut(|game| {
-            let rules = targets.session_targets(&game.name, game.pid);
+            let rules = targets.session_targets(&game.owner.name, game.owner.pid);
             rules != [None, None]
                 && (rules.into_iter().flatten().any(|i| targets[i].enabled)
                     || game.keep_independent_streams())
@@ -135,21 +127,25 @@ impl BackgroundMutes {
     }
 
     pub(super) fn take_where(&mut self, release: impl Fn(&str, u32) -> bool) -> Self {
-        Self(self.0.extract_if(.., |g| release(&g.name, g.pid)).collect())
+        Self(
+            self.0
+                .extract_if(.., |g| release(&g.owner.name, g.owner.pid))
+                .collect(),
+        )
     }
 
     pub(super) fn pending(&self) -> impl Iterator<Item = (&str, u32)> {
         self.0
             .iter()
             .filter(|g| g.phase.awaits_restore())
-            .map(|g| (g.name.as_str(), g.pid))
+            .map(|g| (g.owner.name.as_ref(), g.owner.pid))
     }
 
     pub(super) fn armed(&self) -> bool {
         self.pending().next().is_some()
     }
 
-    pub(super) fn process_name(&self, pid: u32) -> Option<&str> {
+    pub(super) fn process_name(&self, pid: u32) -> Option<&Rc<str>> {
         self.0.iter().find_map(|g| g.process_name(pid))
     }
 
@@ -157,20 +153,20 @@ impl BackgroundMutes {
         &mut self,
         planner: &MutePlanner<'_>,
         lost_output: impl Fn(&str, u64) -> bool,
-        retry: &mut Vec<(String, Option<u32>)>,
+        retry: &mut Vec<(Rc<str>, Option<u32>)>,
     ) {
         for ended in self
             .0
             .extract_if(.., |game| !game.begin_scan(planner, &lost_output))
         {
             if ended.restore_failed {
-                retry.push((ended.name, None));
+                retry.push((ended.owner.name.clone(), None));
             }
         }
     }
 
     pub(super) fn defer_failed_unmute(&mut self, session: &OwnedSession) -> bool {
-        if let Some(game) = self.find_game(&session.name, session.record.control.pid)
+        if let Some(game) = self.find_game(&session.owner.name, session.record.control.pid)
             && game.phase.awaits_restore()
         {
             game.restore_failed = true;
@@ -182,9 +178,9 @@ impl BackgroundMutes {
     pub(super) fn record_mute_state(&mut self, session: &OwnedSession, muted: bool) {
         let pid = session.record.control.pid;
         let game = if muted {
-            Some(self.track_game(&session.name, pid))
+            Some(self.track_game(&session.owner.name, pid))
         } else {
-            self.find_game(&session.name, pid)
+            self.find_game(&session.owner.name, pid)
         };
         if let Some(game) = game {
             game.record_mute_state(session, muted);
@@ -199,20 +195,15 @@ impl BackgroundMutes {
 
     pub(super) fn finish_scan(
         &mut self,
-        planner: &MutePlanner<'_>,
         final_inventory: bool,
-        retry: &mut Vec<(String, Option<u32>)>,
+        retry: &mut Vec<(Rc<str>, Option<u32>)>,
         mut matches_name: impl FnMut(u32, &str) -> Option<bool>,
-        restore: &mut RestoreStream<'_>,
+        restore: &mut Restore<'_>,
     ) -> Option<RestoreBlock> {
         let mut failure = None;
         self.0.retain_mut(|game| {
-            let mut unreadable = false;
-            let result = game.finish_scan(planner, &mut |name, output, control, known, reading| {
-                let result = restore(name, output, control, known, reading);
-                unreadable |= result == PlaybackRestore::Unavailable;
-                result
-            });
+            restore.unreadable = false;
+            let result = game.finish_scan(restore);
             let keep = match result {
                 Ok(keep) => keep,
                 Err(detail) => {
@@ -220,14 +211,14 @@ impl BackgroundMutes {
                     return true;
                 }
             };
-            if keep && final_inventory && !unreadable && game.restore_failed {
-                let running = game.process.as_ref().map_or_else(
-                    || matches_name(game.pid, &game.name) == Some(true),
+            if keep && final_inventory && !restore.unreadable && game.restore_failed {
+                let running = game.owner.lifetime.as_ref().map_or_else(
+                    || matches_name(game.owner.pid, &game.owner.name) == Some(true),
                     |p| p.is_running(),
                 );
-                retry.push((game.name.clone(), running.then_some(game.pid)));
+                retry.push((game.owner.name.clone(), running.then_some(game.owner.pid)));
             }
-            keep && (!final_inventory || unreadable)
+            keep && (!final_inventory || restore.unreadable)
         });
         failure
     }

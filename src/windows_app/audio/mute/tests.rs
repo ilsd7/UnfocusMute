@@ -5,6 +5,7 @@ use crate::windows_app::audio::test_session::{
     NamedSession, Outputs, disconnectable_session, session as audio_session,
 };
 
+use Mode::*;
 use SessionVisit::ScannedOutput as Scanned;
 
 fn unreadable(detail: &'static str) -> SessionVisit<'static> {
@@ -17,6 +18,14 @@ fn sessions<const N: usize>(specs: [(&'static str, bool); N]) -> [NamedSession; 
 
 fn playback_case<const N: usize>(specs: [(&'static str, bool); N]) -> (Monitor, [NamedSession; N]) {
     (Monitor::new(false), sessions(specs))
+}
+
+// 처음에 A만 재생 중이고 나머지는 음소거돼 있는 출력 전환 시나리오
+fn switching<const N: usize>(
+    muted: [&'static str; N],
+) -> (Monitor, NamedSession, [NamedSession; N]) {
+    let (app, [a]) = playback_case([("A", false)]);
+    (app, a, muted.map(|id| audio_session(id, true)))
 }
 
 fn two_audible_sources<const N: usize>(
@@ -36,7 +45,7 @@ fn muted_recovery<const N: usize>(instances: [&'static str; N]) -> (Monitor, [Na
 
 #[track_caller]
 fn observe_muted_speakers(app: &mut Monitor, game: &NamedSession) {
-    app.at_output(Mode::Background, "speakers", &[game]);
+    app.at_output(Background, "speakers", &[game]);
     assert!(game.muted());
 }
 
@@ -62,6 +71,10 @@ impl Monitor {
             config,
             live: LiveMutes::default(),
         }
+    }
+
+    fn restart_recovery(&mut self) {
+        self.recovery = MuteRecovery::new(&self.config);
     }
 
     fn use_game_pid(&mut self, pid: Option<u32>) {
@@ -128,7 +141,7 @@ impl Monitor {
         game: &NamedSession,
         manual: &NamedSession,
     ) {
-        for (inactive, mode) in [(true, Mode::Background), (false, Mode::Foreground)] {
+        for (inactive, mode) in [(true, Background), (false, Foreground)] {
             manual.state.inactive.set(inactive);
             self.outputs(mode, rows);
             assert_eq!(game.muted(), inactive);
@@ -146,7 +159,7 @@ impl Monitor {
     }
 
     fn foreground_on(&mut self, active: &[&str], rows: &[(&str, &NamedSession)]) -> Option<String> {
-        self.on_outputs(Mode::Foreground, active, rows)
+        self.on_outputs(Foreground, active, rows)
     }
 
     fn at_output(&mut self, mode: Mode, id: &str, sessions: &[&NamedSession]) -> Option<String> {
@@ -157,7 +170,7 @@ impl Monitor {
         self.scan_source(mode, Outputs::at(id, sessions).with_devices(&[id]))
     }
 
-    fn scan(&mut self, sessions: &[&NamedSession], mode: Mode) -> Option<String> {
+    fn scan(&mut self, mode: Mode, sessions: &[&NamedSession]) -> Option<String> {
         self.at_output(mode, "test", sessions)
     }
 
@@ -182,19 +195,17 @@ impl Monitor {
 
     fn scan_source(&mut self, mode: Mode, source: Outputs<'_>) -> Option<String> {
         self.recovery.sync_registrations(&self.config.targets);
-        let enabled = TargetRules::new(&self.config.targets);
-        let targets = if matches!(mode, Mode::Paused | Mode::Exit) {
-            Default::default()
-        } else {
-            &enabled
+        let targets = match mode {
+            Paused | Exit => TargetRules::default(),
+            _ => TargetRules::new(&self.config.targets),
         };
         let (foreground, name) = match mode {
-            Mode::Foreground => (Some(std::process::id()), Some("game.exe")),
-            Mode::Background => (Some(u32::MAX - 50), Some("other-window.exe")),
+            Foreground => (Some(std::process::id()), Some("game.exe")),
+            Background => (Some(u32::MAX - 50), Some("other-window.exe")),
             _ => (None, None),
         };
         let planner = MutePlanner {
-            targets,
+            targets: &targets,
             registrations: &self.config.targets,
             foreground: Foreground {
                 pid: foreground,
@@ -203,13 +214,13 @@ impl Monitor {
         };
         let detail = apply_mute_plan(
             Some(source),
-            ProcessNameResolver::default(),
+            &mut ProcessNameResolver::default(),
             &planner,
             &self.live,
             &mut self.recovery,
-            matches!(mode, Mode::Exit),
+            matches!(mode, Exit),
         );
-        if matches!(mode, Mode::Paused) {
+        if matches!(mode, Paused) {
             self.recovery.finish_pause(&self.live);
         }
         self.recovery.update_markers(&self.live, &mut self.config);

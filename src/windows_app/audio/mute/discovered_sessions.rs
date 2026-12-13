@@ -1,31 +1,146 @@
 use super::super::{
     keep_available,
-    playback::PlaybackRestore,
-    session::{SessionControl, SessionRecord, VolumeReading},
+    playback::PlaybackMode,
+    session::{PROCESS_NAME_UNAVAILABLE, SessionControl, SessionRecord},
 };
-use super::{MutePass, PlaybackMode};
+use super::{MutePass, RecoveryQueue, Scope, sessions_for_pid};
 use std::convert::identity;
-use std::rc::Rc;
+use windows::Win32::Media::Audio::{AudioSessionStateActive, AudioSessionStateExpired};
 
 impl MutePass<'_> {
-    pub(super) fn apply_new(
+    pub(super) fn visit_session(
+        &mut self,
+        output: &str,
+        control: SessionControl,
+        name: Option<&str>,
+        recovery: &RecoveryQueue,
+    ) {
+        let pid = control.pid;
+        let mut previous = sessions_for_pid(self.previous, pid).peekable();
+        let owned_pid = previous.peek().is_some();
+        // 같은 프로세스가 살아 있으면 출력 전환 중 이름을 다시 읽지 못해도 기존 이름을 쓸 수 있음
+        let name = name.or_else(|| previous.find_map(|s| s.process_name_for(pid)));
+        let held_name = if name.is_none() {
+            self.background.process_name(pid).cloned().or_else(|| {
+                matches!(self.scope, Scope::Stopped(..))
+                    .then(|| self.live.known_control(&control))
+                    .flatten()
+                    .map(|s| s.owner.name.clone())
+            })
+        } else {
+            None
+        };
+        let Some(name) = name.or(held_name.as_deref()) else {
+            // 이름을 못 읽어도 이전에 같은 PID로 보관한 세션과 비교할 수 있음
+            if !owned_pid {
+                self.missing_name(output, control, recovery);
+            } else if let Some(record) = self.unpaired(control, None, None, None, true) {
+                self.missing_name(output, record.control, recovery);
+            }
+            return;
+        };
+
+        let target = self.planner.playback_mode(name, pid);
+        let mut state = None;
+        let mut startup = recovery.identify(output, Some(name), &control, &mut self.startup);
+        if let Some(registered) = startup
+            && let Some(game) = self.background.find_game(name, pid)
+        {
+            match game.preserves_mute(output, &control) {
+                Ok(false) => {}
+                Ok(true) => startup = None,
+                Err(reason) => {
+                    startup = None;
+                    if matches!(target, PlaybackMode::Restore | PlaybackMode::Foreground) {
+                        state = control.state().ok();
+                        if state != Some(AudioSessionStateExpired) && control.muted() != Ok(false) {
+                            self.startup.blocked.push((registered.clone(), pid, reason));
+                        }
+                    }
+                }
+            }
+        }
+
+        let mode = if self.live.ending()
+            || (target == PlaybackMode::Foreground && (startup.is_some() || owned_pid))
+        {
+            PlaybackMode::Restore
+        } else {
+            target
+        };
+        let manage = startup.is_some() || mode == PlaybackMode::Background;
+        let mut observed_id = None;
+        if startup.is_some()
+            || target != PlaybackMode::Restore
+            || (self.planner.targets.is_empty() && self.background.pending().any(|(_, p)| p == pid))
+        {
+            state = state.or_else(|| control.state().ok());
+            if state == Some(AudioSessionStateExpired) {
+                return;
+            }
+            if let Some(registered_name) = startup {
+                self.startup
+                    .found
+                    .push((output.into(), registered_name.clone(), control.clone()));
+            }
+            let active = state.map(|state| state == AudioSessionStateActive);
+            let game = if matches!(mode, PlaybackMode::Restore | PlaybackMode::UnknownFocus) {
+                self.background.find_game(name, pid)
+            } else {
+                Some(self.background.track_game(name, pid))
+            };
+            if let Some(game) = game {
+                observed_id = game.observe(&control, output, mode, active);
+            }
+        }
+        if !owned_pid && !manage {
+            return;
+        }
+        let observed_id = observed_id.cloned();
+        if let Some(record) = self.unpaired(control, Some(name), state, observed_id, owned_pid)
+            && manage
+            && !self.seen.contains(record.token)
+        {
+            self.apply_new(name, output, record, startup.map(|_| target));
+        }
+    }
+
+    fn missing_name(&mut self, output: &str, control: SessionControl, recovery: &RecoveryQueue) {
+        let pid = control.pid;
+        let pending = recovery.needs_name(output, &control);
+        let matcher = self.planner.targets;
+        let registered_pid = matcher.has_pid_target(pid);
+        let possible_target = registered_pid || matcher.needs_all_session_process_names();
+        if (possible_target || pending) && !control.expired().unwrap_or(false) {
+            let needs_restore = pending && control.muted().unwrap_or(true);
+            if (needs_restore && !matches!(self.scope, Scope::Stopped(..))) || registered_pid {
+                self.failure
+                    .get_or_insert_with(|| PROCESS_NAME_UNAVAILABLE.to_owned());
+            }
+            if needs_restore {
+                self.startup.unidentified.push((output.into(), control));
+            } else if pending {
+                recovery.identify(output, None, &control, &mut self.startup);
+            }
+        }
+    }
+
+    fn apply_new(
         &mut self,
         name: &str,
         output: &str,
-        control: SessionControl,
-        token: usize,
+        mut record: SessionRecord,
         recovery_mode: Option<PlaybackMode>,
-        instance: Option<Rc<str>>,
     ) {
+        let control = &record.control;
+        let token = record.token;
         let inherited = recovery_mode.is_some();
         let wanted =
             !inherited || (recovery_mode == Some(PlaybackMode::Background) && !self.live.ending());
         let retain = recovery_mode == Some(PlaybackMode::UnknownFocus)
             || (inherited
-                && self
-                    .release_only
-                    .is_some_and(|release| !release(name, control.pid)));
-        if retain && self.live.known_control(&control).is_some() {
+                && matches!(self.scope, Scope::Stopped(_, release) if !release(name, control.pid)));
+        if retain && self.live.known_control(control).is_some() {
             return;
         }
         if matches!(
@@ -36,7 +151,7 @@ impl MutePass<'_> {
             // 복구를 미룬 세션도 다음 장치 전환에서 새 후보로 오인하지 않도록 기억
             self.background
                 .track_game(name, control.pid)
-                .remember_independent(&control, output);
+                .remember_independent(control, output);
         }
         let reading = control.read_volume(identity);
         let reading = if retain {
@@ -59,16 +174,22 @@ impl MutePass<'_> {
         };
 
         // SetMute 도중에 Windows 종료 알림이 올 수 있어 복구할 세션부터 기록
-        let record = SessionRecord::capture(control, Some(token), instance);
-        let session = self.live.remember(name, output, record, volume, None);
-        self.seen.entry(token).or_default();
+        record.instance = record.instance.or_else(|| control.instance_id());
+        let session = self.live.remember(
+            self.background.owner(name, record.control.pid),
+            output.into(),
+            record,
+            volume,
+            None,
+        );
+        self.seen.record(token);
         if observed.is_none() || retain {
             return;
         }
         match self.live.set(&session, wanted, observed) {
             Ok(true) => self.background.record_mute_state(&session, true),
             result => {
-                if wanted && observed == Some(false) && !self.live.contains(token) {
+                if wanted && observed == Some(false) && !self.live.contains(&session) {
                     let control = &session.record.control;
                     self.background
                         .track_game(name, control.pid)
@@ -77,52 +198,6 @@ impl MutePass<'_> {
                 if let Err(error) = result {
                     self.failure.get_or_insert(error);
                 }
-            }
-        }
-    }
-
-    pub(super) fn restore_playback_stream(
-        &mut self,
-        name: &str,
-        output: &str,
-        control: &SessionControl,
-        known: bool,
-        reading: Option<VolumeReading>,
-    ) -> PlaybackRestore {
-        let read = || reading.unwrap_or_else(|| control.read_volume(identity));
-        if self.planner.foreground.name.is_none()
-            && self.planner.playback_mode(name, control.pid) == PlaybackMode::UnknownFocus
-        {
-            return if matches!(read(), Ok((_, false))) {
-                PlaybackRestore::AlreadyAudible
-            } else {
-                PlaybackRestore::Unavailable
-            };
-        }
-        if self.live.known_control(control).is_some() {
-            return PlaybackRestore::Pending;
-        }
-        let token = control.identity_token();
-        if self.seen.contains_key(&token) {
-            return PlaybackRestore::Restored;
-        }
-        let volume = match keep_available(read(), &mut self.failure) {
-            Some((volume, true)) => Some(volume),
-            Some((_, false)) => return PlaybackRestore::AlreadyAudible,
-            None if known => None,
-            None => return PlaybackRestore::Unavailable,
-        };
-        let confirmed = volume.is_some();
-        let record = SessionRecord::capture(control.clone(), Some(token), None);
-        let session = self.live.remember(name, output, record, volume, None);
-        if !confirmed {
-            return PlaybackRestore::Pending;
-        }
-        match self.live.set(&session, false, Some(true)) {
-            Ok(_) => PlaybackRestore::Restored,
-            Err(error) => {
-                self.failure.get_or_insert(error);
-                PlaybackRestore::Pending
             }
         }
     }

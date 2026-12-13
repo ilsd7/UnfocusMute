@@ -66,15 +66,50 @@ pub(crate) struct ProcessList {
     pub(crate) coverage: ListCoverage,
 }
 
-type ProcessNames = std::collections::HashMap<u32, String>;
+// 직접 조회가 실패한 PID만 변환. 스냅샷 한 번에 파일명마다 String을 할당하지 않음
+#[derive(Default)]
+pub(super) struct ProcessNames {
+    entries: Vec<(u32, usize)>,
+    text: Vec<u16>,
+}
+
+impl ProcessNames {
+    fn push(&mut self, pid: u32, name: &[u16]) {
+        self.text.extend_from_slice(name);
+        self.entries.push((pid, self.text.len()));
+    }
+
+    fn resolve(&self, pid: u32) -> Option<String> {
+        self.entries.iter().enumerate().find_map(|(i, &(id, end))| {
+            if pid != id {
+                return None;
+            }
+            let start = if i == 0 { 0 } else { self.entries[i - 1].1 };
+            normalize_supported_process_name_utf16(&self.text[start..end])
+        })
+    }
+}
 
 #[derive(Default)]
 pub struct ProcessNameResolver {
-    names: std::collections::HashMap<u32, Option<String>>,
+    names: Vec<(u32, Option<String>)>,
     snapshot: Option<ProcessNames>,
 }
 
 impl ProcessNameResolver {
+    pub(super) fn append_resolved(self, processes: &mut Vec<ProcessInfo>) {
+        processes.extend(
+            self.names
+                .into_iter()
+                .filter_map(|(pid, name)| Some(ProcessInfo { pid, name: name? })),
+        );
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.names.clear();
+        self.snapshot = None;
+    }
+
     pub fn name(&mut self, pid: u32) -> Option<&str> {
         self.name_with_snapshot_if(pid, || true)
     }
@@ -85,7 +120,9 @@ impl ProcessNameResolver {
         needs_snapshot: impl FnOnce() -> bool,
     ) -> Option<&str> {
         self.name_with(pid, process_image_name, needs_snapshot, || {
-            index_snapshot(|visit| visit_process_snapshot(None, visit)).ok()
+            let mut names = ProcessNames::default();
+            visit_process_snapshot(None, &mut |pid, name| names.push(pid, name)).ok()?;
+            Some(names)
         })
     }
 
@@ -96,24 +133,21 @@ impl ProcessNameResolver {
         needs_snapshot: impl FnOnce() -> bool,
         snapshot: impl FnOnce() -> Option<ProcessNames>,
     ) -> Option<&str> {
-        use std::collections::hash_map::Entry;
-
-        let name = match self.names.entry(pid) {
-            Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(slot) => {
-                let name = match direct(pid) {
-                    Some(name) => Some(name),
-                    // 만료된 세션 때문에 생략한 조회는 캐시에 남기지 않고 같은 PID의 다른 세션에서 재시도
-                    None if self.snapshot.is_none() && !needs_snapshot() => return None,
-                    None => self
-                        .snapshot
-                        .get_or_insert_with(|| snapshot().unwrap_or_default())
-                        .remove(&pid),
-                };
-                slot.insert(name)
-            }
+        let i = match self.names.binary_search_by_key(&pid, |n| n.0) {
+            Ok(i) => return self.names[i].1.as_deref(),
+            Err(i) => i,
         };
-        name.as_deref()
+        let name = match direct(pid) {
+            Some(name) => Some(name),
+            // 만료된 세션 때문에 생략한 조회는 같은 PID의 다른 세션에서 재시도
+            None if self.snapshot.is_none() && !needs_snapshot() => return None,
+            None => self
+                .snapshot
+                .get_or_insert_with(|| snapshot().unwrap_or_default())
+                .resolve(pid),
+        };
+        self.names.insert(i, (pid, name));
+        self.names[i].1.as_deref()
     }
 }
 
@@ -146,7 +180,9 @@ impl ProcessList {
 pub(crate) fn collect_process_snapshot(processes: &mut Vec<ProcessInfo>) -> Result<bool, AppError> {
     processes.reserve(EXPECTED_PROCESS_COUNT);
     visit_process_snapshot(None, &mut |pid, name| {
-        processes.push(ProcessInfo { pid, name })
+        if let Some(name) = normalize_supported_process_name_utf16(name) {
+            processes.push(ProcessInfo { pid, name })
+        }
     })?;
     Ok(true)
 }
@@ -156,19 +192,9 @@ fn sort_dedup_processes(processes: &mut Vec<ProcessInfo>) {
     processes.dedup();
 }
 
-fn index_snapshot<E>(
-    enumerate: impl FnOnce(&mut dyn FnMut(u32, String)) -> Result<(), E>,
-) -> Result<ProcessNames, E> {
-    let mut names = ProcessNames::new();
-    enumerate(&mut |pid, name| {
-        names.entry(pid).or_insert(name);
-    })?;
-    Ok(names)
-}
-
 fn visit_process_snapshot(
     only_pid: Option<u32>,
-    visit: &mut dyn FnMut(u32, String),
+    visit: &mut dyn FnMut(u32, &[u16]),
 ) -> Result<(), AppError> {
     if only_pid == Some(0) {
         return Ok(());
@@ -189,9 +215,9 @@ fn visit_process_snapshot(
         loop {
             let pid = entry.th32ProcessID;
             if pid != 0 && only_pid.is_none_or(|wanted| wanted == pid) {
-                if let Some(name) = normalize_supported_process_name_utf16(&entry.szExeFile) {
-                    visit(pid, name);
-                }
+                let name = &entry.szExeFile;
+                let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                visit(pid, &name[..len]);
                 if only_pid.is_some() {
                     break;
                 }
@@ -239,7 +265,9 @@ fn process_image_name(pid: u32) -> Option<String> {
 
 fn process_name_from_snapshot(target_pid: u32) -> Option<String> {
     let mut name = None;
-    let _ = visit_process_snapshot(Some(target_pid), &mut |_, found| name = Some(found));
+    let _ = visit_process_snapshot(Some(target_pid), &mut |_, found| {
+        name = normalize_supported_process_name_utf16(found)
+    });
     name
 }
 
