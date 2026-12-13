@@ -63,7 +63,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - run: rustup component add rustfmt clippy
+      - run: rustup component add rustfmt clippy rust-src
       - run: rustup target add x86_64-pc-windows-msvc
       - if: ${{ inputs.release_build }}
         run: cargo install cargo-audit --version 0.23.0 --locked

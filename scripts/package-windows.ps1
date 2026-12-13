@@ -121,8 +121,6 @@ function New-PackageZip([System.Collections.IDictionary]$Files, [string]$Destina
 }
 
 function Get-PackageSourceRoots($Metadata) {
-    $Sysroot = rustc --print sysroot
-    if ($LASTEXITCODE -ne 0 -or -not $Sysroot) { throw "Could not locate the Rust sysroot" }
     $RepoRoot
     $Sysroot
     [IO.Path]::GetFullPath($Metadata.build_directory)
@@ -138,6 +136,7 @@ function Build-PackageExecutable {
     param([string]$OutputDir, [string]$Cache, [string[]]$SourceRoots)
     $BuildConfig = "build.build-dir='target'"
     $CacheConfig = $null
+    $PreviousBootstrap = $env:RUSTC_BOOTSTRAP
     try {
         $DefaultCache = Join-Path $RepoRoot 'target'
         if (-not [string]::Equals($Cache.TrimEnd('\'), $DefaultCache, [StringComparison]::OrdinalIgnoreCase)) {
@@ -151,17 +150,31 @@ function Build-PackageExecutable {
         $Flags = @('--remap-path-scope=object') + @(
             foreach ($Root in $SourceRoots) { "--remap-path-prefix=$Root=." }
         )
+        $BuildStd = @()
+        $Codegen = @()
+        if ($Target -ceq 'x86_64-pc-windows-msvc') {
+            $Codegen = @(
+                '--', '-C', 'passes=hotcoldsplit,iroutliner,mergefunc',
+                '-C', 'llvm-args=--apply-ext-tsp-for-size'
+            )
+            # 고정된 Rust 버전의 표준 라이브러리까지 앱과 같은 설정으로 최적화
+            # panic 메시지 생성 코드를 제외하려면 표준 라이브러리도 같은 전략으로 빌드해야 함
+            if (Test-Path -LiteralPath (Join-Path $Sysroot 'lib/rustlib/src/rust/library/Cargo.toml') -PathType Leaf) {
+                $BuildStd = @(
+                    '-Zbuild-std=std,panic_abort', '-Zbuild-std-features=optimize_for_size',
+                    '-Zpanic-immediate-abort', '--config', 'profile.release.panic="immediate-abort"'
+                )
+            } else {
+                Write-Warning 'rust-src is unavailable. The x64 package will use the larger precompiled standard library.'
+            }
+        }
         $PathsConfig = Join-Path $OutputDir 'source-paths.toml'
         $FlagsJson = ConvertTo-Json -InputObject $Flags -Compress
         [IO.File]::WriteAllText($PathsConfig, "[target.$Target]`nrustflags = $FlagsJson`n", $Utf8NoBom)
 
-        # x64 배포본의 EXE 크기를 줄이기 위한 LLVM 패스 조합
-        $Codegen = @()
-        if ($Target -ceq 'x86_64-pc-windows-msvc') {
-            $Codegen = @('--', '-C', 'passes=hotcoldsplit,iroutliner,mergefunc')
-        }
+        if ($BuildStd.Count) { $env:RUSTC_BOOTSTRAP = '1' }
         cargo rustc --bin unfocusmute --release --target $Target --locked `
-            --config $BuildConfig --config $PathsConfig --target-dir $OutputDir @Codegen
+            --config $BuildConfig --config $PathsConfig --target-dir $OutputDir @BuildStd @Codegen
         if ($LASTEXITCODE -ne 0) {
             throw "cargo rustc failed with exit code $LASTEXITCODE"
         }
@@ -174,6 +187,7 @@ function Build-PackageExecutable {
         }
     }
     finally {
+        $env:RUSTC_BOOTSTRAP = $PreviousBootstrap
         if ($CacheConfig) {
             [IO.File]::Delete($CacheConfig)
         }
@@ -229,6 +243,8 @@ try {
 
     New-Item -ItemType Directory -Force -Path $Dist | Out-Null
     $Stage = New-Item -ItemType Directory -Path (Join-Path $Dist ".package-$([Guid]::NewGuid().ToString('N'))")
+    $Sysroot = rustc --print sysroot
+    if ($LASTEXITCODE -ne 0 -or -not $Sysroot) { throw "Could not locate the Rust sysroot" }
     $SourceRoots = Get-PackageSourceRoots $Metadata | Sort-Object -Unique | Sort-Object Length
     Build-PackageExecutable $Stage.FullName ([IO.Path]::GetFullPath($Metadata.build_directory)) $SourceRoots
     $TempZip = Join-Path $Stage.FullName $ZipFileName

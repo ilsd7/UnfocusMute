@@ -1,6 +1,8 @@
 [target.'cfg(all(windows, target_env = "msvc"))']
 # UCRT는 Windows 기본 DLL 사용
 rustflags = [
+    # 오류에는 작업 이름과 HRESULT만 표시하므로 COM 오류 설명 객체를 보관하지 않음
+    "--cfg", "windows_slim_errors",
     "-C", "target-feature=+crt-static",
     "-C", "link-arg=/NODEFAULTLIB:libucrt.lib",
     "-C", "link-arg=ucrt.lib",
