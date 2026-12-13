@@ -1,8 +1,6 @@
 use super::super::config_sync::sync_startup_setting;
 use super::super::state::{IssueState, StatusIssue};
-use super::{
-    ConfigReload, ConfigSaveIntent, ConfigStore, LaunchOrigin, StartupSetting, write_mode,
-};
+use super::{ConfigReload, ConfigSaveIntent, ConfigStore, LaunchOrigin, StartupSetting};
 use crate::config::{
     AppConfig, ConfigFileStamp, ConfigSourceStamp, ConfigWriteMode, WindowPosition, WindowSize,
 };
@@ -24,7 +22,7 @@ fn auto_start_follows_only_committed_settings() {
     let mut store = ConfigStore::new(&draft, LaunchOrigin::WaitingForReadableFile);
     let dir = TestDir::new();
     let read = |store: &mut ConfigStore| match store.read_if_changed(&dir.config(), true).unwrap() {
-        Some(ConfigReload::Read(Some(config))) => config,
+        ConfigReload::Read(Some(config)) => config,
         _ => panic!("expected readable settings"),
     };
     let mut issues = IssueState::default();
@@ -60,7 +58,7 @@ fn auto_start_follows_only_committed_settings() {
     store.pending = Some(ConfigSaveIntent::Settings);
     dir.write_config(br#"{"launch_on_startup":true}"#);
     let disk = read(&mut store);
-    assert_eq!(store.merge_loaded_for_save(&draft, disk), None);
+    assert_eq!(store.merge_loaded_for_save(&draft, disk, None), None);
     let minimized = Some(StartupSetting::Minimized);
     assert!(sync(&mut store, None, minimized));
     assert!(sync(&mut store, None, None));
@@ -92,7 +90,7 @@ fn first_read_during_a_save_preserves_final_registration_order_and_local_edits()
     assert!(store.awaiting_mute_records(&preview.targets));
     assert!(!store.awaiting_mute_records(&[crate::fixtures::target("local.exe")]));
     let merged = store
-        .merge_loaded_for_save(&local, final_disk.clone())
+        .merge_loaded_for_save(&local, final_disk.clone(), None)
         .unwrap();
     let order: Vec<_> = merged
         .target_display_order()
@@ -110,7 +108,7 @@ fn first_read_reports_even_equal_settings_and_confirms_a_missing_file() {
     let config = config(&["game.exe"]);
     let mut store = ConfigStore::new(&config, LaunchOrigin::WaitingForReadableFile);
     let disk = AppConfig::from_file_bytes(br#"{"targets":[{"name":"game.exe"}]}"#).unwrap();
-    let mut loaded = store.merge_loaded_for_save(&config, disk).unwrap();
+    let mut loaded = store.merge_loaded_for_save(&config, disk, None).unwrap();
     assert_eq!(config, loaded);
     assert!(std::rc::Rc::ptr_eq(
         &store.persisted.targets,
@@ -122,7 +120,10 @@ fn first_read_reports_even_equal_settings_and_confirms_a_missing_file() {
         matches!(store.decode_snapshot(None), ConfigReload::Read(Some(c)) if c == AppConfig::default())
     );
     store.awaiting_initial_load = false;
-    assert_eq!(store.merge_loaded_for_save(&config, config.clone()), None);
+    assert_eq!(
+        store.merge_loaded_for_save(&config, config.clone(), None),
+        None
+    );
     assert!(matches!(
         store.decode_snapshot(None),
         ConfigReload::Read(None)
@@ -142,7 +143,7 @@ fn first_run_keeps_confirmed_defaults_when_an_editor_creates_the_file() {
 
     let mut store = ConfigStore::new(&chosen, LaunchOrigin::UnsavedSetup);
     assert!(store.awaiting_initial_load);
-    let disk = store.merge_loaded_for_save(&chosen, disk).unwrap();
+    let disk = store.merge_loaded_for_save(&chosen, disk, None).unwrap();
     assert_eq!(disk.language, chosen.language);
     assert_eq!(disk.start_minimized, chosen.start_minimized);
     assert!(disk.contains_normalized_target(("external.exe", None)));
@@ -162,7 +163,7 @@ fn pending_user_edits_rebase_on_each_new_disk_snapshot() {
         let mut disk = base.clone();
         disk.polling_interval_ms = interval;
         disk.add_target("other.exe");
-        store.accept_loaded(&local, &mut disk);
+        store.accept_loaded(&local, &mut disk, None);
         assert!(store.persisted().targets[0].enabled);
         assert!(store.persisted().targets[0].note.is_none());
         assert_eq!(disk.targets[0].note.as_deref(), Some("my note"));
@@ -172,7 +173,7 @@ fn pending_user_edits_rebase_on_each_new_disk_snapshot() {
         local = disk;
     }
     let mut removed = AppConfig::default();
-    store.accept_loaded(&local, &mut removed);
+    store.accept_loaded(&local, &mut removed, None);
     assert!(!removed.contains_normalized_target(("game.exe", None)));
 }
 
@@ -186,7 +187,7 @@ fn initial_placement_fills_missing_settings_and_yields_to_external_geometry() {
     store.observe_window_placement(&mut local, centered, normal);
 
     let mut disk = initial;
-    store.accept_loaded(&local, &mut disk);
+    store.accept_loaded(&local, &mut disk, None);
     assert_eq!(disk.window_position, Some(centered));
     assert_eq!(disk.window_size, Some(normal));
     assert!(store.window_placement_dirty(&disk));
@@ -197,7 +198,7 @@ fn initial_placement_fills_missing_settings_and_yields_to_external_geometry() {
     let mut disk = store.persisted().clone();
     disk.window_position = Some(specified);
     disk.window_size = Some(larger);
-    store.accept_loaded(&local, &mut disk);
+    store.accept_loaded(&local, &mut disk, None);
     store.observe_window_placement(&mut disk, centered, normal);
     assert_eq!(disk.window_position, Some(specified));
     assert_eq!(disk.window_size, Some(larger));
@@ -230,13 +231,21 @@ fn user_moves_and_resizes_preserve_independent_disk_changes() {
                 store.observe_window_placement(&mut local, original, larger);
                 disk.window_position = Some(moved);
             }
-            store.accept_loaded(&local, &mut disk);
+            store.accept_loaded(&local, &mut disk, None);
             assert_eq!(disk.window_position, Some(moved));
             assert_eq!(disk.window_size, Some(larger));
             assert_eq!(disk.language, crate::i18n::Language::Ko);
             assert!(store.window_placement_dirty(&disk));
         }
     }
+}
+
+fn saved_store(config: &AppConfig) -> ConfigStore {
+    let stamp = ConfigFileStamp::for_test(&serde_json::to_vec(config).unwrap());
+    ConfigStore::new(
+        config,
+        LaunchOrigin::Confirmed(ConfigSourceStamp::Present(stamp)),
+    )
 }
 
 #[test]
@@ -249,20 +258,24 @@ fn write_mode_matches_the_pending_change_contract() {
 
     use ConfigSaveIntent::{RuntimeMuteState, Settings};
     use ConfigWriteMode::{Full, MuteMarkersOnly};
-    let mode =
-        |intent, valid_on_disk, config| write_mode(intent, valid_on_disk, &persisted, config);
+    let mut store = saved_store(&persisted);
     assert_eq!(
-        mode(RuntimeMuteState, true, &runtime_update),
-        MuteMarkersOnly
+        store.save_mode(&runtime_update, RuntimeMuteState),
+        Ok(MuteMarkersOnly)
     );
-    assert_eq!(mode(Settings, true, &runtime_update), Full);
-    assert_eq!(mode(RuntimeMuteState, true, &settings_update), Full);
-    assert_eq!(mode(RuntimeMuteState, false, &runtime_update), Full);
+    assert_eq!(store.save_mode(&runtime_update, Settings), Ok(Full));
+    assert_eq!(
+        store.save_mode(&settings_update, RuntimeMuteState),
+        Ok(Full)
+    );
+    store.stamp = ConfigSourceStamp::Missing;
+    assert_eq!(store.save_mode(&runtime_update, RuntimeMuteState), Ok(Full));
 }
 
 #[test]
 fn changes_to_registration_details_require_durable_storage() {
     let base = config(&["game.exe"]);
+    let store = saved_store(&base);
     let edits: [fn(&mut crate::config::TargetProcess); 5] = [
         |target| target.name = "other.exe".into(),
         |target| target.pid = Some(42),
@@ -275,8 +288,8 @@ fn changes_to_registration_details_require_durable_storage() {
         local.targets_mut()[0].managed_muted = true;
         edit(&mut local.targets_mut()[0]);
         assert_eq!(
-            write_mode(ConfigSaveIntent::RuntimeMuteState, true, &base, &local),
-            ConfigWriteMode::Full
+            store.save_mode(&local, ConfigSaveIntent::RuntimeMuteState),
+            Ok(ConfigWriteMode::Full)
         );
     }
 }
@@ -285,25 +298,25 @@ fn changes_to_registration_details_require_durable_storage() {
 fn committed_mute_markers_preserve_registration_details_and_skip_the_same_file() {
     let mut base = config(&["game.exe"]);
     base.set_target_note_at(0, "game note");
-    let mut store = confirmed_store(&base);
-    let stamp = crate::config::ConfigFileStamp::for_test();
+    let mut store = saved_store(&base);
     for muted in [true, false] {
         let mut local = base.clone();
         local.targets_mut()[0].managed_muted = muted;
         let intent = ConfigSaveIntent::RuntimeMuteState;
         store.pending = Some(intent);
         assert_eq!(
-            write_mode(intent, true, store.persisted(), &local),
-            ConfigWriteMode::MuteMarkersOnly
+            store.save_mode(&local, intent),
+            Ok(ConfigWriteMode::MuteMarkersOnly)
         );
-        store.record_saved(&local, ConfigSourceStamp::Present(stamp));
+        let stamp = ConfigFileStamp::for_test(&serde_json::to_vec(&local).unwrap());
+        store.record_saved(&local, ConfigSourceStamp::Present(stamp.clone()));
         assert!(!store.reload_needed(Some(stamp)));
         assert_eq!(store.persisted(), &local);
     }
     let mut edited = base.clone();
     edited.set_target_note_at(0, "edited externally");
     assert_eq!(
-        store.merge_loaded_for_save(&base, edited.clone()),
+        store.merge_loaded_for_save(&base, edited.clone(), None),
         Some(edited)
     );
 }
@@ -311,14 +324,13 @@ fn committed_mute_markers_preserve_registration_details_and_skip_the_same_file()
 #[test]
 fn startup_skips_only_the_same_existing_file_after_a_confirmed_read() {
     let config = AppConfig::default();
-    let stamp = ConfigFileStamp::for_test();
+    let stamp = ConfigFileStamp::for_test(b"{}");
     let store = ConfigStore::new(
         &config,
-        LaunchOrigin::Confirmed(ConfigSourceStamp::Present(stamp)),
+        LaunchOrigin::Confirmed(ConfigSourceStamp::Present(stamp.clone())),
     );
-    assert!(!store.reload_needed(Some(stamp)));
-    let mut changed = stamp;
-    changed.len += 1;
+    assert!(!store.reload_needed(Some(stamp.clone())));
+    let changed = ConfigFileStamp::for_test(b"{ }");
     assert!(store.reload_needed(Some(changed)));
     assert!(store.reload_needed(None));
 
@@ -328,7 +340,7 @@ fn startup_skips_only_the_same_existing_file_after_a_confirmed_read() {
         LaunchOrigin::WaitingForReadableFile,
     ] {
         let store = ConfigStore::new(&config, origin);
-        assert!(store.reload_needed(Some(stamp)));
+        assert!(store.reload_needed(Some(stamp.clone())));
         assert!(store.reload_needed(None));
     }
 }
@@ -344,7 +356,7 @@ fn rejected_contents_reuse_their_diagnostic_and_preserve_write_protection() {
         (oversized.as_slice(), ErrorKind::FileTooLarge),
         (br#"{"version":9999}"#, ErrorKind::Unsupported),
     ] {
-        let file = || Some(bytes.to_vec());
+        let file = || Some(ConfigFileStamp::for_test(bytes));
         let ConfigReload::Failed(error) = store.decode_snapshot(file()) else {
             panic!("expected rejected settings");
         };
@@ -352,15 +364,20 @@ fn rejected_contents_reuse_their_diagnostic_and_preserve_write_protection() {
         assert!(matches!(store.decode_snapshot(file()),
             ConfigReload::Failed(cached) if Rc::ptr_eq(&cached, &error)));
 
+        let mode = store.save_mode(&AppConfig::default(), ConfigSaveIntent::Settings);
         if kind == ErrorKind::InvalidData {
-            assert_eq!(store.backup_bytes_for_save().unwrap(), Some(bytes));
+            assert_eq!(mode.unwrap(), ConfigWriteMode::Repair);
+            let ConfigSourceStamp::Present(ref stamp) = store.stamp else {
+                panic!()
+            };
+            assert_eq!(stamp.bytes(), Some(bytes));
         } else {
-            assert_eq!(store.backup_bytes_for_save().unwrap_err().kind(), kind);
+            assert_eq!(mode.unwrap_err(), StatusIssue::config_read_failure(&error));
         }
     }
     assert!(matches!(
-        store.decode_snapshot(Some(b"{}".to_vec())),
+        store.decode_snapshot(Some(ConfigFileStamp::for_test(b"{}"))),
         ConfigReload::Read(Some(_))
     ));
-    assert_eq!(store.backup_bytes_for_save().unwrap(), None);
+    assert!(store.rejected.is_none());
 }

@@ -33,7 +33,7 @@ impl AppConfigLoad {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ConfigSourceStamp {
     #[default]
     Unknown,
@@ -50,6 +50,8 @@ impl From<Option<ConfigFileStamp>> for ConfigSourceStamp {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ConfigWriteMode {
     Full,
+    // 파싱에 실패한 파일은 교체 직전에 대조한 원본을 별도 보관
+    Repair,
     // 음소거 기록만 바뀌어도 파일 전체를 교체하되, 설정 정규화와 강제 디스크 동기화는 생략
     MuteMarkersOnly,
 }
@@ -68,18 +70,13 @@ impl AppConfig {
     }
 
     pub(crate) fn save_first_run(&self) -> io::Result<ConfigSourceStamp> {
-        self.save_to_path_guarded(
-            cached_config_file_path()?,
-            None,
-            None,
-            ConfigWriteMode::Full,
-        )?
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "config file changed before startup settings could be saved",
-            )
-        })
+        self.save_to_path_guarded(cached_config_file_path()?, None, ConfigWriteMode::Full)?
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "config file changed before startup settings could be saved",
+                )
+            })
     }
 
     /// 그사이 파일이 바뀌면 None, 저장에 성공하면 다음 변경 확인에 사용할 정보를 반환
@@ -87,25 +84,34 @@ impl AppConfig {
         &self,
         path: &Path,
         expected: Option<ConfigFileStamp>,
-        invalid_bytes: Option<&[u8]>,
         mode: ConfigWriteMode,
     ) -> io::Result<Option<ConfigSourceStamp>> {
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent()
+            && !parent.is_dir()
+        {
             fs::create_dir_all(parent).map_err(save_error("create settings folder"))?;
         }
 
         let serialized = serialize_config(self, mode)?;
         let temp = write_pending_config(path, &serialized.bytes, mode)
             .map_err(save_error("write temporary settings"))?;
-        if try_config_file_stamp(path).map_err(save_error("recheck settings before saving"))?
-            != expected
+        if !snapshot_matches(path, expected.as_ref())
+            .map_err(save_error("recheck settings before saving"))?
         {
             return Ok(None);
         }
-        let backup = invalid_bytes
-            .map(|bytes| backup_invalid_config_bytes(path, bytes))
-            .transpose()
-            .map_err(save_error("back up invalid settings"))?;
+        let backup = if mode == ConfigWriteMode::Repair {
+            let original = expected
+                .as_ref()
+                .and_then(ConfigFileStamp::bytes)
+                .ok_or(io::ErrorKind::InvalidData)?;
+            Some(
+                backup_invalid_config_bytes(path, original)
+                    .map_err(save_error("back up invalid settings"))?,
+            )
+        } else {
+            None
+        };
         // 쓰기 핸들이 닫힌 임시 파일의 시간과 직접 쓴 바이트만 저장본의 기준으로 사용
         let modified = if serialized.can_reuse_snapshot {
             fs::metadata(temp.path())
@@ -123,26 +129,28 @@ impl AppConfig {
             artifact.keep();
         }
         let written_stamp = modified.map_or(ConfigSourceStamp::Unknown, |time| {
-            ConfigSourceStamp::Present(ConfigFileStamp::from_bytes(time, &serialized.bytes))
+            ConfigSourceStamp::Present(ConfigFileStamp::from_bytes(time, serialized.bytes))
         });
         Ok(Some(written_stamp))
     }
 }
 
-pub(crate) fn read_config_snapshot(path: &Path) -> io::Result<Option<(ConfigFileStamp, Vec<u8>)>> {
+pub(crate) fn read_config_snapshot(path: &Path) -> io::Result<Option<ConfigFileStamp>> {
     let Some(file) = open_if_present(path)? else {
         return Ok(None);
     };
     let (metadata, bytes) = read_config_file(file)?;
-    let stamp = ConfigFileStamp::from_bytes(metadata.modified()?, &bytes);
-    Ok(Some((stamp, bytes)))
+    Ok(Some(ConfigFileStamp::from_bytes(
+        metadata.modified()?,
+        bytes,
+    )))
 }
 
 fn load_at_startup_from_path(path: &Path) -> io::Result<Option<AppConfigLoad>> {
     for _ in 0..3 {
-        let (stamp, bytes) = read_config_snapshot(path)?.unzip();
-        let load = bytes.as_deref().map(AppConfig::from_file_bytes).transpose();
-        if !snapshot_matches(path, stamp.zip(bytes.as_deref()))? {
+        let stamp = read_config_snapshot(path)?;
+        let load = stamp.as_ref().map(ConfigFileStamp::decode).transpose();
+        if !snapshot_matches(path, stamp.as_ref())? {
             continue;
         }
         let (config, recovered_error, source_stamp) = match load {
@@ -150,12 +158,8 @@ fn load_at_startup_from_path(path: &Path) -> io::Result<Option<AppConfigLoad>> {
             Ok(Some(config)) => (config, None, stamp.into()),
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 let config = AppConfig::default();
-                let Some(written) = config.save_to_path_guarded(
-                    path,
-                    stamp,
-                    bytes.as_deref(),
-                    ConfigWriteMode::Full,
-                )?
+                let Some(written) =
+                    config.save_to_path_guarded(path, stamp, ConfigWriteMode::Repair)?
                 else {
                     continue;
                 };
@@ -183,7 +187,7 @@ fn load_existing_from_path(path: &Path) -> io::Result<AppConfig> {
 fn read_config_file(file: fs::File) -> io::Result<(fs::Metadata, Vec<u8>)> {
     let metadata = file.metadata()?;
     checked_file_len(metadata.len())?;
-    let bytes = read_bounded(file, None)?;
+    let bytes = read_bounded(file, metadata.len(), false)?;
     checked_file_len(bytes.len() as u64)?;
     Ok((metadata, bytes))
 }

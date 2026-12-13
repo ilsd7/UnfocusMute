@@ -27,7 +27,7 @@ impl ConfigStampCache {
     pub(crate) fn current(&mut self, path: &Path) -> Option<ConfigFileStamp> {
         if let Some(notification) = &self.change_notification {
             match unsafe { WaitForSingleObject(notification.0, 0) } {
-                WAIT_TIMEOUT => return self.stamp,
+                WAIT_TIMEOUT => return self.stamp.clone(),
                 WAIT_OBJECT_0 if unsafe { FindNextChangeNotification(notification.0) }.is_ok() => {}
                 _ => self.change_notification = None,
             }
@@ -51,6 +51,6 @@ impl ConfigStampCache {
             self.change_notification = None;
             None
         });
-        self.stamp
+        self.stamp.clone()
     }
 }

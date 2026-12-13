@@ -173,8 +173,8 @@ fn malformed_existing_load_can_be_recovered_by_guarded_save() {
     let broken = "{not valid json";
     let dir = TestDir::containing(broken);
 
-    let (stamp, original) = dir.invalid_snapshot();
-    assert!(dir.repair_snapshot(stamp, &original).is_some());
+    let stamp = dir.invalid_snapshot();
+    assert!(dir.repair_snapshot(stamp).is_some());
     dir.assert_recovered(broken);
 }
 

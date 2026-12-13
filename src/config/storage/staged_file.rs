@@ -16,7 +16,7 @@ impl PendingFile {
         // 나중에 선언한 변수부터 정리되므로 쓰기에 실패해도 파일을 지우기 전에 핸들이 닫힘
         let mut file = file;
         file.write_all(bytes)?;
-        if mode == ConfigWriteMode::Full {
+        if mode != ConfigWriteMode::MuteMarkersOnly {
             file.sync_all()?;
         }
         Ok(pending)

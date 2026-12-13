@@ -148,9 +148,10 @@ mod tests {
             theme: crate::config::ThemePreference::Light,
             ..Default::default()
         };
-        let original_stamp = ConfigSourceStamp::Present(crate::config::ConfigFileStamp::for_test());
+        let original_stamp =
+            ConfigSourceStamp::Present(crate::config::ConfigFileStamp::for_test(b"{}"));
         let existing = AppConfigLoad {
-            source_stamp: original_stamp,
+            source_stamp: original_stamp.clone(),
             ..AppConfigLoad::existing(base.clone())
         };
         let launch = LaunchConfig::prepare(

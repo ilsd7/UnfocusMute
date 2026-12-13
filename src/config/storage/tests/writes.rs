@@ -3,10 +3,11 @@ use super::*;
 use crate::config::storage::replace_file::{exchange_file, restore_external_config};
 
 #[test]
-fn config_file_stamp_fingerprints_same_length_content_changes() {
+fn config_snapshot_detects_same_length_content_changes() {
     let dir = TestDir::containing("alpha");
-    let (first, bytes) = dir.snapshot();
-    let matches_original = || snapshot_matches(&dir.config(), Some((first, &bytes))).unwrap();
+    let first = dir.snapshot();
+    assert_eq!(first.bytes(), Some(b"alpha".as_slice()));
+    let matches_original = || snapshot_matches(&dir.config(), Some(&first)).unwrap();
     assert!(matches_original());
     dir.write_config("bravo");
     dir.set_modified(first.modified);
@@ -15,9 +16,9 @@ fn config_file_stamp_fingerprints_same_length_content_changes() {
     assert_eq!(first.len, second.len);
     assert_eq!(first.modified, second.modified);
     assert!(!matches_original());
-    assert!(first.fingerprint.is_some());
-    assert!(second.fingerprint.is_some());
-    assert_ne!(first.fingerprint, second.fingerprint);
+    assert!(first.contents.is_some());
+    assert!(second.contents.is_some());
+    assert_ne!(first.contents, second.contents);
 }
 
 #[cfg(windows)]
@@ -31,13 +32,13 @@ fn config_stamp_cache_refreshes_after_directory_change_notification() {
     let file = fs::File::open(&path).unwrap();
     file.try_lock().unwrap();
     assert!(fs::read(&path).is_err());
-    assert_eq!(cache.current(&path), Some(first));
+    assert_eq!(cache.current(&path), Some(first.clone()));
     drop(file);
     dir.write_config("bravo");
 
     let second = (0..50).find_map(|_| {
         let stamp = cache.current(&path);
-        if stamp != Some(first) {
+        if stamp != Some(first.clone()) {
             stamp
         } else {
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -46,7 +47,7 @@ fn config_stamp_cache_refreshes_after_directory_change_notification() {
     });
 
     assert!(second.is_some());
-    assert_ne!(first.fingerprint, second.unwrap().fingerprint);
+    assert_ne!(first.contents, second.unwrap().contents);
 }
 
 #[test]
@@ -110,16 +111,12 @@ fn failed_conflict_recovery_reports_only_the_backup_file_name() {
 fn guarded_writes_preserve_external_replacements() {
     let broken = b"{not valid json".as_slice();
     let future = future_config();
-    for (mode, original, backup) in [
-        (Full, broken, Some(broken)),
-        (Full, b"{}", None),
-        (MuteMarkersOnly, b"{}", None),
-    ] {
+    for (mode, original) in [(Repair, broken), (Full, b"{}"), (MuteMarkersOnly, b"{}")] {
         let dir = TestDir::containing(original);
         let stamp = dir.stamp();
         dir.write_config(&future);
         let saved = dir
-            .guarded_save(&AppConfig::default(), stamp, backup, mode)
+            .guarded_save(&AppConfig::default(), stamp, mode)
             .unwrap();
         assert!(saved.is_none());
         dir.assert_preserved(&future);
@@ -129,12 +126,12 @@ fn guarded_writes_preserve_external_replacements() {
 #[test]
 fn a_repaired_file_is_not_backed_up_or_overwritten_using_an_old_parse() {
     let dir = TestDir::containing(br#"!"targets":[]}"#);
-    let (stamp, bytes) = dir.invalid_snapshot();
+    let stamp = dir.invalid_snapshot();
     let repaired = br#"{"targets":[]}"#;
     dir.write_config(repaired);
     dir.set_modified(stamp.modified);
     assert_eq!(stamp.len, repaired.len() as u64);
-    assert!(dir.repair_snapshot(stamp, &bytes).is_none());
+    assert!(dir.repair_snapshot(stamp).is_none());
     dir.assert_preserved(repaired);
 }
 
@@ -177,7 +174,7 @@ fn save_writes_sanitized_config_snapshot() {
     };
 
     assert_eq!(
-        dir.guarded_save(&config, None, None, Full).unwrap(),
+        dir.guarded_save(&config, None, Full).unwrap(),
         Some(ConfigSourceStamp::Unknown)
     );
     let saved = load_existing_from_path(&dir.config()).unwrap();
@@ -196,8 +193,7 @@ fn mute_marker_saves_stamp_the_written_bytes_and_preserve_display_order() {
     let path = dir.config();
     let mut config = config(&["game.exe", "other.exe"]);
     config.set_target_note_at(0, "게임");
-    let save =
-        |config: &AppConfig, mode| dir.guarded_save(config, dir.stamp(), None, mode).unwrap();
+    let save = |config: &AppConfig, mode| dir.guarded_save(config, dir.stamp(), mode).unwrap();
     for custom_order in [false, true] {
         if custom_order {
             config.move_target_row(1, 0).unwrap();
@@ -209,7 +205,7 @@ fn mute_marker_saves_stamp_the_written_bytes_and_preserve_display_order() {
         let Some(ConfigSourceStamp::Present(written)) = saved else {
             panic!("expected a stamp for the saved mute markers");
         };
-        assert_eq!(dir.stamp(), Some(written));
+        assert_eq!(dir.stamp(), Some(written.clone()));
         let contents = fs::read_to_string(&path).unwrap();
         assert_eq!(
             contents.as_bytes(),
@@ -223,6 +219,6 @@ fn mute_marker_saves_stamp_the_written_bytes_and_preserve_display_order() {
             (edited.len, edited.modified),
             (written.len, written.modified)
         );
-        assert_ne!(edited.fingerprint, written.fingerprint);
+        assert_ne!(edited.contents, written.contents);
     }
 }

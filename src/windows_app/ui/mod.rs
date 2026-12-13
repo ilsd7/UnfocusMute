@@ -52,7 +52,7 @@ use process_search::ProcessSearch;
 use windows::Win32::Foundation::HWND;
 
 use app_actions::MainWindowAction;
-use config_store::ConfigStore;
+use config_store::{ConfigStore, Reload};
 use constants::*;
 use controls::Controls;
 use issues::{InfoDialogRequest, IssueDialogRequest};

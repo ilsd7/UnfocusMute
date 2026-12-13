@@ -4,8 +4,6 @@
 mod config;
 #[cfg(any(windows, test))]
 mod engine;
-#[cfg(any(windows, test))]
-mod fingerprint;
 #[cfg(test)]
 mod fixtures;
 #[cfg(any(windows, test))]

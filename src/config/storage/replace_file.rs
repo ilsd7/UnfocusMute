@@ -1,4 +1,4 @@
-use super::{ConfigFileStamp, ConfigWriteMode, try_config_file_stamp};
+use super::{ConfigFileStamp, ConfigWriteMode, snapshot_matches};
 use std::path::Path;
 use std::{fs, io};
 #[cfg(windows)]
@@ -39,7 +39,7 @@ pub(super) fn commit_file(
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
     let Some(expected) = expected else {
-        let flags = if mode == ConfigWriteMode::Full {
+        let flags = if mode != ConfigWriteMode::MuteMarkersOnly {
             MOVEFILE_WRITE_THROUGH
         } else {
             Default::default()
@@ -69,11 +69,11 @@ pub(super) fn commit_file(
     };
     let previous = exchange_file(path, temp)?;
     drop(guard);
-    if try_config_file_stamp(&previous).ok().flatten() != Some(expected) {
+    if !snapshot_matches(&previous, Some(&expected)).unwrap_or(false) {
         restore_external_config(path, previous, written)?;
         return Ok(false);
     }
-    if mode == ConfigWriteMode::Full {
+    if mode != ConfigWriteMode::MuteMarkersOnly {
         // ReplaceFile 성공만으로는 디스크 기록까지 끝났다는 보장이 없음
         fs::OpenOptions::new()
             .write(true)
@@ -180,7 +180,7 @@ pub(super) fn commit_file(
     _: &[u8],
     _: ConfigWriteMode,
 ) -> io::Result<bool> {
-    if try_config_file_stamp(path)? != expected {
+    if !snapshot_matches(path, expected.as_ref())? {
         return Ok(false);
     }
     fs::rename(temp, path)?;

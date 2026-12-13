@@ -33,7 +33,8 @@ fn first_release_registrations_can_be_saved_again_after_mute_markers_exceed_the_
         registration.managed_muted = true;
     }
     assert!(serde_json::to_vec(&config).unwrap().len() as u64 > MAX_CONFIG_FILE_BYTES);
-    let save_markers = |config: &AppConfig| dir.guarded_save(config, stamp, None, MuteMarkersOnly);
+    let save_markers =
+        |config: &AppConfig| dir.guarded_save(config, stamp.clone(), MuteMarkersOnly);
     assert_eq!(
         save_markers(&config).unwrap_err().kind(),
         io::ErrorKind::InvalidData

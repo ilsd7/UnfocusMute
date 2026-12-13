@@ -9,7 +9,6 @@ use handoff::{ReleaseVersion, check_existing_window_response, handoff_version, m
 use super::constants::{ID_QUIT, MAIN_WINDOW_CLASS_NAME_PREFIX};
 use super::win32::{dispatch_message, post_command, to_wide};
 use crate::config::cached_config_file_path;
-use crate::fingerprint::fnv1a;
 use crate::windows_app::error::{AppError, Context, Result, last_error};
 use crate::windows_app::process::{self, ProcessLifetime};
 use std::cmp::Ordering;
@@ -351,6 +350,12 @@ fn find_handoff_dialog(class: &[u16]) -> Option<HWND> {
         previous = Some(hwnd);
     }
     None
+}
+
+fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
+    bytes.fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 // 구판과 같은 창과 잠금을 찾으려면 설정 경로를 UTF-16 LE 바이트로 해시해야 함

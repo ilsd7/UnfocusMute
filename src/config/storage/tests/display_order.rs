@@ -72,12 +72,12 @@ fn mute_marker_saves_reload_sparse_display_ranks() {
     let dir = TestDir::containing(
         br#"{"custom_target_order":true,"targets":[{"name":"b.exe"},{"name":"invalid"},{"name":"a.exe"}]}"#,
     );
-    let (stamp, bytes) = dir.snapshot();
-    let mut config = AppConfig::from_file_bytes(&bytes).unwrap();
+    let stamp = dir.snapshot();
+    let mut config = stamp.decode().unwrap();
     assert_eq!(config.targets[0].display_order_key(), 2);
     config.targets_mut()[0].managed_muted = true;
     assert_eq!(
-        dir.guarded_save(&config, Some(stamp), None, MuteMarkersOnly)
+        dir.guarded_save(&config, Some(stamp), MuteMarkersOnly)
             .unwrap(),
         Some(ConfigSourceStamp::Unknown)
     );

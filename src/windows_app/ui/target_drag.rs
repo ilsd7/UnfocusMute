@@ -1,4 +1,5 @@
 use super::AppWindow;
+use super::Reload;
 use super::geometry::lparam_point;
 use super::target_scroll::{last_row_fits, wheel_lines, wheel_steps, wheel_top};
 use super::targets::{focus_clicked_row, set_top_row, target_list_row_at_client_point, top_row};
@@ -172,7 +173,7 @@ impl AppWindow {
             DragInput::Drop(point) => {
                 let destination = if drag.active() {
                     self.update_drag_preview(list, point, None);
-                    self.reload_config_if_changed();
+                    self.reload_config(Reload::IfChanged);
                     self.target_drag.and_then(|current| current.destination)
                 } else {
                     None
@@ -220,7 +221,7 @@ impl AppWindow {
             // 설정을 다시 읽으면 행 순서가 바뀔 수 있어 파일명과 PID를 먼저 보관
             let selected = target.owned_identity();
             let identity = selected.key();
-            self.reload_config_if_changed();
+            self.reload_config(Reload::IfChanged);
             if self.target_list.rows.len() == self.config.targets.len()
                 && !self.runtime.live.ending()
                 && let Some(movement) = self.config.step_target(identity, key == VK_DOWN)
@@ -235,11 +236,8 @@ impl AppWindow {
 
     fn save_target_move(&mut self, movement: crate::config::TargetMove) {
         let list = self.controls.target_list;
-        self.config_store.target_move = Some(movement);
         let top = top_row(list);
-        let saved = self.save_config();
-        let movement = self.config_store.target_move.take().unwrap();
-        if !saved {
+        if !self.save_reorder(&movement) {
             movement.roll_back(&mut self.config, self.config_store.persisted());
         }
         self.refresh_target_list();

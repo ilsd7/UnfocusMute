@@ -1,3 +1,4 @@
+use super::Reload;
 use super::issues::IssueContext;
 use super::runtime_state::MonitorPhase;
 use super::state::StatusIssue;
@@ -35,8 +36,7 @@ impl AppWindow {
         self.runtime.phase = MonitorPhase::Active;
         self.runtime.paused = paused;
         self.last_status = None;
-        let reload = self.config_store.reload_now();
-        self.apply_config_reload(reload);
+        self.reload_config(Reload::Handoff);
         if self.runtime.live.ending() {
             return;
         }
@@ -111,7 +111,7 @@ impl AppWindow {
     }
 
     pub(super) fn save_window_placement(&mut self) {
-        self.reload_config_if_changed();
+        self.reload_config(Reload::IfChanged);
         if self.config_store.can_repair_rejected_file()
             || (!self.issues.config_load_failed()
                 && self.config_store.window_placement_dirty(&self.config))

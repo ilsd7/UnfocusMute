@@ -1,24 +1,28 @@
-use super::AppWindow;
 use super::config_store::{ConfigReload, ConfigSave, ConfigSaveIntent, ConfigStore};
 use super::state::{ConfigFailure, IssueState, StatusIssue};
 use super::theme::resolve_theme;
 use super::timers::TimerUpdate;
-use crate::config::{AppConfig, cached_config_file_path};
+use super::{AppWindow, Reload};
+use crate::config::{AppConfig, TargetMove, cached_config_file_path};
 use crate::windows_app::audio::MuteRecovery;
 use crate::windows_app::startup::{StartupSetting, set_launch_on_startup};
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
-enum SaveOutcome {
-    Saved,
-    Pending,
-    Rejected,
+#[derive(Clone, Copy)]
+enum Change<'a> {
+    Save(ConfigSaveIntent),
+    Edit(&'a dyn Fn(&mut AppConfig) -> bool),
+    Move(&'a TargetMove),
 }
 
-type ConfigEdit<'a> = &'a dyn Fn(&mut AppConfig) -> bool;
-
-fn edited_config(config: &AppConfig, edit: ConfigEdit<'_>) -> Option<AppConfig> {
-    let mut candidate = config.clone();
-    edit(&mut candidate).then_some(candidate)
+impl Change<'_> {
+    fn candidate(self, current: &AppConfig) -> Option<Cow<'_, AppConfig>> {
+        let Self::Edit(edit) = self else {
+            return Some(Cow::Borrowed(current));
+        };
+        let mut next = current.clone();
+        edit(&mut next).then_some(Cow::Owned(next))
+    }
 }
 
 pub(super) fn sync_startup_setting(
@@ -59,27 +63,16 @@ impl AppWindow {
             )
     }
 
-    pub(super) fn reload_config_if_due(&mut self) -> bool {
-        let Some(reload) = self.config_store.reload_if_due() else {
-            return false;
-        };
-        self.apply_config_reload(reload)
-    }
-
-    pub(super) fn reload_config_if_changed(&mut self) {
-        let reload = self.config_store.reload_if_changed();
-        self.apply_config_reload(reload);
-    }
-
-    pub(super) fn apply_config_reload(&mut self, reload: ConfigReload) -> bool {
-        match reload {
-            ConfigReload::Unchanged => false,
+    pub(super) fn reload_config(&mut self, when: Reload) -> bool {
+        match self.config_store.reload(when) {
+            ConfigReload::Unchanged | ConfigReload::Retry => false,
             ConfigReload::Read(config) => {
                 self.clear_issues(StatusIssue::CONFIG_READ_ERRORS);
                 let Some(mut config) = config else {
                     return false;
                 };
-                self.config_store.accept_loaded(&self.config, &mut config);
+                self.config_store
+                    .accept_loaded(&self.config, &mut config, None);
                 self.sync_committed_startup(None);
                 self.apply_external_config(config)
             }
@@ -164,123 +157,111 @@ impl AppWindow {
     }
 
     pub(super) fn save_config(&mut self) -> bool {
-        self.save_config_with_intent(ConfigSaveIntent::Settings)
+        self.save(Change::Save(ConfigSaveIntent::Settings))
+    }
+
+    pub(super) fn save_reorder(&mut self, movement: &TargetMove) -> bool {
+        self.save(Change::Move(movement))
     }
 
     // 메모리에 반영한 편집은 성공으로 처리하고, 파일 쓰기만 실패하면 다음에 다시 저장
     pub(super) fn save_config_edit(&mut self, edit: impl Fn(&mut AppConfig) -> bool) -> bool {
-        !matches!(
-            self.update_config(ConfigSaveIntent::Settings, Some(&edit)),
-            SaveOutcome::Rejected
-        )
+        self.save(Change::Edit(&edit))
     }
 
-    pub(super) fn save_runtime_mute_state(&mut self) -> bool {
-        let intent = if self.runtime.live.ending() {
+    pub(super) fn save_runtime_mute_state(&mut self) {
+        self.save(Change::Save(if self.runtime.live.ending() {
             ConfigSaveIntent::Settings
         } else {
             ConfigSaveIntent::RuntimeMuteState
-        };
-        self.save_config_with_intent(intent)
+        }));
     }
 
     pub(super) fn retry_pending_config_save(&mut self) -> bool {
         self.config_store
             .pending
-            .is_none_or(|intent| self.save_config_with_intent(intent))
+            .is_none_or(|intent| self.save(Change::Save(intent)))
     }
 
-    fn save_config_with_intent(&mut self, intent: ConfigSaveIntent) -> bool {
-        matches!(self.update_config(intent, None), SaveOutcome::Saved)
-    }
-
-    fn update_config(
-        &mut self,
-        intent: ConfigSaveIntent,
-        edit: Option<ConfigEdit<'_>>,
-    ) -> SaveOutcome {
-        let intent = match self.config_store.pending {
-            Some(pending) if pending != ConfigSaveIntent::RuntimeMuteState => pending,
-            _ => intent,
+    fn save(&mut self, change: Change<'_>) -> bool {
+        let intent = match (self.config_store.pending, change) {
+            (Some(pending), _) if pending != ConfigSaveIntent::RuntimeMuteState => pending,
+            (_, Change::Save(intent)) => intent,
+            _ => ConfigSaveIntent::Settings,
         };
         // 편집 후보는 아직 메모리에 반영되지 않았으므로 외부 파일을 읽을 때 병합할 대상에서 제외
-        if edit.is_none() {
+        if !matches!(change, Change::Edit(_)) {
             self.config_store.pending = Some(intent);
         }
-        let outcome = cached_config_file_path()
+        let saved = cached_config_file_path()
             .map_err(|error| StatusIssue::config_read_failure(&error))
-            .and_then(|path| self.persist_config(path, intent, edit))
-            .unwrap_or_else(|failure| {
-                let outcome = self.retain_edit_for_retry(edit);
-                self.record_config_error(failure);
-                outcome
-            });
-        if matches!(outcome, SaveOutcome::Pending) {
-            self.config_store.pending = Some(intent);
-        }
+            .and_then(|path| self.persist_config(path, intent, change));
+        let accepted = saved.unwrap_or_else(|failure| {
+            // 파일을 잠시 쓸 수 없을 때만 편집을 보관하고 용량 초과는 재시도하지 않음
+            let draft = change.candidate(&self.config);
+            let mut retained = false;
+            if let Some(Cow::Owned(next)) = draft
+                && next.fits_settings_file()
+            {
+                self.config = next;
+                self.config_store.pending = Some(intent);
+                retained = true;
+            }
+            self.record_config_error(failure);
+            retained
+        });
         if self.sync_committed_startup(None) {
             self.update_status();
         }
-        outcome
-    }
-
-    fn retain_edit_for_retry(&mut self, edit: Option<ConfigEdit<'_>>) -> SaveOutcome {
-        if let Some(edit) = edit {
-            // 파일을 잠시 쓸 수 없으면 편집을 보관하되, 용량을 넘긴 값까지 재시도하지는 않음
-            let Some(candidate) =
-                edited_config(&self.config, edit).filter(AppConfig::fits_settings_file)
-            else {
-                return SaveOutcome::Rejected;
-            };
-            self.config = candidate;
-        }
-        SaveOutcome::Pending
+        accepted
     }
 
     fn persist_config(
         &mut self,
         path: &Path,
         intent: ConfigSaveIntent,
-        edit: Option<ConfigEdit<'_>>,
-    ) -> Result<SaveOutcome, ConfigFailure> {
+        change: Change<'_>,
+    ) -> Result<bool, ConfigFailure> {
+        let movement = match change {
+            Change::Move(movement) => Some(movement),
+            _ => None,
+        };
         const SAVE_RETRY_LIMIT: usize = 3;
         for _ in 0..SAVE_RETRY_LIMIT {
-            let Some(reload) = self
-                .config_store
-                .read_if_changed(path, self.config_store.awaiting_initial_load)
+            let store = &mut self.config_store;
+            match store
+                .read_if_changed(path, store.awaiting_initial_load)
                 .map_err(|error| StatusIssue::config_read_failure(&error))?
-            else {
-                continue;
-            };
-            if let ConfigReload::Read(Some(on_disk)) = reload
-                && let Some(config) = self
-                    .config_store
-                    .merge_loaded_for_save(&self.config, on_disk)
             {
-                self.apply_external_config(config);
+                ConfigReload::Retry => continue,
+                ConfigReload::Read(Some(disk)) => {
+                    if let Some(config) = store.merge_loaded_for_save(&self.config, disk, movement)
+                    {
+                        self.apply_external_config(config);
+                    }
+                }
+                _ => {}
             }
 
-            let candidate = edit.and_then(|edit| edited_config(&self.config, edit));
-            if edit.is_some() && candidate.is_none() {
-                return Ok(SaveOutcome::Rejected);
-            }
+            let Some(candidate) = change.candidate(&self.config) else {
+                return Ok(false);
+            };
             let ConfigSave::Saved(recovered_error) =
-                self.config_store
-                    .save(path, candidate.as_ref().unwrap_or(&self.config), intent)?
+                self.config_store.save(path, &candidate, intent)?
             else {
                 continue;
             };
-            if let Some(config) = candidate {
+            if let Cow::Owned(config) = candidate {
                 self.config = config;
             }
             if self.confirm_initial_config() && self.runtime.is_running() {
                 self.update_timers(TimerUpdate::SyncAudio);
             }
             if let Some(error) = recovered_error {
-                self.set_issue_with_detail(StatusIssue::ConfigRestored, error.to_string());
+                self.report_issue(StatusIssue::ConfigRestored, Some(error.to_string()));
             }
             self.clear_issues(StatusIssue::CONFIG_ERRORS);
-            return Ok(SaveOutcome::Saved);
+            return Ok(true);
         }
         Err((
             StatusIssue::ConfigSaveFailed,
@@ -303,7 +284,7 @@ mod tests {
 
     fn save_during_external_edit(
         replacement: &[u8],
-    ) -> (TestDir, Result<SaveOutcome, ConfigFailure>, IssueState) {
+    ) -> (TestDir, Result<bool, ConfigFailure>, IssueState) {
         let dir = TestDir::containing(b"{}");
         let mut app = AppWindow::for_test(AppConfig::default(), Some(HWND_MESSAGE));
         app.runtime.live.end_session();
@@ -313,7 +294,7 @@ mod tests {
         let result = app.persist_config(
             &dir.config(),
             ConfigSaveIntent::Settings,
-            Some(&|config| {
+            Change::Edit(&|config| {
                 if attempts.replace(attempts.get() + 1) == 0 {
                     dir.write_config(replacement);
                 }
@@ -329,7 +310,7 @@ mod tests {
     fn saving_reapplies_the_local_edit_to_the_new_external_settings() {
         let (dir, result, issues) =
             save_during_external_edit(br#"{"hide_to_tray_on_close":false}"#);
-        assert!(matches!(result, Ok(SaveOutcome::Saved)));
+        assert!(matches!(result, Ok(true)));
         assert_eq!(issues.visible(), Some(StatusIssue::ConfigRecovered));
         assert!(!issues.contains(StatusIssue::ConfigRestored));
         let saved = AppConfig::from_file_bytes(&dir.read_config()).unwrap();
@@ -340,7 +321,7 @@ mod tests {
     fn saving_backs_up_a_malformed_replacement_and_preserves_an_unsupported_one() {
         let broken = b"{broken";
         let (dir, result, issues) = save_during_external_edit(broken);
-        assert!(matches!(result, Ok(SaveOutcome::Saved)));
+        assert!(matches!(result, Ok(true)));
         assert!(issues.contains(StatusIssue::ConfigRestored));
         let saved = AppConfig::from_file_bytes(&dir.read_config()).unwrap();
         assert!(!saved.start_minimized);

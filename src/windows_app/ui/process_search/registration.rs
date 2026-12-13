@@ -1,3 +1,4 @@
+use super::super::Reload;
 use super::super::{process_choice::PidQuery, win32::enable_control};
 use super::{
     AppWindow, ListCoverage, ProcessChoice, ProcessRead, ProcessRows, ProcessSearch,
@@ -155,7 +156,7 @@ impl AppWindow {
             return;
         };
         let name = Rc::<str>::from(name.as_ref());
-        self.reload_config_if_changed();
+        self.reload_config(Reload::IfChanged);
         self.register_or_select(name, pid);
     }
 

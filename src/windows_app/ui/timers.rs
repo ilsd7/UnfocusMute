@@ -1,4 +1,5 @@
 use super::AppWindow;
+use super::Reload;
 use super::constants::{
     AUDIO_FALLBACK_TIMER_ID, CONFIG_RELOAD_TIMER_ID, CONFIG_RELOAD_TIMER_INTERVAL_MS,
 };
@@ -30,7 +31,7 @@ impl AppWindow {
                 // 새 자동 실행 설정을 같은 주기에 두 번 적용하지 않도록 이번 조회 전에 실패한 설정만 재시도
                 let startup_retry = self.config_store.startup_attempts_left;
                 let waiting = self.config_store.awaiting_initial_load;
-                let config_requires_audio_update = self.reload_config_if_due();
+                let config_requires_audio_update = self.reload_config(Reload::Periodic);
                 self.retry_pending_config_save();
                 if let Some((setting, 1..)) = startup_retry
                     && self.sync_committed_startup(Some(setting))

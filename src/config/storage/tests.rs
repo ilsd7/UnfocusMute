@@ -7,7 +7,7 @@ use super::codec::SMALL_CONFIG_BYTES;
 use super::*;
 use crate::config::*;
 use crate::fixtures::{TestDir, config, raw_target};
-use ConfigWriteMode::{Full, MuteMarkersOnly};
+use ConfigWriteMode::{Full, MuteMarkersOnly, Repair};
 
 impl TestDir {
     fn oversized_file() -> Self {
@@ -64,20 +64,20 @@ impl TestDir {
         try_config_file_stamp(&self.config()).unwrap()
     }
 
-    fn snapshot(&self) -> (ConfigFileStamp, Vec<u8>) {
+    fn snapshot(&self) -> ConfigFileStamp {
         read_config_snapshot(&self.config()).unwrap().unwrap()
     }
 
     #[track_caller]
-    fn invalid_snapshot(&self) -> (ConfigFileStamp, Vec<u8>) {
-        let (stamp, bytes) = self.snapshot();
-        let error = AppConfig::from_file_bytes(&bytes).unwrap_err();
+    fn invalid_snapshot(&self) -> ConfigFileStamp {
+        let stamp = self.snapshot();
+        let error = stamp.decode().unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        (stamp, bytes)
+        stamp
     }
 
-    fn repair_snapshot(&self, stamp: ConfigFileStamp, bytes: &[u8]) -> Option<ConfigSourceStamp> {
-        self.guarded_save(&AppConfig::default(), Some(stamp), Some(bytes), Full)
+    fn repair_snapshot(&self, stamp: ConfigFileStamp) -> Option<ConfigSourceStamp> {
+        self.guarded_save(&AppConfig::default(), Some(stamp), Repair)
             .unwrap()
     }
 
@@ -85,10 +85,9 @@ impl TestDir {
         &self,
         config: &AppConfig,
         stamp: Option<ConfigFileStamp>,
-        invalid: Option<&[u8]>,
         mode: ConfigWriteMode,
     ) -> io::Result<Option<ConfigSourceStamp>> {
-        config.save_to_path_guarded(&self.config(), stamp, invalid, mode)
+        config.save_to_path_guarded(&self.config(), stamp, mode)
     }
 
     fn round_trip(&self, config: &AppConfig) -> AppConfig {
@@ -108,13 +107,13 @@ impl TestDir {
     }
 
     fn save(&self, config: &AppConfig) -> io::Result<()> {
-        let (stamp, bytes) = read_config_snapshot(&self.config())?.unzip();
-        let invalid = match bytes.as_deref().map(AppConfig::from_file_bytes).transpose() {
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => bytes.as_deref(),
+        let stamp = read_config_snapshot(&self.config())?;
+        let mode = match stamp.as_ref().map(ConfigFileStamp::decode).transpose() {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => Repair,
             Err(error) => return Err(error),
-            Ok(_) => None,
+            Ok(_) => Full,
         };
-        let written = self.guarded_save(config, stamp, invalid, Full)?;
+        let written = self.guarded_save(config, stamp, mode)?;
         assert!(
             written.is_some(),
             "test settings changed during a single write"
@@ -246,9 +245,7 @@ fn oversized_save_does_not_move_existing_config_before_size_check() {
     let dir = TestDir::containing(vec![b'x'; existing_len as usize]);
     let config = oversized_config();
 
-    let error = dir
-        .guarded_save(&config, dir.stamp(), None, Full)
-        .unwrap_err();
+    let error = dir.guarded_save(&config, dir.stamp(), Full).unwrap_err();
 
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(fs::metadata(dir.config()).unwrap().len(), existing_len);
@@ -256,10 +253,14 @@ fn oversized_save_does_not_move_existing_config_before_size_check() {
 }
 
 #[test]
-fn oversized_config_files_skip_content_fingerprints() {
+fn oversized_config_files_do_not_retain_contents() {
     let stamp = TestDir::oversized_file().stamp().unwrap();
     assert_eq!(stamp.len, MAX_CONFIG_FILE_BYTES + 1);
-    assert!(stamp.fingerprint.is_none());
+    assert!(stamp.contents.is_none());
+    assert_eq!(
+        stamp.decode().unwrap_err().kind(),
+        io::ErrorKind::FileTooLarge
+    );
 }
 
 fn supported_wide(input: &str) -> Option<String> {

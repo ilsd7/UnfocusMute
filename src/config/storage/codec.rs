@@ -1,4 +1,4 @@
-use super::{AppConfig, ConfigWriteMode, decode};
+use super::{AppConfig, ConfigFileStamp, ConfigWriteMode, decode};
 use crate::config::{CONFIG_VERSION, MAX_CONFIG_FILE_BYTES};
 use std::io;
 
@@ -6,6 +6,13 @@ use std::io;
 pub(super) const SMALL_CONFIG_BYTES: usize = 64 * 1024;
 // 현재 형식과 정식 배포본에서 쓰던 형식만 지원
 pub(super) const SUPPORTED_VERSIONS: [u64; 4] = [3, 4, 7, CONFIG_VERSION as u64];
+
+impl ConfigFileStamp {
+    pub(crate) fn decode(&self) -> io::Result<AppConfig> {
+        let bytes = self.bytes().ok_or_else(|| file_too_large(self.len))?;
+        AppConfig::from_file_bytes(bytes)
+    }
+}
 
 impl AppConfig {
     pub(crate) fn fits_settings_file(&self) -> bool {

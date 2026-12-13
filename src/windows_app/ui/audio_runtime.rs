@@ -1,4 +1,5 @@
 use super::AppWindow;
+use super::Reload;
 use super::constants::WM_MONITOR_CHANGED;
 use super::foreground::ForegroundEventHook;
 use super::runtime_state::Scan;
@@ -63,7 +64,7 @@ impl AppWindow {
             return;
         }
         self.take_audio_notification();
-        self.reload_config_if_due();
+        self.reload_config(Reload::Periodic);
 
         if !self.monitors_targets() {
             self.clear_issues(StatusIssue::ForegroundHookUnavailable.bit());

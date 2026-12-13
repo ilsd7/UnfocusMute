@@ -1,3 +1,4 @@
+use super::Reload;
 use super::constants::*;
 use super::issues::IssueContext;
 use super::message_dialog::IssueDialogResult;
@@ -149,7 +150,7 @@ fn show_issues(state: &RefCell<AppWindow>, visible_at_open: u16) {
 
 impl AppWindow {
     fn apply_settings_update(&mut self, update: PreferenceUpdate) {
-        self.reload_config_if_changed();
+        self.reload_config(Reload::IfChanged);
         if !self.save_config_edit(|config| update.apply_to(config)) {
             return;
         }

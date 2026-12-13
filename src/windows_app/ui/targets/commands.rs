@@ -1,3 +1,4 @@
+use super::super::Reload;
 use super::super::geometry::{lparam_point, point};
 use super::super::{
     AppWindow, TargetNoteDialogRequest, constants::*, popup_menu, status_text::pause_action, win32,
@@ -45,7 +46,7 @@ impl TargetContextMenuRequest {
         if app.runtime.live.ending() {
             return None;
         }
-        app.reload_config_if_changed();
+        app.reload_config(Reload::IfChanged);
         let targets: Vec<_> = self
             .targets
             .iter()
@@ -96,7 +97,7 @@ impl AppWindow {
     pub(in super::super) fn prepare_selected_target_note_dialog(
         &mut self,
     ) -> Option<TargetNoteDialogRequest> {
-        self.reload_config_if_changed();
+        self.reload_config(Reload::IfChanged);
         Some(TargetNoteDialogRequest::new(
             self.dialog_owner(),
             vec![self.selected_target()?.clone()],
@@ -108,7 +109,7 @@ impl AppWindow {
         request: &TargetNoteDialogRequest,
         note: &str,
     ) -> Result<(), &'static str> {
-        self.reload_config_if_changed();
+        self.reload_config(Reload::IfChanged);
         let note = normalize_target_note(note).as_deref().map(Rc::from);
         if self.save_config_edit(|config| {
             edit_targets(config, &request.targets, |c, i| {
@@ -170,7 +171,7 @@ impl AppWindow {
         let mut targets: Vec<_> = selection::selected_rows(list)
             .filter_map(|row| self.target_at_row(row).map(|(_, t)| t.owned_identity()))
             .collect();
-        self.reload_config_if_changed();
+        self.reload_config(Reload::IfChanged);
         let mut any_enabled = false;
         targets.retain(|id| {
             let Some(target) = self.config.targets.find_target(id.key()) else {

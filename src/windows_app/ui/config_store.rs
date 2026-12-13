@@ -11,8 +11,16 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
+pub(super) enum Reload {
+    IfChanged,
+    Periodic,
+    Handoff,
+}
+
 pub(super) enum ConfigReload {
     Unchanged,
+    // 읽는 동안 파일이 바뀌면 저장 직전에는 다시 읽고, 일반 조회는 다음 차례로 미룸
+    Retry,
     Read(Option<AppConfig>),
     Failed(Rc<io::Error>),
 }
@@ -34,11 +42,6 @@ pub(super) enum LaunchOrigin {
     Confirmed(ConfigSourceStamp),
     WaitingForReadableFile,
     UnsavedSetup,
-}
-
-struct RejectedConfig {
-    bytes: Vec<u8>,
-    error: Rc<io::Error>,
 }
 
 struct PlacementField<T> {
@@ -72,22 +75,6 @@ impl<T: Copy + Eq> PlacementField<T> {
     }
 }
 
-fn write_mode(
-    intent: ConfigSaveIntent,
-    existing_valid_file: bool,
-    persisted: &AppConfig,
-    config: &AppConfig,
-) -> ConfigWriteMode {
-    if intent == ConfigSaveIntent::RuntimeMuteState
-        && existing_valid_file
-        && configs_match_ignoring_runtime_mute(persisted, config)
-    {
-        ConfigWriteMode::MuteMarkersOnly
-    } else {
-        ConfigWriteMode::Full
-    }
-}
-
 fn configs_match_ignoring_runtime_mute(left: &AppConfig, right: &AppConfig) -> bool {
     if !left.same_settings(right) || left.targets.len() != right.targets.len() {
         return false;
@@ -104,14 +91,13 @@ pub(super) struct ConfigStore {
     persisted: AppConfig,
     pub(super) awaiting_initial_load: bool,
     pub(super) pending: Option<ConfigSaveIntent>,
-    pub(super) target_move: Option<TargetMove>,
     // 편집 중인 설정과 별개로 파일에서 확인한 값만 시작 프로그램에 반영
     pub(super) committed_startup: Option<StartupSetting>,
     pub(super) startup_attempts_left: Option<(StartupSetting, u8)>,
     stamp: ConfigSourceStamp,
     file_watch: ConfigStampCache,
     next_check: Instant,
-    rejected: Option<RejectedConfig>,
+    rejected: Option<Rc<io::Error>>,
     position: PlacementField<WindowPosition>,
     size: PlacementField<WindowSize>,
 }
@@ -133,7 +119,6 @@ impl ConfigStore {
             },
             awaiting_initial_load: !confirmed,
             pending: unsaved_setup.then_some(ConfigSaveIntent::InitialPreferences),
-            target_move: None,
             committed_startup: confirmed.then(|| config.into()),
             startup_attempts_left: None,
             stamp: match origin {
@@ -163,94 +148,90 @@ impl ConfigStore {
             || local.window_size != self.persisted.window_size
     }
 
-    pub(super) fn reload_if_due(&mut self) -> Option<ConfigReload> {
-        let now = Instant::now();
-        if now < self.next_check {
-            return None;
+    pub(super) fn reload(&mut self, when: Reload) -> ConfigReload {
+        if matches!(when, Reload::Periodic) {
+            let now = Instant::now();
+            if now < self.next_check {
+                return ConfigReload::Unchanged;
+            }
+            self.next_check = now + CONFIG_RELOAD_CHECK_INTERVAL;
         }
-        self.next_check = now + CONFIG_RELOAD_CHECK_INTERVAL;
-        Some(self.reload_if_changed())
-    }
-
-    pub(super) fn reload_if_changed(&mut self) -> ConfigReload {
-        self.reload(false)
-    }
-
-    pub(super) fn reload_now(&mut self) -> ConfigReload {
-        self.reload(true)
-    }
-
-    fn reload(&mut self, force: bool) -> ConfigReload {
+        let force = matches!(when, Reload::Handoff);
         let path = match cached_config_file_path() {
             Ok(path) => path,
             Err(_) if !force && !self.reload_needed(None) => return ConfigReload::Unchanged,
             Err(error) => return ConfigReload::Failed(error.into()),
         };
-        match self.read_if_changed(path, force) {
-            Ok(reload) => reload.unwrap_or(ConfigReload::Unchanged),
-            Err(error) => ConfigReload::Failed(error.into()),
-        }
+        self.read_if_changed(path, force)
+            .unwrap_or_else(|e| ConfigReload::Failed(e.into()))
     }
 
-    // 읽는 동안 파일이 바뀌면 Ok(None). 저장 직전에는 바로 다시 읽고, 일반 조회는 다음 차례로 미룸
-    pub(super) fn read_if_changed(
-        &mut self,
-        path: &Path,
-        force: bool,
-    ) -> io::Result<Option<ConfigReload>> {
-        if !force && self.stamp == self.file_watch.current(path).into() {
-            return Ok(Some(ConfigReload::Unchanged));
+    pub(super) fn read_if_changed(&mut self, path: &Path, force: bool) -> io::Result<ConfigReload> {
+        if !force {
+            let current = self.file_watch.current(path).into();
+            if self.stamp == current {
+                // 저장 직후의 첫 알림을 확인하면 감시기와 같은 버퍼를 공유
+                self.stamp = current;
+                return Ok(ConfigReload::Unchanged);
+            }
         }
-        self.record_source(ConfigSourceStamp::Unknown, None);
-        let (stamp, snapshot) = read_config_snapshot(path)?.unzip();
-        if self.file_watch.current(path) != stamp {
+        let snapshot = read_config_snapshot(path).inspect_err(|_| self.forget_source())?;
+        let current = self.file_watch.current(path);
+        if current != snapshot {
+            self.forget_source();
             self.file_watch = ConfigStampCache::default();
-            return Ok(None);
+            return Ok(ConfigReload::Retry);
         }
-        let reload = self.decode_snapshot(snapshot);
-        let committed = match &reload {
-            ConfigReload::Read(config) if stamp.is_some() => config.as_ref(),
-            _ => None,
-        };
-        self.record_source(stamp.into(), committed);
-        Ok(Some(reload))
+        Ok(self.decode_snapshot(current))
     }
 
-    fn record_source(&mut self, stamp: ConfigSourceStamp, config: Option<&AppConfig>) {
-        self.stamp = stamp;
-        self.committed_startup = config.map(StartupSetting::from);
-    }
-
-    fn decode_snapshot(&mut self, snapshot: Option<Vec<u8>>) -> ConfigReload {
-        let config = if let Some(bytes) = snapshot {
-            if let Some(previous) = &self.rejected
-                && previous.bytes == bytes
-            {
-                return ConfigReload::Failed(Rc::clone(&previous.error));
-            }
-            match AppConfig::from_file_bytes(&bytes) {
-                Ok(config) => Some(config),
-                Err(error) => {
-                    let error = Rc::new(error);
-                    self.rejected = Some(RejectedConfig {
-                        bytes,
-                        error: Rc::clone(&error),
-                    });
-                    return ConfigReload::Failed(error);
-                }
-            }
-        } else {
-            self.awaiting_initial_load.then(AppConfig::default)
-        };
+    fn forget_source(&mut self) {
+        self.stamp = ConfigSourceStamp::Unknown;
+        self.committed_startup = None;
         self.rejected = None;
-        ConfigReload::Read(config)
     }
 
-    fn backup_bytes_for_save(&self) -> Result<Option<&[u8]>, &io::Error> {
-        match &self.rejected {
-            None => Ok(None),
-            Some(file) if file.error.kind() == io::ErrorKind::InvalidData => Ok(Some(&file.bytes)),
-            Some(file) => Err(&file.error),
+    fn decode_snapshot(&mut self, snapshot: Option<ConfigFileStamp>) -> ConfigReload {
+        self.committed_startup = None;
+        let previous = std::mem::replace(&mut self.stamp, snapshot.into());
+        let rejected = self.rejected.take();
+        let ConfigSourceStamp::Present(current) = &self.stamp else {
+            return ConfigReload::Read(self.awaiting_initial_load.then(AppConfig::default));
+        };
+        let error = match (previous, rejected) {
+            (ConfigSourceStamp::Present(old), Some(error)) if old.bytes() == current.bytes() => {
+                error
+            }
+            _ => match current.decode() {
+                Ok(config) => {
+                    self.committed_startup = Some(StartupSetting::from(&config));
+                    return ConfigReload::Read(Some(config));
+                }
+                Err(error) => Rc::new(error),
+            },
+        };
+        self.rejected = Some(error.clone());
+        ConfigReload::Failed(error)
+    }
+
+    fn save_mode(
+        &self,
+        config: &AppConfig,
+        intent: ConfigSaveIntent,
+    ) -> Result<ConfigWriteMode, ConfigFailure> {
+        if let Some(error) = &self.rejected {
+            if self.can_repair_rejected_file() {
+                return Ok(ConfigWriteMode::Repair);
+            }
+            return Err(StatusIssue::config_read_failure(error));
+        }
+        if intent == ConfigSaveIntent::RuntimeMuteState
+            && matches!(self.stamp, ConfigSourceStamp::Present(_))
+            && configs_match_ignoring_runtime_mute(&self.persisted, config)
+        {
+            Ok(ConfigWriteMode::MuteMarkersOnly)
+        } else {
+            Ok(ConfigWriteMode::Full)
         }
     }
 
@@ -264,10 +245,18 @@ impl ConfigStore {
 
     pub(super) fn can_repair_rejected_file(&self) -> bool {
         matches!(self.stamp, ConfigSourceStamp::Present(_))
-            && matches!(self.backup_bytes_for_save(), Ok(Some(_)))
+            && self
+                .rejected
+                .as_ref()
+                .is_some_and(|e| e.kind() == io::ErrorKind::InvalidData)
     }
 
-    pub(super) fn accept_loaded(&mut self, local: &AppConfig, disk: &mut AppConfig) {
+    pub(super) fn accept_loaded(
+        &mut self,
+        local: &AppConfig,
+        disk: &mut AppConfig,
+        movement: Option<&TargetMove>,
+    ) {
         // 로컬 편집은 직전 저장본과 비교하고, 새로 읽은 파일은 다음 병합의 기준으로 보관
         let base = std::mem::replace(&mut self.persisted, disk.clone());
         let position = self.position.merged(
@@ -279,7 +268,7 @@ impl ConfigStore {
             .size
             .merged(base.window_size, local.window_size, disk.window_size);
         if let Some(intent) = self.pending {
-            merge_pending_config_changes(&base, local, disk, self.target_move.as_ref());
+            merge_pending_config_changes(&base, local, disk, movement);
             if intent == ConfigSaveIntent::InitialPreferences {
                 // 초기 설정을 마치면 그대로 둔 기본값도 사용자가 선택한 값으로 병합
                 Preferences::from(local).apply_to(disk);
@@ -292,11 +281,12 @@ impl ConfigStore {
         &mut self,
         local: &AppConfig,
         mut disk: AppConfig,
+        movement: Option<&TargetMove>,
     ) -> Option<AppConfig> {
         if !self.awaiting_initial_load && disk == self.persisted {
             return None;
         }
-        self.accept_loaded(local, &mut disk);
+        self.accept_loaded(local, &mut disk, movement);
         // 처음 읽은 설정이 메모리의 값과 같아도 음소거 기록과 자동 실행 경로는 확인해야 함
         (self.awaiting_initial_load || disk != *local).then_some(disk)
     }
@@ -308,25 +298,17 @@ impl ConfigStore {
         intent: ConfigSaveIntent,
     ) -> Result<ConfigSave, ConfigFailure> {
         let expected_stamp = self.file_watch.current(path);
-        if self.reload_needed(expected_stamp) {
+        if self.reload_needed(expected_stamp.clone()) {
             return Ok(ConfigSave::Retry);
         }
-        let invalid = self
-            .backup_bytes_for_save()
-            .map_err(StatusIssue::config_read_failure)?;
-        let mode = write_mode(
-            intent,
-            expected_stamp.is_some() && invalid.is_none(),
-            &self.persisted,
-            config,
-        );
-        let failure = if invalid.is_some() {
+        let mode = self.save_mode(config, intent)?;
+        let failure = if mode == ConfigWriteMode::Repair {
             StatusIssue::ConfigInvalid
         } else {
             StatusIssue::ConfigSaveFailed
         };
         let Some(written_stamp) = config
-            .save_to_path_guarded(path, expected_stamp, invalid, mode)
+            .save_to_path_guarded(path, expected_stamp, mode)
             .map_err(|error| (failure, error.to_string()))?
         else {
             // 확인한 파일과 실제 교체 대상이 달라졌으므로 다음 시도에서 다시 조회
@@ -337,11 +319,12 @@ impl ConfigStore {
     }
 
     fn record_saved(&mut self, config: &AppConfig, written_stamp: ConfigSourceStamp) -> ConfigSave {
-        self.record_source(written_stamp, Some(config));
+        self.stamp = written_stamp;
+        self.committed_startup = Some(config.into());
         self.persisted.clone_from(config);
         self.pending = None;
         self.next_check = Instant::now() + CONFIG_RELOAD_CHECK_INTERVAL;
-        ConfigSave::Saved(self.rejected.take().map(|file| file.error))
+        ConfigSave::Saved(self.rejected.take())
     }
 
     fn reload_needed(&self, current: Option<ConfigFileStamp>) -> bool {
