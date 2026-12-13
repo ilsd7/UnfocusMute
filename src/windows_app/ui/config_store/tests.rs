@@ -1,5 +1,5 @@
 use super::super::config_sync::sync_startup_setting;
-use super::super::state::{IssueState, StatusIssue};
+use super::super::status::{IssueState, StatusIssue};
 use super::{ConfigReload, ConfigSaveIntent, ConfigStore, LaunchOrigin, StartupSetting};
 use crate::config::{
     AppConfig, ConfigFileStamp, ConfigSourceStamp, ConfigWriteMode, WindowPosition, WindowSize,

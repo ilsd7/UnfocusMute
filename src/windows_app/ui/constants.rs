@@ -1,8 +1,5 @@
 use std::time::Duration;
-use windows::Win32::UI::WindowsAndMessaging::{
-    WINDOW_STYLE, WM_APP, WS_CAPTION, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
-    WS_THICKFRAME,
-};
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
 pub(super) const MAIN_WINDOW_CLASS_NAME_PREFIX: &str = "UnfocusMuteWindow.";

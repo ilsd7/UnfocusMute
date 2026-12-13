@@ -12,7 +12,9 @@ mod prelude {
     };
     pub(super) use crate::windows_app::error::{AppError, Context, Result};
     pub(super) use windows::Win32::{
-        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
+        Foundation::{
+            COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+        },
         Graphics::Gdi::*,
         UI::{
             Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT},
@@ -32,13 +34,11 @@ mod choice_combo;
 mod config_store;
 mod config_sync;
 mod constants;
-mod controls;
 mod dialog;
 mod drawing;
 mod foreground;
 mod geometry;
 mod header_text;
-mod issues;
 mod language_prompt;
 mod lifecycle;
 mod main_layout;
@@ -57,12 +57,8 @@ mod search_picker;
 mod settings_window;
 mod shapes;
 mod single_instance;
-mod state;
-mod status_text;
-mod target_drag;
-mod target_model;
+mod status;
 mod target_note_prompt;
-mod target_scroll;
 mod targets;
 mod theme;
 mod timers;
@@ -75,41 +71,30 @@ use crate::config::AppConfig;
 use crate::i18n::Strings;
 pub use bootstrap::run;
 pub(crate) use bootstrap::show_startup_error;
-use process_search::ProcessSearch;
+use process_search::{ProcessSearch, ProcessSource};
 use windows::Win32::Foundation::HWND;
 
-use app_actions::MainWindowAction;
+use app_actions::Action;
 use config_store::{ConfigStore, Reload};
 use constants::*;
-use controls::Controls;
-use issues::{InfoDialogRequest, IssueDialogRequest};
+use main_layout::HeaderControls;
 use row_change::RowChange;
 use runtime_state::Monitor;
-use state::{IssueState, StatusSnapshot};
-use target_model::TargetList;
+use status::{IssueDialogRequest, IssueState, StatusDisplay};
+use targets::TargetList;
 use theme::{Fonts, ThemeSurface};
 use win32::WindowResources;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum ProcessListSource {
-    #[default]
-    AudioSessions,
-    AllProcesses,
-}
-
 struct AppWindow {
     hwnd: HWND,
-    controls: Controls,
+    header: HeaderControls,
     search: ProcessSearch,
     config: AppConfig,
     config_store: ConfigStore,
     target_list: TargetList,
-    target_drag: Option<target_drag::TargetDrag>,
     strings: &'static Strings,
     runtime: Monitor,
-    status_display_text: &'static str,
-    tray_tip_text_buffer: String,
-    display_text_buffer: String,
+    status: StatusDisplay,
     resources: WindowResources,
     settings_window_open: bool,
     minimized: bool,
@@ -117,9 +102,6 @@ struct AppWindow {
     settled_ui_scale: i32,
     tray_added: bool,
     issues: IssueState,
-    last_status: Option<StatusSnapshot>,
-    register_button_enabled: Option<bool>,
-    target_status_width: i32,
     theme: ThemeSurface,
     fonts: Fonts,
     default_button_id: std::cell::Cell<i32>,
@@ -143,17 +125,14 @@ impl AppWindow {
         let runtime = Monitor::new(handoff_source, &config);
         Self {
             hwnd: HWND::default(),
-            controls: Controls::default(),
+            header: HeaderControls::default(),
             search: ProcessSearch::default(),
             target_list: TargetList::default(),
-            target_drag: None,
             config_store,
             config,
             strings,
             runtime,
-            status_display_text: "",
-            tray_tip_text_buffer: String::new(),
-            display_text_buffer: String::new(),
+            status: StatusDisplay::default(),
             resources,
             settings_window_open: false,
             minimized: false,
@@ -161,9 +140,6 @@ impl AppWindow {
             settled_ui_scale: theme::user_ui_scale(),
             tray_added: false,
             issues: initial_issues,
-            last_status: None,
-            register_button_enabled: None,
-            target_status_width: 0,
             theme: ThemeSurface::current(),
             fonts: Fonts::new(),
             default_button_id: ID_ADD_SELECTED.into(),

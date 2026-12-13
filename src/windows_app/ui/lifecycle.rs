@@ -1,7 +1,8 @@
 use super::Reload;
-use super::issues::IssueContext;
+use super::prelude::*;
 use super::runtime_state::MonitorPhase;
-use super::state::StatusIssue;
+use super::status::IssueContext;
+use super::status::StatusIssue;
 use super::theme::apply_window_theme;
 use super::timers::TimerUpdate;
 use super::window_position::{
@@ -9,10 +10,6 @@ use super::window_position::{
     work_area_rect,
 };
 use super::{AppWindow, IssueDialogRequest};
-use crate::windows_app::error::Result;
-use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
 
 impl AppWindow {
     pub(super) unsafe fn on_create(&mut self, hwnd: HWND) -> Result<()> {
@@ -35,7 +32,7 @@ impl AppWindow {
     pub(super) fn activate_replacement_runtime(&mut self, paused: bool) {
         self.runtime.phase = MonitorPhase::Active;
         self.runtime.paused = paused;
-        self.last_status = None;
+        self.status.last = None;
         self.reload_config(Reload::Handoff);
         if self.runtime.live.ending() {
             return;
@@ -122,10 +119,10 @@ impl AppWindow {
 
     pub(super) fn background_click(&mut self) {
         // 빈 곳을 클릭해 열린 목록을 닫을 때는 검색란의 포커스 테두리 유지
-        if self.dismiss_open_process_results() {
+        if self.search.dismiss_results() {
             return;
         }
-        self.clear_target_selection();
-        super::win32::focus(self.hwnd);
+        self.target_list.clear_selection();
+        win32::focus(self.hwnd);
     }
 }

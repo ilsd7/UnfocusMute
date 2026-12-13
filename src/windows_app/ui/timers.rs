@@ -1,11 +1,8 @@
 use super::AppWindow;
 use super::Reload;
-use super::constants::{
-    AUDIO_FALLBACK_TIMER_ID, CONFIG_RELOAD_TIMER_ID, CONFIG_RELOAD_TIMER_INTERVAL_MS,
-};
-use super::state::StatusIssue;
+use super::prelude::*;
+use super::status::StatusIssue;
 use crate::windows_app::error::last_error;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum TimerUpdate {

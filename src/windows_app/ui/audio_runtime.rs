@@ -1,14 +1,12 @@
 use super::AppWindow;
 use super::Reload;
-use super::constants::WM_MONITOR_CHANGED;
 use super::foreground::ForegroundEventHook;
+use super::prelude::*;
 use super::runtime_state::Scan;
-use super::state::StatusIssue;
+use super::status::StatusIssue;
 use super::timers::TimerUpdate;
 use crate::config::{TargetProcess, stopped_targets};
 use crate::windows_app::audio::AudioController;
-use crate::windows_app::error::Result;
-use windows::Win32::Foundation::HWND;
 
 pub(super) fn refresh_audio_controller(
     slot: &mut Option<AudioController>,
@@ -22,7 +20,7 @@ pub(super) fn refresh_audio_controller(
         None => {
             let window = hwnd.0 as usize;
             let audio = AudioController::new(move || {
-                super::win32::post(HWND(window as _), WM_MONITOR_CHANGED).is_ok()
+                win32::post(HWND(window as _), WM_MONITOR_CHANGED).is_ok()
             })?;
             slot.insert(audio)
         }
@@ -118,11 +116,16 @@ impl AppWindow {
     }
 
     fn finish_mute_plan(&mut self, detail: Option<String>) -> Option<StatusIssue> {
+        let displayed = std::rc::Rc::ptr_eq(&self.target_list.targets, &self.config.targets);
         let markers_changed = self
             .runtime
             .recovery
             .update_markers(&self.runtime.live, &mut self.config);
         if markers_changed {
+            // 행과 순서는 그대로이므로 목록도 새 등록 집합을 공유해 이전 사본을 해제
+            if displayed {
+                self.target_list.targets.clone_from(&self.config.targets);
+            }
             self.save_runtime_mute_state();
         }
         self.runtime.retry_foreground &= self.runtime.has_managed_mutes();

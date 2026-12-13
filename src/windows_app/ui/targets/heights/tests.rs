@@ -2,15 +2,7 @@ use super::*;
 use crate::windows_app::ui::{
     geometry::{edges, move_pixels, point, point_lparam},
     memory_bitmap::MemoryBitmap,
-    target_model::TARGET_NOTE_ROW_HEIGHT,
-    target_scroll, targets,
-    targets::tests::TestList,
-};
-use windows::Win32::Graphics::Gdi::{GetUpdateRect, ValidateRect};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_END, VK_SHIFT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    LB_GETITEMHEIGHT, LB_SETSEL, SB_BOTTOM, SB_ENDSCROLL, SB_LINEUP, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_PRINTCLIENT, WM_VSCROLL,
+    targets::{self, TARGET_NOTE_ROW_HEIGHT, tests::TestList, viewport},
 };
 
 #[test]
@@ -31,7 +23,7 @@ fn registering_more_apps_preserves_native_row_heights() {
             assert_eq!(actual, px(expected) as isize, "count={count}, row={row}");
         }
     }
-    let wheel_scrolls = target_scroll::wheel_lines() != 0;
+    let wheel_scrolls = viewport::wheel_lines() != 0;
     send(WM_VSCROLL, SB_BOTTOM.0 as usize);
     let last = fixture.rect(9);
     assert_eq!(last.bottom, win32::client_rect(list).unwrap().bottom);
@@ -100,7 +92,7 @@ fn registering_more_apps_preserves_native_row_heights() {
     assert_eq!(fixture.rect(4).bottom, last.bottom);
     assert!(targets::selection::selected(list, 4) && targets::selection::selected(list, 6));
     send(WM_VSCROLL, SB_LINEUP.0 as usize);
-    assert_eq!(state.target_bottom_row.get(), None);
+    assert_eq!(state.target_view.bottom.get(), None);
     let exact = 2 * px(TARGET_NOTE_ROW_HEIGHT) + px(TARGET_PLAIN_ROW_HEIGHT);
     assert!(move_pixels(list, edges(0, 0, 180, exact), false));
     send(WM_KEYDOWN, VK_END.0 as usize);
@@ -110,7 +102,7 @@ fn registering_more_apps_preserves_native_row_heights() {
     let mut app = state.app.borrow_mut();
     app.config.remove_target_at(6);
     app.rebuild_target_list();
-    assert_eq!(app.target_list.bottom_row.get(), None);
+    assert_eq!(app.target_list.view.bottom.get(), None);
 }
 
 #[test]
@@ -119,10 +111,13 @@ fn wheel_bursts_move_mixed_height_rows_in_one_direction() {
     let mut starts = vec![0];
     for i in 0..96 {
         config.add_target(format!("game{i:02}.exe"));
-        if i < 20 || i >= 24 && i % 3 == 1 {
-            config.set_target_note_at(i, "note");
-        }
-        starts.push(starts[i] + px(target_row_height(&config.targets[i])));
+        let height = if i < 20 || i >= 24 && i % 3 == 1 {
+            assert!(config.set_target_note_at(i, "note"));
+            TARGET_NOTE_ROW_HEIGHT
+        } else {
+            TARGET_PLAIN_ROW_HEIGHT
+        };
+        starts.push(starts[i] + px(height));
     }
     let fixture = TestList::hidden(config, [240, 137]);
     let (state, list) = (&fixture.state, fixture.list);
@@ -138,7 +133,7 @@ fn wheel_bursts_move_mixed_height_rows_in_one_direction() {
         starts[row] - rect.top
     };
     let wheel_top = |top, height, steps, lines| {
-        target_scroll::wheel_top(list, top as isize, 95, height, steps, lines)
+        viewport::wheel_top(list, top as isize, 95, height, steps, lines)
     };
     let half_row = starts[1] / 2;
     for (height, lines, expected) in [
@@ -161,7 +156,7 @@ fn wheel_bursts_move_mixed_height_rows_in_one_direction() {
     ] {
         assert_eq!(wheel_top(top, full_page, steps, u32::MAX), next);
     }
-    let lines = target_scroll::wheel_lines();
+    let lines = viewport::wheel_lines();
     let end = starts.last().unwrap() - client.bottom;
     for direction in [-1i16, 1] {
         let mut before = pos();

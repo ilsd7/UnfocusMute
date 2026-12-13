@@ -94,7 +94,7 @@ fn every_localized_issue_message_fits_its_rounded_text_bounds() {
 
     for language in Language::ALL {
         let height_px = |text| measure.wrapped_height_px(text, width_px, language.is_rtl());
-        for issue in super::super::state::STATUS_ISSUE_PRIORITY_ORDER {
+        for issue in super::super::status::STATUS_ISSUE_PRIORITY_ORDER {
             let message = issue.message(language.strings());
             let summary = height_px(message.summary);
             let explanation = message.explanation.map(height_px);

@@ -1,20 +1,15 @@
-use super::constants::{ID_HIDE, ID_PAUSE, ID_QUIT, ID_SHOW, TRAY_ID, WM_TRAY_ICON};
 use super::popup_menu::MenuItem;
-use super::state::{StatusIssue, StatusSnapshot};
-use super::status_text::pause_action;
+use super::prelude::*;
+use super::status::pause_action;
+use super::status::{StatusIssue, StatusSnapshot};
 use super::win32::{loword, wide_fixed};
-use super::{AppWindow, popup_menu, win32};
+use super::{AppWindow, popup_menu};
 use crate::i18n::APP_TITLE;
 use std::mem::size_of;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS,
     NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
     Shell_NotifyIconGetRect, Shell_NotifyIconW,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, IsWindowVisible, SW_SHOWNOACTIVATE, SetForegroundWindow,
-    ShowWindow, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
 };
 
 // Windows SDK의 NIN_KEYSELECT 정의는 NIN_SELECT | NINF_KEY
@@ -122,8 +117,8 @@ impl AppWindow {
     }
 
     pub(super) fn publish_tray_tip(&mut self, snapshot: StatusSnapshot) {
-        snapshot.write_tray_tip(self.strings, &mut self.tray_tip_text_buffer);
-        let mut data = self.tray_data(&self.tray_tip_text_buffer);
+        snapshot.write_tray_tip(self.strings, &mut self.status.tip);
+        let mut data = self.tray_data(&self.status.tip);
         let updating = self.tray_added;
         if !updating || !unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() } {
             self.tray_added = false;
@@ -154,11 +149,13 @@ impl AppWindow {
         self.show_if_tray_missing();
     }
 
-    fn show_if_tray_missing(&self) {
+    fn show_if_tray_missing(&mut self) {
         if !self.tray_added
             && !self.runtime.live.ending()
             && !unsafe { IsWindowVisible(self.hwnd).as_bool() }
         {
+            // 호출 중에는 창 메시지에서 AppWindow를 다시 빌릴 수 없음
+            self.prepare_first_display();
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }

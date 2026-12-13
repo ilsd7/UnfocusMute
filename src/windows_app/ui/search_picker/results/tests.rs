@@ -143,7 +143,7 @@ fn message_only_accessible_names_follow_language_and_keep_edit_value() {
     use crate::i18n::Language;
     use crate::windows_app::com::ComApartment;
     use crate::windows_app::ui::{
-        AppWindow, ProcessListSource,
+        AppWindow, ProcessSource,
         choice_combo::{ChoiceCombo, Surface},
         constants::SS_OWNERDRAW_STYLE,
     };
@@ -177,11 +177,11 @@ fn message_only_accessible_names_follow_language_and_keep_edit_value() {
         Surface::Toolbar,
         0,
     ));
-    app.controls.target_list = targets;
-    app.controls.target_empty_title = child(win32::LABEL, WINDOW_STYLE(0));
-    app.controls.pid_help = child(win32::BUTTON, WINDOW_STYLE(0));
-    app.controls.settings_button = child(win32::BUTTON, WINDOW_STYLE(0));
-    app.controls.add_selected_button = child(win32::BUTTON, WINDOW_STYLE(0));
+    app.target_list.hwnd = targets;
+    app.target_list.empty_title = child(win32::LABEL, WINDOW_STYLE(0));
+    app.search.pid_help = child(win32::BUTTON, WINDOW_STYLE(0));
+    app.header.settings_button = child(win32::BUTTON, WINDOW_STYLE(0));
+    app.search.register_button = child(win32::BUTTON, WINDOW_STYLE(0));
     let me = VARIANT::from(CHILDID_SELF as i32);
     let name = |hwnd| {
         unsafe { accessible(hwnd).get_accName(&me) }
@@ -208,14 +208,8 @@ fn message_only_accessible_names_follow_language_and_keep_edit_value() {
         app.config.language = language;
         app.strings = strings;
         for (source, expected_scope) in [
-            (
-                ProcessListSource::AudioSessions,
-                strings.show_audio_sessions(),
-            ),
-            (
-                ProcessListSource::AllProcesses,
-                strings.show_all_processes(),
-            ),
+            (ProcessSource::AudioSessions, strings.show_audio_sessions()),
+            (ProcessSource::AllProcesses, strings.show_all_processes()),
         ] {
             app.search.source = source;
             for (by_pid, cue) in [

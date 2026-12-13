@@ -1,32 +1,25 @@
 mod launch_config;
+use super::prelude::*;
 
 use launch_config::LaunchConfig;
 
-use super::constants::MAIN_WINDOW_STYLE;
 use super::language_prompt::prompt_initial_language;
 use super::message_dialog::{DialogOwner, IssueDialogContent};
 use super::runtime_state::MonitorPhase;
-use super::single_instance::Handoff;
-use super::state::StatusIssue;
+use super::single_instance::{Handoff, Startup, StartupLease};
+use super::status::StatusIssue;
 use super::theme::refresh_high_contrast;
-use super::win32::{
-    WindowClass, WindowResources, dispatch_dialog_message, dispatch_message, get_message,
-};
+use super::win32::{WindowClass, dispatch_dialog_message, dispatch_message, get_message};
 use super::window_position::initial_window_placement;
 use super::{AppWindow, main_window_should_be_shown, single_instance, window_proc};
 use crate::config::AppConfig;
 use crate::i18n::{APP_TITLE, Strings};
 use crate::windows_app::com::ComApartment;
-use crate::windows_app::error::Context;
-use crate::windows_app::error::{AppError, Result};
 use crate::windows_app::module_instance;
 use std::env::args_os;
 use std::mem::size_of;
-use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::SetProcessShutdownParameters;
 use windows::Win32::UI::Controls::{ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx};
-use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, LoadCursorW, MSG, SW_SHOW, ShowWindow};
-use windows::core::PCWSTR;
 
 pub fn run() -> Result<()> {
     let _com = ComApartment::sta().context("initialize COM apartment")?;
@@ -37,10 +30,7 @@ pub fn run() -> Result<()> {
 }
 
 pub(crate) fn show_startup_error(message: &str) {
-    let resources = initialize_common_controls()
-        .ok()
-        .and_then(|_| module_instance().ok())
-        .map(|instance| unsafe { WindowResources::load(instance) });
+    let resources = initialize_resources().ok();
     let owner = startup_dialog_owner(resources.unwrap_or_default());
     let strings = owner.language.strings();
     let content = IssueDialogContent {
@@ -58,7 +48,7 @@ pub(crate) fn show_startup_error(message: &str) {
     }
 }
 
-fn startup_dialog_owner(resources: super::win32::WindowResources) -> DialogOwner {
+fn startup_dialog_owner(resources: WindowResources) -> DialogOwner {
     let config = AppConfig::load_existing().unwrap_or_default();
     DialogOwner {
         hwnd: HWND::default(),
@@ -68,10 +58,7 @@ fn startup_dialog_owner(resources: super::win32::WindowResources) -> DialogOwner
     }
 }
 
-fn show_startup_notice(
-    resources: super::win32::WindowResources,
-    body: fn(&Strings) -> &str,
-) -> Result<()> {
+fn show_startup_notice(resources: WindowResources, body: fn(&Strings) -> &str) -> Result<()> {
     let owner = startup_dialog_owner(resources);
     owner.info(APP_TITLE, body(owner.language.strings()))
 }
@@ -79,38 +66,28 @@ fn show_startup_notice(
 fn run_window() -> Result<()> {
     let names = single_instance::InstanceNames::current();
     let startup = single_instance::acquire(&names)?;
-    if matches!(startup, single_instance::Startup::Handled) {
+    if matches!(startup, Startup::Handled) {
         return Ok(());
     }
 
-    initialize_common_controls()?;
-
-    let instance = module_instance().context("get module handle")?;
-    let resources = unsafe { WindowResources::load(instance) };
+    let resources = initialize_resources()?;
     let _buffers = super::memory_bitmap::PaintBuffers::init();
-    let single_instance::Startup::Ready(mut startup_lease) = startup else {
-        return show_startup_notice(resources, |strings| strings.startup_in_progress());
+    let Startup::Ready(mut startup_lease) = startup else {
+        return show_startup_notice(resources, Strings::startup_in_progress);
     };
     let handoff_source = startup_lease.replacement_window();
-    let replacement_pending = handoff_source.is_some();
     if single_instance::first_release_running() {
         startup_lease.release_startup_lock();
-        return show_startup_notice(resources, |strings| strings.close_older_version());
+        return show_startup_notice(resources, Strings::close_older_version);
     }
     if !startup_lease.ready_for_replacement()? {
         startup_lease.release_startup_lock();
-        return show_startup_notice(resources, |strings| strings.close_older_dialog());
+        return show_startup_notice(resources, Strings::close_older_dialog);
     }
     let cursor = unsafe { LoadCursorW(None, IDC_ARROW).context("load cursor")? };
     let class_name = PCWSTR(names.main_window.as_ptr());
 
-    let Some(LaunchConfig {
-        config,
-        origin,
-        issues: initial_issues,
-        first_run,
-        startup_notice_requested,
-    }) = LaunchConfig::load(replacement_pending, |config| unsafe {
+    let Some(launch) = LaunchConfig::load(handoff_source.is_some(), |config| unsafe {
         prompt_initial_language(
             &names.first_run_window,
             resources,
@@ -130,15 +107,18 @@ fn run_window() -> Result<()> {
         )
     };
 
-    let forced_minimized = args_os().skip(1).any(|arg| arg == "--minimized");
-    let start_hidden = single_instance::should_hide_window(
-        replacement_pending,
-        first_run,
-        forced_minimized,
-        config.start_minimized,
+    let start_hidden = launch.start_hidden(args_os().skip(1).any(|arg| arg == "--minimized"));
+    let startup_notice_requested = launch.startup_notice_requested();
+    let (position, size) = initial_window_placement(&launch.config);
+    let mut window = AppWindow::new(
+        launch.config,
+        resources,
+        launch.issues,
+        handoff_source,
+        launch.origin,
     );
-    let (position, size) = initial_window_placement(&config);
-    let mut window = AppWindow::new(config, resources, initial_issues, handoff_source, origin);
+    // 트레이로 시작하면 처음 창을 열 때 목록을 채움. 감시와 복구에는 설정의 등록 목록을 사용
+    window.target_list.deferred = start_hidden;
     window.sync_committed_startup(None);
     let state = window_proc::WindowState::new(window);
     let app = &state.app;
@@ -156,41 +136,8 @@ fn run_window() -> Result<()> {
         None => crate::windows_app::error::windows_error("CreateWindowExW (main window)", error),
     })?;
 
-    if !state.start_dispatch() {
+    if !state.start_dispatch() || !complete_handoff(&state, hwnd, &mut startup_lease, resources)? {
         return Ok(());
-    }
-    // 두 버전이 같은 세션을 건드리지 않도록 이전 버전의 복원이 끝난 뒤 감시 시작
-    let handoff = startup_lease.finish_replacement(|previous| {
-        let reply = single_instance::request_monitor_state(previous, hwnd);
-        state.finish_session_end();
-        let mut app = app.borrow_mut();
-        let ending = app.runtime.live.ending();
-        match &mut app.runtime.phase {
-            MonitorPhase::WaitingForHandoff { legacy_pause, .. } if !ending => {
-                (reply, legacy_pause.take())
-            }
-            _ => (None, None),
-        }
-    });
-    state.finish_session_end();
-    if state.destroyed() {
-        return Ok(());
-    }
-    let ending = app.borrow().runtime.live.ending();
-    match handoff {
-        Ok(Handoff::Fresh) if !ending => {}
-        Ok(Handoff::Replaced(paused)) if !ending => {
-            app.borrow_mut().activate_replacement_runtime(paused);
-        }
-        other => {
-            state.destroy_without_quit(hwnd);
-            if !ending && let Ok(Handoff::Blocked(previous)) = other {
-                single_instance::show_existing_window(previous);
-                startup_lease.release_startup_lock();
-                return show_startup_notice(resources, |strings| strings.close_older_version());
-            }
-            return other.map(|_| ());
-        }
     }
     state.finish_pending_events();
     let should_show_main_window = {
@@ -218,6 +165,50 @@ fn run_window() -> Result<()> {
     run_messages(&state, hwnd)
 }
 
+fn complete_handoff(
+    state: &window_proc::WindowState,
+    hwnd: HWND,
+    startup_lease: &mut StartupLease,
+    resources: WindowResources,
+) -> Result<bool> {
+    let app = &state.app;
+    // 두 버전이 같은 세션을 건드리지 않도록 이전 버전의 복원이 끝난 뒤 감시 시작
+    let handoff = startup_lease.finish_replacement(|previous| {
+        let reply = single_instance::request_monitor_state(previous, hwnd);
+        state.finish_session_end();
+        let mut app = app.borrow_mut();
+        let ending = app.runtime.live.ending();
+        match &mut app.runtime.phase {
+            MonitorPhase::WaitingForHandoff { legacy_pause, .. } if !ending => {
+                (reply, legacy_pause.take())
+            }
+            _ => (None, None),
+        }
+    });
+    state.finish_session_end();
+    if state.destroyed() {
+        return Ok(false);
+    }
+    let ending = app.borrow().runtime.live.ending();
+    match handoff {
+        Ok(Handoff::Fresh) if !ending => {}
+        Ok(Handoff::Replaced(paused)) if !ending => {
+            app.borrow_mut().activate_replacement_runtime(paused);
+        }
+        other => {
+            state.destroy_without_quit(hwnd);
+            if !ending && let Ok(Handoff::Blocked(previous)) = other {
+                single_instance::show_existing_window(previous);
+                startup_lease.release_startup_lock();
+                show_startup_notice(resources, Strings::close_older_version)?;
+                return Ok(false);
+            }
+            return other.map(|_| false);
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn run_messages(state: &window_proc::WindowState, hwnd: HWND) -> Result<()> {
     let app = &state.app;
     let mut msg = MSG::default();
@@ -231,7 +222,7 @@ pub(super) fn run_messages(state: &window_proc::WindowState, hwnd: HWND) -> Resu
                 return done.map(|_| ());
             }
         }
-        let targets = app.borrow().controls.target_list;
+        let targets = app.borrow().target_list.hwnd;
         if super::targets::handle_menu_key(hwnd, targets, &msg) {
             continue;
         }
@@ -253,22 +244,22 @@ pub(super) fn run_messages(state: &window_proc::WindowState, hwnd: HWND) -> Resu
     }
 }
 
-fn initialize_common_controls() -> Result<()> {
+fn initialize_resources() -> Result<WindowResources> {
     let classes = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: ICC_WIN95_CLASSES,
     };
-    if unsafe { InitCommonControlsEx(&classes).as_bool() } {
-        refresh_high_contrast();
-        Ok(())
-    } else {
-        Err(AppError::from("initialize common controls"))
+    if !unsafe { InitCommonControlsEx(&classes).as_bool() } {
+        return Err(AppError::from("initialize common controls"));
     }
+    refresh_high_contrast();
+    let instance = module_instance().context("get module handle")?;
+    Ok(unsafe { WindowResources::load(instance) })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::state::IssueState;
+    use super::super::status::IssueState;
     use super::*;
 
     #[test]

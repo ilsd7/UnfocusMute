@@ -1,12 +1,11 @@
 use super::super::Reload;
-use super::super::geometry::{lparam_point, point};
-use super::super::{AppWindow, constants::*, popup_menu, status_text::pause_action, win32};
+use super::super::geometry::lparam_point;
+use super::super::prelude::*;
+use super::super::{AppWindow, popup_menu, status::pause_action};
 use super::{selection, target_list_row_at_client_point};
-use crate::config::{AppConfig, TargetId, TargetLookup, TargetProcess, normalize_target_note};
+use crate::config::{AppConfig, TargetLookup, TargetProcess, normalize_target_note};
 use crate::i18n::Strings;
 use std::rc::Rc;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 
 pub(in super::super) struct TargetContextMenuRequest {
     parent: HWND,
@@ -14,7 +13,8 @@ pub(in super::super) struct TargetContextMenuRequest {
     from_keyboard: bool,
     enable_target: bool,
     strings: &'static Strings,
-    targets: Vec<TargetId>,
+    targets: Rc<Vec<TargetProcess>>,
+    selected: Vec<usize>,
 }
 
 impl TargetContextMenuRequest {
@@ -46,9 +46,10 @@ impl TargetContextMenuRequest {
         }
         app.reload_config(Reload::IfChanged);
         let targets: Vec<_> = self
-            .targets
+            .selected
             .iter()
-            .filter_map(|id| app.config.targets.find_target(id.key()).cloned())
+            .filter_map(|&i| selected_target(&app.config, &self.targets, i))
+            .cloned()
             .collect();
         if targets.is_empty() {
             return None;
@@ -77,15 +78,26 @@ impl TargetContextMenuRequest {
     }
 }
 
+fn selected_target<'a>(
+    config: &'a AppConfig,
+    previous: &[TargetProcess],
+    index: usize,
+) -> Option<&'a TargetProcess> {
+    let i = super::locate(&config.targets, previous[index].identity(), index)?;
+    Some(&config.targets[i])
+}
+
 fn edit_targets(
     config: &mut AppConfig,
     targets: &[TargetProcess],
     edit: impl Fn(&mut AppConfig, usize) -> bool,
 ) -> bool {
+    let mut next = 0;
     let mut changed = false;
     for target in targets {
-        if let Some(index) = config.targets.target_index(target.identity()) {
-            changed |= edit(config, index);
+        if let Some(i) = super::locate(&config.targets, target.identity(), next) {
+            changed |= edit(config, i);
+            next = i + 1;
         }
     }
     changed
@@ -118,7 +130,7 @@ impl AppWindow {
         {
             return;
         }
-        let row = selection::first_selected_row(self.controls.target_list);
+        let row = selection::first_selected_row(self.target_list.hwnd);
         if self.config.remove_targets(targets) {
             self.restore_stopped_targets(targets);
             self.runtime
@@ -128,7 +140,7 @@ impl AppWindow {
             self.refresh_targets();
             self.tick();
             if let Some((row, last)) = row.zip(self.target_list.rows.len().checked_sub(1)) {
-                selection::select_only(self.controls.target_list, Some(row.min(last)));
+                selection::select_only(self.target_list.hwnd, Some(row.min(last)));
             }
         }
     }
@@ -137,7 +149,7 @@ impl AppWindow {
         &mut self,
         lparam: LPARAM,
     ) -> Option<TargetContextMenuRequest> {
-        let list = self.controls.target_list;
+        let list = self.target_list.hwnd;
         let from_keyboard = lparam.0 == -1;
         let screen_point = lparam_point(lparam);
         if !from_keyboard {
@@ -151,23 +163,24 @@ impl AppWindow {
             }
         }
         // 메뉴가 열려 있는 동안 순서나 등록 내용이 바뀌어도 같은 파일명과 PID에만 적용
-        let mut targets: Vec<_> = selection::selected_rows(list)
-            .filter_map(|row| self.target_at_row(row).map(|(_, t)| t.owned_identity()))
+        let targets = self.target_list.targets.clone();
+        let mut selected: Vec<_> = selection::selected_rows(list)
+            .filter_map(|row| self.target_list.rows.get(row).map(|r| r.index))
             .collect();
+        // 설정 인덱스는 이미 파일명과 PID 순서
+        selected.sort_unstable();
         self.reload_config(Reload::IfChanged);
         let mut any_enabled = false;
-        targets.retain(|id| {
-            let Some(target) = self.config.targets.find_target(id.key()) else {
+        selected.retain(|&i| {
+            let Some(target) = selected_target(&self.config, &targets, i) else {
                 return false;
             };
             any_enabled |= target.enabled;
             true
         });
-        if targets.is_empty() {
+        if selected.is_empty() {
             return None;
         }
-        // 일괄 삭제와 복구는 등록 키 순서로 두 목록을 순회
-        targets.sort_unstable_by(|a, b| a.key().cmp(&b.key()));
         let anchor = if from_keyboard {
             keyboard_menu_anchor(list)?
         } else {
@@ -180,6 +193,7 @@ impl AppWindow {
             enable_target: !any_enabled,
             strings: self.strings,
             targets,
+            selected,
         })
     }
 }
@@ -195,4 +209,25 @@ fn keyboard_menu_anchor(list: HWND) -> Option<POINT> {
     unsafe { ClientToScreen(list, &mut anchor) }
         .as_bool()
         .then_some(anchor)
+}
+
+#[cfg(test)]
+#[test]
+fn selection_follows_names_and_pids_across_insertions_and_removals() {
+    let mut config = crate::fixtures::config(&["b.exe", "c.exe", "d.exe"]);
+    config.add_pid_target("b.exe", 8);
+    let selected = config.targets.clone();
+    config.add_target("a.exe");
+    config.remove_target_at(3);
+    config.add_pid_target("b.exe", 4);
+    let disable = |config: &mut AppConfig, i| config.set_target_enabled_at(i, false);
+    assert!(edit_targets(&mut config, &selected, disable));
+    assert!(!edit_targets(&mut config, &selected, disable));
+    let enabled: Vec<_> = config
+        .targets
+        .iter()
+        .filter(|t| t.enabled)
+        .map(TargetProcess::identity)
+        .collect();
+    assert_eq!(enabled, [("a.exe", None), ("b.exe", Some(4))]);
 }

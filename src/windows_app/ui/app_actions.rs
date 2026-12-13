@@ -1,109 +1,106 @@
 use super::Reload;
-use super::constants::*;
-use super::issues::IssueContext;
 use super::message_dialog::IssueDialogResult;
+use super::prelude::*;
 use super::settings_window::prompt_settings;
 use super::single_instance::show_main_window;
-use super::state::StatusIssue;
+use super::status::IssueContext;
+use super::status::StatusIssue;
 use super::target_note_prompt::prompt_target_note;
 use super::targets::TargetContextMenuRequest;
 use super::theme::resolve_theme;
-use super::tray::TrayMenuRequest;
-use super::win32::Command;
-use super::{AppWindow, InfoDialogRequest, ProcessListSource, win32};
+use super::{AppWindow, ProcessSource};
 use crate::config::{PreferenceUpdate, Preferences, TargetProcess};
-use crate::windows_app::error::Result;
 use std::cell::RefCell;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, LBN_DBLCLK, SW_HIDE, ShowWindow,
-};
 
-pub(super) enum MainWindowAction {
+pub(super) enum Action {
     OpenSettings,
     EditTargetNote(Vec<TargetProcess>),
     ShowIssues(u16),
-    ShowInfo(InfoDialogRequest),
-    ShowTrayMenu(TrayMenuRequest),
+    ShowPidHelp,
+    ShowTrayMenu,
     ShowTargetContextMenu(TargetContextMenuRequest),
+    RefreshTheme,
+    ShowProcessResults(std::rc::Rc<super::search_picker::SearchPicker>),
     ShowMainWindow,
     HideToTray,
     Close,
 }
 
-pub(super) fn execute_main_window_action(state: &RefCell<AppWindow>, action: MainWindowAction) {
-    use MainWindowAction::*;
-    match action {
-        OpenSettings => {
-            let (parent, resources, initial) = {
-                let app = state.borrow();
-                (app.hwnd, app.resources, Preferences::from(&app.config))
-            };
-            let result = prompt_settings(parent, resources, initial, |updates| {
-                let mut app = state.borrow_mut();
-                if !app.runtime.live.ending() {
-                    for update in updates {
-                        app.apply_settings_update(update);
+// 메뉴나 대화상자가 창 메시지를 다시 보낼 수 있어 AppWindow를 빌린 참조를 놓은 뒤 실행
+impl Action {
+    pub(super) fn run(self, hwnd: HWND, state: &RefCell<AppWindow>) {
+        use Action::*;
+        match self {
+            OpenSettings => {
+                let (resources, initial) = {
+                    let app = state.borrow();
+                    (app.resources, Preferences::from(&app.config))
+                };
+                let result = prompt_settings(hwnd, resources, initial, |updates| {
+                    let mut app = state.borrow_mut();
+                    if !app.runtime.live.ending() {
+                        for update in updates {
+                            app.apply_settings_update(update);
+                        }
                     }
-                }
-                Preferences::from(&app.config)
-            });
-            state.borrow_mut().settings_window_open = false;
-            report_dialog_error(state, "settings-window-failed", result);
-        }
-        EditTargetNote(targets) => {
-            let owner = state.borrow().dialog_owner();
-            let result = prompt_target_note(owner, &targets, |note| {
-                let mut app = state.borrow_mut();
-                app.runtime.live.ending() || app.save_target_note(&targets, note)
-            });
-            report_dialog_error(state, "target-note-window-failed", result);
-        }
-        ShowIssues(issues) => show_issues(state, issues),
-        ShowInfo(info) => info.show(),
-        ShowTrayMenu(menu) => {
-            let next = menu
-                .show()
-                .filter(|_| !state.borrow().runtime.live.ending())
-                .and_then(|id| {
-                    state.borrow_mut().command(Command {
-                        id,
-                        notification: 0,
-                        source: HWND::default(),
-                    })
+                    Preferences::from(&app.config)
                 });
-            if let Some(next) = next {
-                execute_main_window_action(state, next);
+                state.borrow_mut().settings_window_open = false;
+                report_dialog_error(state, "settings-window-failed", result);
             }
-        }
-        ShowTargetContextMenu(menu) => {
-            if let Some(id) = menu.show() {
-                let note = menu.apply(&mut state.borrow_mut(), id);
-                if let Some(request) = note {
-                    execute_main_window_action(state, EditTargetNote(request));
+            EditTargetNote(targets) => {
+                let owner = state.borrow().dialog_owner();
+                let result = prompt_target_note(owner, &targets, |note| {
+                    let mut app = state.borrow_mut();
+                    app.runtime.live.ending() || app.save_target_note(&targets, note)
+                });
+                report_dialog_error(state, "target-note-window-failed", result);
+            }
+            ShowIssues(issues) => show_issues(state, issues),
+            ShowPidHelp => {
+                let owner = state.borrow().dialog_owner();
+                let text = owner.language.strings();
+                let _ = owner.info(text.pid_details_help_title(), text.pid_details_help());
+            }
+            ShowTrayMenu => {
+                let menu = state.borrow().prepare_tray_menu();
+                let Some(id) = menu.show() else { return };
+                if state.borrow().runtime.live.ending() {
+                    return;
+                }
+                let command = Command::from_message(WPARAM(id as usize), LPARAM(0));
+                let next = state.borrow_mut().command(command);
+                if let Some(next) = next {
+                    next.run(hwnd, state);
                 }
             }
-        }
-        MainWindowAction::ShowMainWindow => {
-            let hwnd = state.borrow().hwnd;
-            show_main_window(hwnd);
-        }
-        MainWindowAction::HideToTray => {
-            let hwnd = state.borrow().hwnd;
-            unsafe {
+            ShowTargetContextMenu(menu) => {
+                let next = menu
+                    .show()
+                    .and_then(|id| menu.apply(&mut state.borrow_mut(), id));
+                if let Some(request) = next {
+                    EditTargetNote(request).run(hwnd, state);
+                }
+            }
+            RefreshTheme => {
+                let flags = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW;
+                let _ = win32::redraw(hwnd, None, flags);
+            }
+            ShowProcessResults(picker) => picker.show_pending(),
+            ShowMainWindow => show_main_window(hwnd),
+            HideToTray => unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
-            }
-        }
-        MainWindowAction::Close => {
-            let warning = state.borrow_mut().prepare_for_destroy();
-            let hwnd = state.borrow().hwnd;
-            if let Some(warning) = warning
-                && !state.borrow().runtime.live.ending()
-            {
-                warning.report();
-            }
-            unsafe {
-                let _ = DestroyWindow(hwnd);
+            },
+            Close => {
+                let warning = state.borrow_mut().prepare_for_destroy();
+                if let Some(warning) = warning
+                    && !state.borrow().runtime.live.ending()
+                {
+                    warning.report();
+                }
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
             }
         }
     }
@@ -134,7 +131,10 @@ fn show_issues(state: &RefCell<AppWindow>, visible_at_open: u16) {
             IssueDialogResult::Ignored => {
                 let notice = state.borrow_mut().ignore_issue(issue);
                 if let Some(notice) = notice {
-                    notice.show();
+                    let _ = notice.info(
+                        crate::i18n::APP_TITLE,
+                        notice.language.strings().issue_ignored_explanation(),
+                    );
                 }
             }
         }
@@ -157,38 +157,39 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn command(&mut self, command: Command) -> Option<MainWindowAction> {
+    pub(super) fn command(&mut self, command: Command) -> Option<Action> {
+        use Action::*;
         let Command {
             id,
             notification,
             source,
         } = command;
-        if self.is_process_results_window(source) {
+        if self.search.is_results_window(source) {
             return None;
         }
         // 검색란에서 목록으로 포커스를 옮겨도 Ctrl이나 Shift로 기존 선택을 이어갈 수 있게 함
         if id != ID_TARGETS && !(id == ID_RUNNING && notification == EN_KILLFOCUS as u16) {
-            self.clear_target_selection();
+            self.target_list.clear_selection();
         }
         if !matches!(id, ID_RUNNING | ID_PROCESS_SEARCH_TOGGLE | ID_ADD_SELECTED) {
-            self.hide_process_results();
+            self.search.hide_results();
         }
 
         match id {
-            ID_SHOW => return Some(MainWindowAction::ShowMainWindow),
+            ID_SHOW => return Some(ShowMainWindow),
             ID_ADD_SELECTED => self.add_process_picker_target(),
             ID_PROCESS_SOURCE => {
                 let index = self.search.scope.as_mut()?.selection_change(notification)?;
                 self.set_process_list_source(if index == 0 {
-                    ProcessListSource::AudioSessions
+                    ProcessSource::AudioSessions
                 } else {
-                    ProcessListSource::AllProcesses
+                    ProcessSource::AllProcesses
                 });
             }
             ID_TOGGLE_PROCESS_DETAILS => {
-                self.set_process_details(win32::is_checked(self.controls.pid_toggle))
+                self.set_process_details(win32::is_checked(self.search.pid_toggle))
             }
-            ID_PID_DETAILS_HELP => return Some(self.pid_details_help_action()),
+            ID_PID_DETAILS_HELP => return Some(ShowPidHelp),
             ID_RUNNING if notification == EN_CHANGE as u16 => {
                 self.search_running_processes(true);
             }
@@ -198,21 +199,20 @@ impl AppWindow {
             ID_PROCESS_SEARCH_TOGGLE => self.toggle_process_results(),
             ID_SETTINGS => {
                 self.settings_window_open = true;
-                return Some(MainWindowAction::OpenSettings);
+                return Some(OpenSettings);
             }
-            ID_ISSUE_DETAILS => return self.issue_details_action(),
+            ID_ISSUE_DETAILS => {
+                let mask = self.issues.visible_mask();
+                return (mask != 0).then_some(ShowIssues(mask));
+            }
             ID_STATUS | ID_PAUSE => self.toggle_pause(),
             ID_HIDE => {
-                return self
-                    .prepare_hide_to_tray()
-                    .then_some(MainWindowAction::HideToTray);
+                return self.prepare_hide_to_tray().then_some(HideToTray);
             }
-            ID_QUIT => return Some(MainWindowAction::Close),
+            ID_QUIT => return Some(Close),
             ID_TARGETS if notification == LBN_DBLCLK as u16 => {
                 self.reload_config(Reload::IfChanged);
-                return Some(MainWindowAction::EditTargetNote(vec![
-                    self.selected_target()?.clone(),
-                ]));
+                return Some(EditTargetNote(vec![self.selected_target()?.clone()]));
             }
             _ => {}
         }

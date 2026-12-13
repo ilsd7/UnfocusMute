@@ -1,8 +1,11 @@
+use super::super::prelude::*;
 use super::super::search_picker::PickerSuggestion;
+use super::SearchUpdate::{ChangeMode, RefreshChoices};
 use super::{
-    AppWindow, ListCoverage, PROCESS_REFRESH_STALE_INTERVAL, ProcessListSource, ProcessSearch,
-    SearchPicker, SearchUpdate, replace_text_if_changed, win32,
+    AppWindow, ListCoverage, PROCESS_REFRESH_STALE_INTERVAL, ProcessSearch, ProcessSource,
+    SearchPicker, SearchUpdate, win32,
 };
+use crate::config::AppConfig;
 use crate::i18n::Language;
 use crate::windows_app::process::ProcessInfo;
 use std::time::Instant;
@@ -35,11 +38,21 @@ fn search<'a>(
     search
 }
 
-fn with_picker(mut search: ProcessSearch) -> (win32::TestWindow, ProcessSearch, String) {
+fn with_picker(mut search: ProcessSearch) -> (win32::TestWindow, ProcessSearch) {
     let (parent, picker) = SearchPicker::message_only();
     search.picker = Some(picker);
     search.last_refresh = Some(Instant::now());
-    (parent, search, String::new())
+    (parent, search)
+}
+
+fn keyboard_search(query: ProcessSearch) -> (win32::TestWindow, AppWindow, HWND) {
+    let (parent, search) = with_picker(query);
+    win32::reset_test_keyboard();
+    let edit = picker(&search).edit();
+    let mut app = AppWindow::for_test(Default::default(), None);
+    app.search = search;
+    app.search.show_matches(NEW_QUERY, app.strings, true);
+    (parent, app, edit)
 }
 
 fn update(search: &mut ProcessSearch, update: SearchUpdate) {
@@ -52,7 +65,7 @@ fn picker(search: &ProcessSearch) -> &SearchPicker {
 
 #[test]
 fn audio_notifications_refresh_an_idle_search_after_an_incomplete_read() {
-    let (_window, mut search, _) = with_picker(search(false, "", []));
+    let (_window, mut search) = with_picker(search(false, "", []));
     let edit = picker(&search).edit();
     assert!(search.refresh_on_audio_change(edit));
     scan(&mut search, &[], Err("output unavailable"));
@@ -70,7 +83,7 @@ fn audio_notifications_refresh_an_idle_search_after_an_incomplete_read() {
     search.request = super::RegistrationRequest::Chosen(0);
     assert!(!search.refresh_on_audio_change(edit));
     search.request = super::RegistrationRequest::Input;
-    search.source = ProcessListSource::AllProcesses;
+    search.source = ProcessSource::AllProcesses;
     assert!(!search.refresh_on_audio_change(edit));
 }
 
@@ -78,7 +91,6 @@ fn audio_notifications_refresh_an_idle_search_after_an_incomplete_read() {
 fn picker_and_monitor_clear_only_their_own_errors() {
     use super::ProcessRead;
     use super::StatusIssue::{AudioUnavailable, ProcessListUnavailable};
-    use windows::Win32::UI::WindowsAndMessaging::HWND_MESSAGE;
 
     let mut app = AppWindow::for_test(Default::default(), Some(HWND_MESSAGE));
     app.runtime.live.end_session();
@@ -95,9 +107,9 @@ fn picker_and_monitor_clear_only_their_own_errors() {
     assert!(app.issues.contains(AudioUnavailable));
 }
 
-fn selected_target(search: &ProcessSearch, text: &mut String) -> Option<(String, Option<u32>)> {
+fn selected_target(search: &ProcessSearch) -> Option<(String, Option<u32>)> {
     search
-        .target(search.read_input(text)?)
+        .target(&search.read_input()?)
         .map(|(name, pid)| (name.into_owned(), pid))
 }
 
@@ -105,6 +117,7 @@ fn pid_for(search: &ProcessSearch, text: &str) -> Option<u32> {
     search.target(text).and_then(|(_, pid)| pid)
 }
 
+#[track_caller]
 fn assert_chosen(search: &mut ProcessSearch, row: usize, expected: (&str, Option<u32>)) {
     search.choose_result(row);
     let (name, pid) = search.target("").unwrap();
@@ -121,7 +134,7 @@ fn choosing_windows_filenames_preserves_distinct_registrations() {
     ];
     for by_pid in [false, true] {
         let mut search = search(by_pid, "", files);
-        let mut config = crate::config::AppConfig::default();
+        let mut config = AppConfig::default();
         refilter(&mut search, Language::En);
         for (row, (name, pid)) in files.into_iter().enumerate() {
             search.choose_result(row);
@@ -133,13 +146,13 @@ fn choosing_windows_filenames_preserves_distinct_registrations() {
 }
 
 fn refilter(search: &mut ProcessSearch, language: Language) {
-    search.show_matches(SearchUpdate::RefreshChoices, language.strings(), true);
+    search.show_matches(RefreshChoices, language.strings(), true);
 }
 
 fn scan(
     search: &mut ProcessSearch,
     rows: &[(&str, u32)],
-    coverage: Result<bool, &'static str>,
+    coverage: std::result::Result<bool, &'static str>,
 ) -> bool {
     let (changed, _) = search.list.refresh(|next| {
         next.extend(rows.iter().copied().map(process));
@@ -152,20 +165,11 @@ fn scan(
 #[test]
 fn caret_keys_edit_text_without_committing_the_highlighted_row() {
     use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RIGHT, VK_SPACE,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN;
 
     for (by_pid, query) in [(false, ""), (false, "game"), (true, ""), (true, "game")] {
         let second_name = if by_pid { "game.exe" } else { "game2.exe" };
         let rows = [("game.exe", 101), (second_name, 202)];
-        let (_parent, search, mut text) = with_picker(search(by_pid, query, rows));
-        win32::reset_test_keyboard();
-        let edit = picker(&search).edit();
-        let mut app = AppWindow::for_test(Default::default(), None);
-        app.search = search;
-        app.search.show_matches(NEW_QUERY, app.strings, true);
+        let (_parent, mut app, edit) = keyboard_search(search(by_pid, query, rows));
         let press = |app: &mut AppWindow, key: VIRTUAL_KEY| {
             let msg = win32::test_message(edit, WM_KEYDOWN, key.0.into(), 0);
             app.handle_pretranslated_message(&msg)
@@ -197,9 +201,9 @@ fn caret_keys_edit_text_without_committing_the_highlighted_row() {
             assert!(!results.handles_row_key(VK_END, edit));
             assert_eq!(results.suggestion(edit), Some(PickerSuggestion::Row(1)));
             assert_eq!(app.search.request.row(), Some(0));
-            let input = app.search.read_input(&mut text).unwrap();
-            assert_eq!(pid_for(&app.search, input), by_pid.then_some(101));
-            assert!(text.is_empty());
+            let input = app.search.read_input().unwrap();
+            assert_eq!(pid_for(&app.search, &input), by_pid.then_some(101));
+            assert!(matches!(input, std::borrow::Cow::Borrowed("")));
             results.assert_edit_text(if by_pid {
                 "game.exe (PID 101)"
             } else {
@@ -218,23 +222,15 @@ fn caret_keys_edit_text_without_committing_the_highlighted_row() {
 
 #[test]
 fn tab_accepts_the_highlighted_candidate_then_allows_focus_to_move() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_TAB};
-    use windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN;
-
     for by_pid in [false, true] {
         let name = "steam.exe";
-        let (_parent, search, mut text) = with_picker(search(by_pid, "st", [(name, 101)]));
-        win32::reset_test_keyboard();
-        let edit = picker(&search).edit();
-        let mut app = AppWindow::for_test(Default::default(), None);
-        app.search = search;
-        app.search.show_matches(NEW_QUERY, app.strings, true);
+        let (_parent, mut app, edit) = keyboard_search(search(by_pid, "st", [(name, 101)]));
         assert!(picker(&app.search).move_selection(VK_DOWN));
         let tab = win32::test_message(edit, WM_KEYDOWN, VK_TAB.0.into(), 0);
         assert!(app.handle_pretranslated_message(&tab));
         assert!(!picker(&app.search).open_or_pending());
         assert_eq!(
-            selected_target(&app.search, &mut text),
+            selected_target(&app.search),
             Some((name.into(), by_pid.then_some(101)))
         );
         let held_tab = win32::test_message(edit, WM_KEYDOWN, VK_TAB.0.into(), 1 << 30);
@@ -252,7 +248,7 @@ fn changing_mode_keeps_the_chosen_app_as_its_pids_change() {
             .chain([("game.exe.bin", 404)])
             .collect::<Vec<_>>()
     };
-    let (_parent, mut search, mut text) = with_picker(search(false, "game", rows(&[101])));
+    let (_parent, mut search) = with_picker(search(false, "game", rows(&[101])));
     let refresh = |search: &mut ProcessSearch, event, pids, replacement| {
         search.list.rows = process_list(rows(pids).into_iter().chain(replacement));
         update(search, event);
@@ -261,9 +257,9 @@ fn changing_mode_keeps_the_chosen_app_as_its_pids_change() {
     search.choose_result(1);
     search.by_pid = true;
     for (event, pids) in [
-        (SearchUpdate::ChangeMode, &[][..]),
-        (SearchUpdate::RefreshChoices, &[101]),
-        (SearchUpdate::RefreshChoices, &[101, 303]),
+        (ChangeMode, &[][..]),
+        (RefreshChoices, &[101]),
+        (RefreshChoices, &[101, 303]),
     ] {
         refresh(&mut search, event, pids, None);
         let shown = search.rows.matching().map(|choice| choice.pid.unwrap());
@@ -281,37 +277,32 @@ fn changing_mode_keeps_the_chosen_app_as_its_pids_change() {
     }
     search.choose_result(1);
     search.list.coverage = ListCoverage::Partial;
-    let target = |search: &ProcessSearch, text: &mut String| {
-        let input = search.read_input(text).unwrap();
-        search.refreshed_pid_target(input).and_then(|(_, pid)| pid)
+    let target = |search: &ProcessSearch| {
+        let input = search.read_input().unwrap();
+        search.refreshed_pid_target(&input).and_then(|(_, pid)| pid)
     };
-    assert_eq!(target(&search, &mut text), Some(303));
+    assert_eq!(target(&search), Some(303));
     for (pids, replacement, expected) in [
         (&[101, 202, 303][..], None, Some(303)),
         (&[101][..], Some(("replacement.exe", 303)), None),
     ] {
-        refresh(&mut search, SearchUpdate::RefreshChoices, pids, replacement);
-        assert_eq!(target(&search, &mut text), expected);
+        refresh(&mut search, RefreshChoices, pids, replacement);
+        assert_eq!(target(&search), expected);
     }
 
     search.by_pid = false;
-    update(&mut search, SearchUpdate::ChangeMode);
-    assert_eq!(
-        selected_target(&search, &mut text),
-        Some(("game.exe".into(), None))
-    );
+    update(&mut search, ChangeMode);
+    assert_eq!(selected_target(&search), Some(("game.exe".into(), None)));
 }
 
 #[test]
 fn registering_a_chosen_filename_after_exit_keeps_the_original_target() {
-    use crate::config::AppConfig;
-
     let rows = [("game-helper.exe", 202), ("game.exe", 101)];
-    let (_parent, mut search, mut text) = with_picker(search(false, "game", rows));
+    let (_parent, mut search) = with_picker(search(false, "game", rows));
     update(&mut search, NEW_QUERY);
     search.choose_result(1);
     search.list.rows.retain(|p| p.pid != 101);
-    update(&mut search, SearchUpdate::RefreshChoices);
+    update(&mut search, RefreshChoices);
 
     assert_eq!(search.request.row(), None);
     picker(&search).assert_edit_text("game.exe");
@@ -323,7 +314,7 @@ fn registering_a_chosen_filename_after_exit_keeps_the_original_target() {
 
     search.choose_result(0);
     assert_eq!(
-        selected_target(&search, &mut text),
+        selected_target(&search),
         Some(("game-helper.exe".into(), None))
     );
 }
@@ -381,7 +372,7 @@ fn typing_reports_only_changes_to_the_visible_rows() {
 
 #[test]
 fn numeric_pid_input_and_explicit_filename_choices_remain_distinct() {
-    let (_parent, mut search, mut text) = with_picker(search(false, "", []));
+    let (_parent, mut search) = with_picker(search(false, "", []));
     for (query, expected) in [
         ("123", Some(123)),
         ("١٢٣", Some(123)),
@@ -400,9 +391,9 @@ fn numeric_pid_input_and_explicit_filename_choices_remain_distinct() {
         search.list.rows = process_list([(filename.as_str(), 456), ("player.exe", 123)]);
         search.list.rows.sort_by(|a, b| a.name.cmp(&b.name));
         update(&mut search, NEW_QUERY);
-        let input = search.read_input(&mut text).unwrap();
+        let input = search.read_input().unwrap();
         assert_eq!(input, query);
-        assert_eq!(pid_for(&search, input), expected, "{query}");
+        assert_eq!(pid_for(&search, &input), expected, "{query}");
         let row = search
             .rows
             .matching()
@@ -411,15 +402,13 @@ fn numeric_pid_input_and_explicit_filename_choices_remain_distinct() {
         assert_chosen(&mut search, row, (filename.as_str(), Some(456)));
 
         search.by_pid = false;
-        update(&mut search, SearchUpdate::ChangeMode);
+        update(&mut search, ChangeMode);
         assert_chosen(&mut search, 0, (filename.as_str(), None));
     }
 }
 
 #[test]
 fn pid_registration_rechecks_the_original_input_before_adding_the_target() {
-    use crate::config::AppConfig;
-
     const GAME: (&str, u32) = ("game.exe", 3408);
     const SIBLING: (&str, u32) = ("game.exe", 13408);
     const REUSED: (&str, u32) = ("game-helper.exe", 3408);
@@ -444,7 +433,9 @@ fn pid_registration_rechecks_the_original_input_before_adding_the_target() {
     ] {
         let mut search = search(true, query, []);
         scan(&mut search, before, Ok(true));
-        search.remember_pid_candidate(query);
+        if let Some(request) = search.pid_candidate(query) {
+            search.request = request;
+        }
         scan(&mut search, after, Ok(complete));
         let mut config = AppConfig::default();
         if let Some((name, pid)) = search.refreshed_pid_target(query) {
@@ -500,11 +491,8 @@ fn losing_an_explicit_pid_choice_blocks_both_name_and_prefix_inference() {
 
 #[test]
 fn filename_registration_uses_only_the_text_or_a_confirmed_choice() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN;
-
-    let (_parent, mut search, mut text) = with_picker(search(false, "", [("game.bin.exe", 101)]));
-    let mut target_name =
-        |search: &ProcessSearch| selected_target(search, &mut text).map(|(name, _)| name);
+    let (_parent, mut search) = with_picker(search(false, "", [("game.bin.exe", 101)]));
+    let target_name = |search: &ProcessSearch| selected_target(search).map(|(name, _)| name);
     for (query, literal) in [("game.bin", Some("game.bin")), ("game", None)] {
         search.query = query.into();
         update(&mut search, NEW_QUERY);
@@ -530,22 +518,10 @@ fn search_cache_expires_on_timeout_or_an_audio_change_in_audio_mode() {
     assert!(!search.refresh_due());
     search.invalidate_audio_sessions();
     assert_eq!(search.last_refresh, None);
-    search.source = ProcessListSource::AllProcesses;
+    search.source = ProcessSource::AllProcesses;
     search.last_refresh = Some(now);
     search.invalidate_audio_sessions();
     assert_eq!(search.last_refresh, Some(now));
     search.last_refresh = Some(now - PROCESS_REFRESH_STALE_INTERVAL);
     assert!(search.refresh_due());
-}
-
-#[test]
-fn text_updates_reuse_and_clear_the_scratch_buffer() {
-    let mut current = String::from("game.exe");
-    let mut next = String::new();
-    for (text, changed) in [("game.exe", false), ("chat.exe", true)] {
-        next.push_str(text);
-        assert_eq!(replace_text_if_changed(&mut current, &mut next), changed);
-        assert_eq!(current, text);
-        assert!(next.is_empty());
-    }
 }

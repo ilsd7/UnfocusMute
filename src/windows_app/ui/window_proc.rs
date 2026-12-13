@@ -1,21 +1,15 @@
 mod surface;
+use super::prelude::*;
 
 use surface::handle_window_surface;
 
-use super::app_actions::execute_main_window_action;
-use super::constants::*;
-use super::runtime_state::MonitorPhase;
 use super::tray::TrayEvent;
-use super::win32::{Command, default_button_message_result, loword};
+use super::win32::{default_button_message_result, loword};
 use super::window_position::{apply_window_minmax_info, constrain_sizing_rect};
-use super::{AppWindow, MainWindowAction, single_instance, win32};
+use super::{Action, AppWindow, single_instance::HANDOFF_REJECTED};
 use crate::windows_app::audio::LiveMutes;
 use std::cell::{Cell, RefCell};
-use std::ffi::c_void;
 use std::rc::Rc;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW};
-use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum MainWindowPhase {
@@ -26,8 +20,7 @@ enum MainWindowPhase {
 
 pub(super) struct WindowState {
     pub(super) app: RefCell<AppWindow>,
-    pub(super) target_bottom_row: Rc<Cell<Option<usize>>>,
-    pub(super) target_wheel_remainder: Cell<i32>,
+    pub(super) target_view: Rc<super::targets::Viewport>,
     phase: Cell<MainWindowPhase>,
     live: Rc<LiveMutes>,
     pending_end: Cell<bool>,
@@ -39,8 +32,7 @@ impl WindowState {
     pub(super) fn new(app: AppWindow) -> Self {
         Self {
             live: app.runtime.live.clone(),
-            target_bottom_row: app.target_list.bottom_row.clone(),
-            target_wheel_remainder: Cell::new(0),
+            target_view: app.target_list.view.clone(),
             app: RefCell::new(app),
             phase: Cell::new(MainWindowPhase::Starting),
             pending_end: Cell::new(false),
@@ -152,7 +144,6 @@ pub(super) unsafe extern "system" fn window_proc(
 
 const HANDLED: LRESULT = LRESULT(1);
 const DONE: LRESULT = LRESULT(0);
-const HANDOFF_REJECTED: LRESULT = LRESULT(-1);
 
 impl WindowState {
     unsafe fn dispatch(&self, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -179,34 +170,13 @@ impl WindowState {
             return result;
         }
 
-        if message == WM_COPYDATA {
-            // 구판이 정상 종료하면서 직접 음소거를 풀도록 세션 인계 요청에는 0을 반환
-            if let MonitorPhase::WaitingForHandoff {
-                previous,
-                legacy_pause,
-            } = &mut app.runtime.phase
-                && *previous == HWND(wparam.0 as _)
-            {
-                unsafe { single_instance::update_legacy_pause(lparam, legacy_pause) };
-            }
-            return DONE;
-        }
-        if message == WM_REQUEST_HANDOFF_STATE {
-            let successor = HWND(wparam.0 as *mut c_void);
-            let result = if !app.runtime.active()
-                || !single_instance::handoff_successor_is_valid(successor)
-                || !app.retry_pending_config_save()
-            {
-                HANDOFF_REJECTED
-            } else if app.runtime.paused {
-                LRESULT(single_instance::MONITOR_PAUSED as isize)
-            } else {
-                LRESULT(single_instance::MONITOR_RUNNING as isize)
-            };
-            return result;
-        }
-        use MainWindowAction::*;
+        use Action::*;
         let action = match message {
+            WM_COPYDATA => {
+                unsafe { app.receive_legacy_pause(HWND(wparam.0 as _), lparam) };
+                return DONE;
+            }
+            WM_REQUEST_HANDOFF_STATE => return app.handoff_state(HWND(wparam.0 as _)),
             WM_COMMAND => {
                 let command = Command::from_message(wparam, lparam);
                 if command.id == ID_SHOW && command.notification == 0 {
@@ -215,11 +185,11 @@ impl WindowState {
                     app.command(command)
                 }
             }
-            WM_CONTEXTMENU if HWND(wparam.0 as _) == app.controls.target_list => app
+            WM_CONTEXTMENU if HWND(wparam.0 as _) == app.target_list.hwnd => app
                 .prepare_target_context_menu(lparam)
                 .map(ShowTargetContextMenu),
             WM_CLOSE => {
-                app.hide_process_results();
+                app.search.hide_results();
                 if app.settings_window_open {
                     None
                 } else if app.config.hide_to_tray_on_close {
@@ -230,10 +200,13 @@ impl WindowState {
             }
             WM_TRAY_ICON => TrayEvent::from_callback(lparam).map(|event| match event {
                 TrayEvent::Activate => ShowMainWindow,
-                TrayEvent::Menu => ShowTrayMenu(app.prepare_tray_menu()),
+                TrayEvent::Menu => ShowTrayMenu,
             }),
+            WM_REFRESH_THEME_VISUALS => Some(RefreshTheme),
+            WM_SHOW_PROCESS_RESULTS => app.search.picker.clone().map(ShowProcessResults),
             _ => {
-                let result = unsafe { dispatch_window_message(app, hwnd, message, wparam, lparam) };
+                let result = unsafe { app.window_message(hwnd, message, wparam, lparam) };
+                drop(app);
                 return result.unwrap_or_else(default);
             }
         };
@@ -241,7 +214,7 @@ impl WindowState {
         if let Some(action) = action
             && !self.live.ending()
         {
-            execute_main_window_action(&self.app, action);
+            action.run(hwnd, &self.app);
         }
         DONE
     }
@@ -256,7 +229,8 @@ impl WindowState {
                 }
                 if let Ok(mut app) = self.app.try_borrow_mut() {
                     let app = &mut *app;
-                    app.target_list.clear_descriptions(app.controls.target_list);
+                    app.target_list
+                        .clear_descriptions(0..app.target_list.rows.len());
                     app.runtime.audio = None;
                 }
                 false
@@ -279,110 +253,98 @@ impl WindowState {
     }
 }
 
-unsafe fn dispatch_window_message(
-    mut app: std::cell::RefMut<'_, AppWindow>,
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> Option<LRESULT> {
-    match message {
-        WM_CREATE => {
-            if let Err(error) = unsafe { app.on_create(hwnd) } {
-                app.create_error = Some(error.into_owned());
-                return Some(LRESULT(-1));
+impl AppWindow {
+    unsafe fn window_message(
+        &mut self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<LRESULT> {
+        match message {
+            WM_CREATE => {
+                if let Err(error) = unsafe { self.on_create(hwnd) } {
+                    self.create_error = Some(error.into_owned());
+                    return Some(LRESULT(-1));
+                }
             }
-        }
-        WM_TIMER => {
-            app.timer_tick(wparam.0);
-        }
-        WM_MONITOR_CHANGED => app.process_monitor_changes(false),
-        WM_PROCESS_SEARCH_RESULT_CHOSEN => {
-            app.commit_process_result(wparam.0);
-        }
-        WM_REFRESH_THEME_VISUALS => {
-            drop(app);
-            let _ = super::win32::redraw(
-                hwnd,
-                None,
-                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
-            );
-        }
-        WM_SHOW_PROCESS_RESULTS => {
-            let picker = app.search.picker.clone();
-            drop(app);
-            if let Some(picker) = picker {
-                picker.show_pending();
+            WM_TIMER => self.timer_tick(wparam.0),
+            WM_MONITOR_CHANGED => self.process_monitor_changes(false),
+            WM_PROCESS_SEARCH_RESULT_CHOSEN => self.search.choose_result(wparam.0),
+            _ if super::theme::theme_changed(hwnd, message) => {
+                if message == WM_SETTINGCHANGE && wparam.0 == SPI_SETWORKAREA.0 as usize {
+                    self.update_window_placement(true);
+                }
+                super::popup_menu::finish_incompatible_menu(hwnd);
+                self.refresh_system_theme();
+                return None;
             }
-        }
-        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
-            if message == WM_SETTINGCHANGE && wparam.0 == SPI_SETWORKAREA.0 as usize {
-                app.update_window_placement(true);
+            WM_MEASUREITEM => return self.measure_item(lparam).then_some(HANDLED),
+            WM_DRAWITEM => return self.draw_item(lparam).then_some(HANDLED),
+            WM_WINDOWPOSCHANGED
+                if self.target_list.deferred && unsafe { IsWindowVisible(hwnd).as_bool() } =>
+            {
+                self.prepare_first_display();
+                return None;
             }
-            super::theme::refresh_high_contrast();
-            super::popup_menu::finish_incompatible_menu(hwnd);
-            app.refresh_system_theme();
-            return None;
-        }
-        WM_MEASUREITEM => return app.measure_item(lparam).then_some(HANDLED),
-        WM_DRAWITEM => return app.draw_item(lparam).then_some(HANDLED),
-        WM_SHOWWINDOW => {
-            let visible = wparam.0 != 0 && !app.minimized;
-            app.update_search_visibility(visible);
-        }
-        WM_ACTIVATE if loword(wparam.0 as u32) as u32 == WA_INACTIVE => {
-            let activated_window = HWND(lparam.0 as *mut c_void);
-            if !app.is_process_results_window(activated_window) {
-                app.hide_process_results();
+            WM_SHOWWINDOW => {
+                let visible = wparam.0 != 0 && !self.minimized;
+                if visible {
+                    self.prepare_first_display();
+                }
+                self.update_search_visibility(visible);
             }
-            return None;
-        }
-        WM_LBUTTONDOWN => {
-            if !app.click_search_frame(super::geometry::lparam_point(lparam)) {
-                app.background_click();
+            WM_ACTIVATE if loword(wparam.0 as u32) as u32 == WA_INACTIVE => {
+                let activated_window = HWND(lparam.0 as _);
+                if !self.search.is_results_window(activated_window) {
+                    self.search.hide_results();
+                }
+                return None;
             }
-        }
-        WM_GETMINMAXINFO if lparam.0 != 0 => {
-            let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
-            apply_window_minmax_info(hwnd, info);
-        }
-        WM_SIZING if lparam.0 != 0 => {
-            let rect = unsafe { &mut *(lparam.0 as *mut RECT) };
-            constrain_sizing_rect(hwnd, wparam.0, rect);
-            return Some(HANDLED);
-        }
-        WM_MOVE => {
-            app.update_window_placement(false);
-        }
-        WM_DISPLAYCHANGE | WM_ENABLE => {
-            app.update_window_placement(true);
-            return None;
-        }
-        WM_ENTERSIZEMOVE => {
-            app.hide_process_results();
-            app.interactive_resize = true;
-        }
-        WM_EXITSIZEMOVE => {
-            app.interactive_resize = false;
-            app.update_window_placement(true);
-            app.save_window_placement();
-        }
-        WM_SIZE if wparam.0 == SIZE_MINIMIZED as usize => {
-            app.minimized = true;
-            app.update_search_visibility(false);
-        }
-        WM_SIZE => {
-            if std::mem::take(&mut app.minimized) && unsafe { IsWindowVisible(hwnd).as_bool() } {
-                app.update_search_visibility(true);
+            WM_LBUTTONDOWN => {
+                if !self.click_search_frame(super::geometry::lparam_point(lparam)) {
+                    self.background_click();
+                }
             }
-            app.update_window_placement(true);
+            WM_GETMINMAXINFO if lparam.0 != 0 => {
+                let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+                apply_window_minmax_info(hwnd, info);
+            }
+            WM_SIZING if lparam.0 != 0 => {
+                let rect = unsafe { &mut *(lparam.0 as *mut RECT) };
+                constrain_sizing_rect(hwnd, wparam.0, rect);
+                return Some(HANDLED);
+            }
+            WM_MOVE => self.update_window_placement(false),
+            WM_DISPLAYCHANGE | WM_ENABLE => {
+                self.update_window_placement(true);
+                return None;
+            }
+            WM_ENTERSIZEMOVE => {
+                self.search.hide_results();
+                self.interactive_resize = true;
+            }
+            WM_EXITSIZEMOVE => {
+                self.interactive_resize = false;
+                self.update_window_placement(true);
+                self.save_window_placement();
+            }
+            WM_SIZE if wparam.0 == SIZE_MINIMIZED as usize => {
+                self.minimized = true;
+                self.update_search_visibility(false);
+            }
+            WM_SIZE => {
+                if std::mem::take(&mut self.minimized) && unsafe { IsWindowVisible(hwnd).as_bool() }
+                {
+                    self.update_search_visibility(true);
+                }
+                self.update_window_placement(true);
+            }
+            WM_CTLCOLORSTATIC => return Some(self.static_control_color(wparam)),
+            _ => return None,
         }
-        WM_CTLCOLORSTATIC => {
-            return Some(app.static_control_color(wparam));
-        }
-        _ => return None,
+        Some(DONE)
     }
-    Some(DONE)
 }
 
 #[cfg(test)]

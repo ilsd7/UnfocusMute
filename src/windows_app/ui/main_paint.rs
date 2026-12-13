@@ -1,26 +1,13 @@
 mod header;
-mod target_row;
+use super::prelude::*;
 
-use super::constants::{
-    ID_ADD_SELECTED, ID_PID_DETAILS_HELP, ID_PROCESS_SEARCH_TOGGLE, ID_SETTINGS, ID_TARGETS,
-    WM_SEARCH_EDIT_BACKGROUND,
-};
 use super::geometry::scale_edges;
 use super::main_layout::TARGET_PANEL;
 use super::memory_bitmap::{paint_client, paint_item};
-use super::target_model::TARGET_NOTE_ROW_HEIGHT;
-use super::theme::{active_palette, px};
-use super::win32;
-use super::{AppWindow, popup_menu, shapes, targets::selection};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    GetStockObject, HDC, HGDIOBJ, NULL_BRUSH, OPAQUE, PS_SOLID, RectVisible, SetBkMode,
-    SetTextColor,
-};
-use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODT_LISTBOX, ODT_MENU};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetDlgCtrlID, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_GETFONT,
-};
+use super::targets::TARGET_NOTE_ROW_HEIGHT;
+use super::theme::active_palette;
+use super::{AppWindow, popup_menu, shapes};
+use windows::Win32::UI::Controls::{ODT_LISTBOX, ODT_MENU};
 
 pub(super) unsafe fn draw_without_app(lparam: LPARAM) -> Option<LRESULT> {
     let draw = unsafe { (lparam.0 as *const DRAWITEMSTRUCT).as_ref() }?;
@@ -78,22 +65,6 @@ pub(super) unsafe fn control_color_without_app(
 }
 
 impl AppWindow {
-    pub(super) fn paint_target_list(&self, list: HWND, dc: HDC, top_row: usize, gap: i32) {
-        paint_client(list, dc, |dc, client| {
-            shapes::fill(dc, &client, self.theme.palette.panel);
-            let first = top_row.saturating_sub(usize::from(gap > 0));
-            for row in first..self.target_list.rows.len() {
-                let Some(rect) = super::targets::displayed_row_rect(list, row, gap)
-                    .filter(|rect| rect.top < client.bottom)
-                else {
-                    break;
-                };
-                let selected = selection::selected(list, row);
-                target_row::paint(self, row, rect, dc, selected);
-            }
-        });
-    }
-
     pub(super) fn static_control_color(&self, wparam: WPARAM) -> LRESULT {
         let hdc = HDC(wparam.0 as _);
         unsafe {
@@ -115,7 +86,8 @@ impl AppWindow {
         }
 
         measure.itemHeight =
-            self.measure_target_height(measure.itemID as usize, TARGET_NOTE_ROW_HEIGHT) as u32;
+            self.target_list
+                .measure_height(measure.itemID as usize, TARGET_NOTE_ROW_HEIGHT) as u32;
         true
     }
 
@@ -139,7 +111,7 @@ impl AppWindow {
         {
             return Some(true);
         }
-        if draw.hwndItem == self.controls.status || draw.hwndItem == self.controls.issue_message {
+        if draw.hwndItem == self.header.status || draw.hwndItem == self.header.issue_message {
             self.draw_status_badge(draw);
             return Some(true);
         }

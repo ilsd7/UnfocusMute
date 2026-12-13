@@ -1,27 +1,33 @@
-pub(super) type ConfigFailure = (StatusIssue, String);
+use super::IssueDialogContent;
+
+pub(in super::super) type ConfigFailure = (StatusIssue, String);
 
 #[derive(Default)]
-pub(super) struct IssueState {
+pub(in super::super) struct IssueState {
     flags: u16,
     ignored: u16,
-    details: [Option<String>; STATUS_ISSUE_PRIORITY_ORDER.len()],
+    details: Option<Box<[Option<String>; STATUS_ISSUE_PRIORITY_ORDER.len()]>>,
 }
 
 impl IssueState {
-    pub(super) fn detail(&self, issue: StatusIssue) -> Option<&str> {
-        self.details[issue as usize].as_deref()
+    pub(in super::super) fn detail(&self, issue: StatusIssue) -> Option<&str> {
+        self.details.as_ref()?[issue as usize].as_deref()
     }
 
-    pub(super) fn record_detail(&mut self, issue: StatusIssue, detail: impl Into<String>) {
+    pub(in super::super) fn record_detail(
+        &mut self,
+        issue: StatusIssue,
+        detail: impl Into<String>,
+    ) {
         let detail = detail.into();
-        self.details[issue as usize] = match detail.trim() {
+        self.details.get_or_insert_default()[issue as usize] = match detail.trim() {
             "" => None,
             text if text.len() == detail.len() => Some(detail),
             text => Some(text.to_owned()),
         };
     }
 
-    pub(super) fn set_with_detail(
+    pub(in super::super) fn set_with_detail(
         &mut self,
         issue: StatusIssue,
         detail: impl Into<String>,
@@ -30,29 +36,31 @@ impl IssueState {
         self.set(issue)
     }
 
-    pub(super) fn set(&mut self, issue: StatusIssue) -> bool {
+    pub(in super::super) fn set(&mut self, issue: StatusIssue) -> bool {
         self.update(0, issue.bit())
     }
-    pub(super) fn clear(&mut self, issue: StatusIssue) -> bool {
+    pub(in super::super) fn clear(&mut self, issue: StatusIssue) -> bool {
         self.clear_mask(issue.bit())
     }
-    pub(super) fn clear_mask(&mut self, mask: u16) -> bool {
+    pub(in super::super) fn clear_mask(&mut self, mask: u16) -> bool {
         self.update(mask, 0)
     }
     fn update(&mut self, clear: u16, set: u16) -> bool {
-        for issue in StatusIssue::in_mask(clear) {
-            self.details[issue as usize] = None;
+        if let Some(details) = &mut self.details {
+            for issue in StatusIssue::in_mask(clear) {
+                details[issue as usize] = None;
+            }
         }
         let before = self.visible();
         self.flags = (self.flags & !clear) | set;
         self.visible() != before
     }
 
-    pub(super) fn contains(&self, issue: StatusIssue) -> bool {
+    pub(in super::super) fn contains(&self, issue: StatusIssue) -> bool {
         self.flags & issue.bit() != 0
     }
 
-    pub(super) fn ignore(&mut self, issue: StatusIssue) -> Option<bool> {
+    pub(in super::super) fn ignore(&mut self, issue: StatusIssue) -> Option<bool> {
         if !issue.can_ignore() || !self.contains(issue) {
             return None;
         }
@@ -62,32 +70,26 @@ impl IssueState {
         Some(changed)
     }
 
-    pub(super) fn visible(&self) -> Option<StatusIssue> {
+    pub(in super::super) fn visible(&self) -> Option<StatusIssue> {
         StatusIssue::in_mask(self.visible_mask()).next()
     }
 
-    pub(super) fn visible_mask(&self) -> u16 {
+    pub(in super::super) fn visible_mask(&self) -> u16 {
         self.flags & !self.ignored
     }
 
-    pub(super) fn config_load_failed(&self) -> bool {
+    pub(in super::super) fn config_load_failed(&self) -> bool {
         self.flags & StatusIssue::CONFIG_READ_ERRORS != 0
     }
 
-    pub(super) fn record_config_error(&mut self, (issue, detail): ConfigFailure) -> bool {
+    pub(in super::super) fn record_config_error(&mut self, (issue, detail): ConfigFailure) -> bool {
         self.record_detail(issue, detail);
         self.update(StatusIssue::CONFIG_ERRORS & !issue.bit(), issue.bit())
     }
 
-    pub(super) fn requires_attention(&self) -> bool {
+    pub(in super::super) fn requires_attention(&self) -> bool {
         self.visible_mask() & !StatusIssue::IGNORABLE != 0
     }
-}
-
-pub(super) struct IssueMessage {
-    pub(super) code: &'static str,
-    pub(super) summary: &'static str,
-    pub(super) explanation: Option<&'static str>,
 }
 
 macro_rules! status_issues {
@@ -96,16 +98,22 @@ macro_rules! status_issues {
     ($($issue:ident => ($code:literal, $title:ident $(, $help:ident)?)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         #[repr(u8)]
-        pub(super) enum StatusIssue { $($issue,)+ }
+        pub(in super::super) enum StatusIssue { $($issue,)+ }
 
-        pub(super) const STATUS_ISSUE_PRIORITY_ORDER: [StatusIssue; 14] = [$(StatusIssue::$issue,)+];
+        pub(in super::super) const STATUS_ISSUE_PRIORITY_ORDER: [StatusIssue; 14] = [$(StatusIssue::$issue,)+];
 
         impl StatusIssue {
-            pub(super) fn message(self, s: &'static crate::i18n::Strings) -> IssueMessage {
-                match self {
-                    $(Self::$issue => IssueMessage {
-                        code: $code, summary: s.$title(), explanation: status_issues!(@help s $(, $help)?)
-                    },)+
+            pub(in super::super) fn message(self, s: &'static crate::i18n::Strings) -> IssueDialogContent<'static> {
+                let (code, summary, explanation) = match self {
+                    $(Self::$issue => ($code, s.$title(), status_issues!(@help s $(, $help)?)),)+
+                };
+                IssueDialogContent {
+                    title: s.status_issue(),
+                    summary,
+                    explanation,
+                    detail: None,
+                    diagnostic_code: Some(code),
+                    allow_ignore: self.can_ignore(),
                 }
             }
         }
@@ -131,14 +139,15 @@ status_issues! {
 }
 
 impl StatusIssue {
-    pub(super) const CONFIG_READ_ERRORS: u16 =
+    pub(in super::super) const CONFIG_READ_ERRORS: u16 =
         Self::ConfigLoadFailed.bit() | Self::ConfigInvalid.bit() | Self::ConfigUnsupported.bit();
-    pub(super) const CONFIG_ERRORS: u16 = Self::CONFIG_READ_ERRORS | Self::ConfigSaveFailed.bit();
+    pub(in super::super) const CONFIG_ERRORS: u16 =
+        Self::CONFIG_READ_ERRORS | Self::ConfigSaveFailed.bit();
     const IGNORABLE: u16 = Self::ProcessListUnavailable.bit()
         | Self::StartupUpdateFailed.bit()
         | Self::TrayIconUnavailable.bit();
 
-    pub(super) fn config_read_failure(error: &std::io::Error) -> ConfigFailure {
+    pub(in super::super) fn config_read_failure(error: &std::io::Error) -> ConfigFailure {
         use std::io::ErrorKind;
         let issue = match error.kind() {
             ErrorKind::InvalidData | ErrorKind::FileTooLarge => Self::ConfigInvalid,
@@ -148,11 +157,11 @@ impl StatusIssue {
         (issue, error.to_string())
     }
 
-    pub(super) const fn bit(self) -> u16 {
+    pub(in super::super) const fn bit(self) -> u16 {
         1 << self as u8
     }
 
-    pub(super) fn in_mask(mut mask: u16) -> impl Iterator<Item = Self> {
+    pub(in super::super) fn in_mask(mut mask: u16) -> impl Iterator<Item = Self> {
         std::iter::from_fn(move || {
             let issue = *STATUS_ISSUE_PRIORITY_ORDER.get(mask.trailing_zeros() as usize)?;
             mask &= mask - 1;
@@ -160,23 +169,16 @@ impl StatusIssue {
         })
     }
 
-    pub(super) fn can_ignore(self) -> bool {
+    pub(in super::super) fn can_ignore(self) -> bool {
         Self::IGNORABLE & self.bit() != 0
     }
 
-    pub(super) fn clears_on_acknowledge(self, save_pending: bool) -> bool {
+    pub(in super::super) fn clears_on_acknowledge(self, save_pending: bool) -> bool {
         matches!(
             self,
             Self::ConfigRecovered | Self::ConfigRestored | Self::MuteRestoreIncomplete
         ) || (self == Self::ConfigSaveFailed && !save_pending)
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct StatusSnapshot {
-    pub(super) paused: bool,
-    pub(super) issue: Option<StatusIssue>,
-    pub(super) muted_count: usize,
 }
 
 #[cfg(test)]

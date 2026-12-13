@@ -1,24 +1,11 @@
-use super::AppWindow;
-use super::Reload;
-use super::geometry::lparam_point;
-use super::target_scroll::{last_row_fits, wheel_lines, wheel_steps, wheel_top};
-use super::targets::{focus_clicked_row, set_top_row, target_list_row_at_client_point, top_row};
-use super::theme::{mix_colors, px};
-use super::win32::client_rect;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
-    VK_UP,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, KillTimer, MSG, SetTimer, WM_KEYDOWN, WM_TIMER,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXDRAG, SM_CYDRAG, WM_CANCELMODE, WM_CAPTURECHANGED, WM_KILLFOCUS,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-};
+use super::super::AppWindow;
+use super::super::Reload;
+use super::super::geometry::lparam_point;
+use super::super::prelude::*;
+use super::super::theme::mix_colors;
+use super::super::win32::client_rect;
+use super::viewport::{last_row_fits, wheel_lines, wheel_steps, wheel_top};
+use super::{set_top_row, target_list_row_at_client_point, top_row};
 
 const SCROLL_TIMER: usize = 0x554d;
 
@@ -42,7 +29,7 @@ fn vertical_drop_destination(y: i32, client: RECT, last: usize) -> Option<usize>
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct TargetDrag {
+pub(in super::super) struct TargetDrag {
     source: usize,
     click: Option<POINT>,
     destination: Option<usize>,
@@ -64,7 +51,7 @@ impl TargetDrag {
         from.min(to)..from.max(to) + 1
     }
 
-    pub(super) fn source_at(self, row: usize) -> usize {
+    pub(in super::super) fn source_at(self, row: usize) -> usize {
         let to = self.position();
         if row == to {
             self.source
@@ -78,48 +65,27 @@ impl TargetDrag {
     }
 }
 
-pub(super) fn preview_ink(ink: COLORREF, surface: COLORREF) -> COLORREF {
+pub(in super::super) fn preview_ink(ink: COLORREF, surface: COLORREF) -> COLORREF {
     COLORREF(mix_colors(ink, surface, 1, 4).0 & 0x00ff_ffff)
 }
 
-pub(super) enum DragInput {
-    Move(POINT),
-    Drop(POINT),
-    Wheel(i32, POINT),
-    EdgeTimer,
-    Cancel,
-}
-
-impl DragInput {
-    pub(super) fn from_message(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Self> {
-        Some(match message {
-            WM_MOUSEMOVE => Self::Move(lparam_point(lparam)),
-            WM_LBUTTONUP => Self::Drop(lparam_point(lparam)),
-            WM_MOUSEWHEEL => Self::wheel(wparam, lparam),
-            WM_TIMER if wparam.0 == SCROLL_TIMER => Self::EdgeTimer,
-            WM_CAPTURECHANGED | WM_CANCELMODE | WM_KILLFOCUS => Self::Cancel,
-            _ => return None,
-        })
-    }
-
-    fn wheel(wparam: WPARAM, lparam: LPARAM) -> Self {
-        let delta = super::win32::hiword(wparam.0 as u32) as i16;
-        Self::Wheel(i32::from(delta), lparam_point(lparam))
-    }
-}
-
 impl AppWindow {
-    pub(super) fn begin_target_drag(&mut self, list: HWND, source: usize, start: POINT) -> bool {
+    pub(in super::super) fn begin_target_drag(
+        &mut self,
+        list: HWND,
+        source: usize,
+        start: POINT,
+    ) -> bool {
         if !self.runtime.active()
             || self.target_list.rows.len() < 2
             || self.target_list.rows.len() != self.config.targets.len()
         {
             return false;
         }
-        self.hide_process_results();
-        focus_clicked_row(list, Some(source));
+        self.search.hide_results();
+        self.target_list.view.focus_row(list, Some(source));
         unsafe { SetCapture(list) };
-        self.target_drag = Some(TargetDrag {
+        self.target_list.drag = Some(TargetDrag {
             source,
             click: Some(start),
             destination: Some(source),
@@ -128,16 +94,26 @@ impl AppWindow {
         true
     }
 
-    pub(super) fn handle_target_drag(&mut self, list: HWND, input: DragInput) -> bool {
-        let Some(mut drag) = self.target_drag else {
+    pub(in super::super) fn handle_target_drag(
+        &mut self,
+        list: HWND,
+        message: u32,
+        wp: WPARAM,
+        lp: LPARAM,
+    ) -> bool {
+        let Some(drag) = &mut self.target_list.drag else {
             return false;
         };
-        if unsafe { GetCapture() } != list || !self.runtime.active() {
-            self.cancel_target_drag();
+        if message == WM_TIMER && wp.0 != SCROLL_TIMER {
             return false;
         }
-        match input {
-            DragInput::Move(point) => {
+        if unsafe { GetCapture() } != list || !self.runtime.active() {
+            self.target_list.cancel_drag();
+            return false;
+        }
+        match message {
+            WM_MOUSEMOVE => {
+                let point = lparam_point(lp);
                 if let Some(start) = drag.click {
                     let dx = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(1);
                     let dy = unsafe { GetSystemMetrics(SM_CYDRAG) }.max(1);
@@ -145,60 +121,62 @@ impl AppWindow {
                         return true;
                     }
                     drag.click = None;
-                    self.target_drag = Some(drag);
-                    self.redraw_target_list();
+                    self.target_list.redraw();
                     unsafe {
                         SetTimer(Some(list), SCROLL_TIMER, 100, None);
                     }
                 }
-                self.update_drag_preview(list, point, None);
+                self.target_list.update_drag_preview(point, None);
             }
-            DragInput::Wheel(delta, mut point) if drag.active() => {
+            WM_MOUSEWHEEL if drag.active() => {
+                let mut point = lparam_point(lp);
+                let delta = i32::from(win32::hiword(wp.0 as u32) as i16);
                 let steps = wheel_steps(&mut drag.wheel_remainder, delta);
-                self.target_drag = Some(drag);
                 if steps != 0 && unsafe { ScreenToClient(list, &mut point).as_bool() } {
-                    self.update_drag_preview(list, point, Some(DragScroll::Wheel(steps)));
+                    self.target_list
+                        .update_drag_preview(point, Some(DragScroll::Wheel(steps)));
                 }
             }
-            DragInput::Wheel(..) => return false,
-            DragInput::EdgeTimer => {
+            WM_MOUSEWHEEL => return false,
+            WM_TIMER => {
                 let mut cursor = POINT::default();
                 if drag.active()
                     && unsafe { GetCursorPos(&mut cursor) }.is_ok()
                     && unsafe { ScreenToClient(list, &mut cursor) }.as_bool()
                 {
-                    self.update_drag_preview(list, cursor, Some(DragScroll::Edge));
+                    self.target_list
+                        .update_drag_preview(cursor, Some(DragScroll::Edge));
                 }
             }
-            DragInput::Drop(point) => {
+            WM_LBUTTONUP => {
+                let source = drag.source;
+                let point = lparam_point(lp);
                 let destination = if drag.active() {
-                    self.update_drag_preview(list, point, None);
+                    self.target_list.update_drag_preview(point, None);
                     self.reload_config(Reload::IfChanged);
-                    self.target_drag.and_then(|current| current.destination)
+                    self.target_list
+                        .drag
+                        .and_then(|current| current.destination)
                 } else {
                     None
                 };
-                self.cancel_target_drag();
+                self.target_list.cancel_drag();
                 if let Some(to) = destination
-                    && let Some(movement) = self.config.move_target_row(drag.source, to)
+                    && let Some(movement) = self.config.move_target_row(source, to)
                 {
                     self.save_target_move(movement);
                 }
             }
-            DragInput::Cancel => {
-                self.cancel_target_drag();
+            _ => {
+                self.target_list.cancel_drag();
                 return false;
             }
         }
         true
     }
 
-    pub(super) fn preview_source_row(&self, row: usize) -> usize {
-        self.target_drag.map_or(row, |drag| drag.source_at(row))
-    }
-
-    pub(super) fn handle_target_reorder_key(&mut self, msg: &MSG) -> bool {
-        let list = self.controls.target_list;
+    pub(in super::super) fn handle_target_reorder_key(&mut self, msg: &MSG) -> bool {
+        let list = self.target_list.hwnd;
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         if msg.message != WM_KEYDOWN || msg.hwnd != list || !matches!(key, VK_UP | VK_DOWN) {
             return false;
@@ -213,9 +191,8 @@ impl AppWindow {
         {
             return false;
         }
-        if self.runtime.active()
-            && !self.runtime.live.ending()
-            && self.target_drag.is_none()
+        if self.runtime.is_running()
+            && self.target_list.drag.is_none()
             && let Some(target) = self.selected_target()
         {
             // 설정을 다시 읽으면 행 순서가 바뀔 수 있어 파일명과 PID를 먼저 보관
@@ -228,44 +205,44 @@ impl AppWindow {
             {
                 self.save_target_move(movement);
             } else if !self.config.contains_normalized_target(identity) {
-                self.clear_target_selection();
+                self.target_list.clear_selection();
             }
         }
         true
     }
 
     fn save_target_move(&mut self, movement: crate::config::TargetMove) {
-        let list = self.controls.target_list;
+        let list = self.target_list.hwnd;
         let top = top_row(list);
         if !self.save_reorder(&movement) {
             movement.roll_back(&mut self.config, self.config_store.persisted());
         }
         self.refresh_target_list();
         set_top_row(list, top.max(0) as usize);
-        self.select_target_by_identity(movement.target.key());
+        self.target_list.select(movement.target.key());
     }
 
+    pub(in super::super) fn handle_target_drag_wheel(&mut self, msg: &MSG) -> bool {
+        // 드래그 중에도 휠 메시지는 마우스 아래의 다른 창으로 갈 수 있음
+        msg.message == WM_MOUSEWHEEL
+            && self.target_list.drag.is_some_and(|drag| drag.active())
+            && self.handle_target_drag(self.target_list.hwnd, msg.message, msg.wParam, msg.lParam)
+    }
+}
+
+impl super::TargetList {
     pub(super) fn preview_selected_row(&self) -> Option<usize> {
-        self.target_drag
+        self.drag
             .filter(TargetDrag::active)
             .map(TargetDrag::position)
     }
 
-    pub(super) fn handle_target_drag_wheel(&mut self, msg: &MSG) -> bool {
-        // 드래그 중에도 휠 메시지는 마우스 아래의 다른 창으로 갈 수 있음
-        msg.message == WM_MOUSEWHEEL
-            && self.target_drag.is_some_and(|drag| drag.active())
-            && self.handle_target_drag(
-                self.controls.target_list,
-                DragInput::wheel(msg.wParam, msg.lParam),
-            )
-    }
-
-    fn update_drag_preview(&mut self, list: HWND, point: POINT, scroll: Option<DragScroll>) {
-        let Some((drag, client)) = self.target_drag.zip(client_rect(list)) else {
+    fn update_drag_preview(&mut self, point: POINT, scroll: Option<DragScroll>) {
+        let list = self.hwnd;
+        let Some((drag, client)) = self.drag.zip(client_rect(list)) else {
             return;
         };
-        let count = self.target_list.rows.len();
+        let count = self.rows.len();
         let Some(last) = count.checked_sub(1) else {
             return;
         };
@@ -318,24 +295,24 @@ impl AppWindow {
     }
 
     fn set_preview_destination(&mut self, destination: Option<usize>) {
-        if let Some(drag) = &mut self.target_drag
+        if let Some(drag) = &mut self.drag
             && drag.destination != destination
         {
             let rows = drag.moved_rows(destination);
             drag.destination = destination;
-            self.sync_target_row_heights(rows);
-            self.redraw_target_list();
+            self.sync_heights(rows);
+            self.redraw();
         }
     }
 
-    pub(super) fn cancel_target_drag(&mut self) {
-        let Some(drag) = self.target_drag.take() else {
+    pub(in super::super) fn cancel_drag(&mut self) {
+        let Some(drag) = self.drag.take() else {
             return;
         };
         if drag.destination != Some(drag.source) {
-            self.sync_target_row_heights(drag.moved_rows(None));
+            self.sync_heights(drag.moved_rows(None));
         }
-        let list = self.controls.target_list;
+        let list = self.hwnd;
         unsafe {
             let _ = KillTimer(Some(list), SCROLL_TIMER);
             if GetCapture() == list {
@@ -343,14 +320,14 @@ impl AppWindow {
             }
         }
         if drag.active() {
-            self.redraw_target_list();
+            self.redraw();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::geometry::edges;
+    use super::super::super::geometry::edges;
     use super::*;
     use crate::config::AppConfig;
 

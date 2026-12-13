@@ -1,23 +1,21 @@
+use super::super::prelude::*;
 use super::super::{
     AppWindow,
     drawing::centered_pixel_span_exact,
-    geometry::{edges, inset, point},
+    geometry::{inset, point},
     header_text::{self, HeaderPart},
     main_layout::{
         HEADER_STATUS_HORIZONTAL_PADDING, HEADER_STATUS_ICON_WIDTH, HEADER_TEXT_OFFSET,
         SETTINGS_ICON_SIZE, SETTINGS_TEXT_OFFSET,
     },
     shapes,
-    theme::{SETTINGS_ICON_GLYPH, px},
-    win32::{self, ButtonState},
+    theme::SETTINGS_ICON_GLYPH,
+    win32::ButtonState,
 };
-use windows::Win32::Foundation::{COLORREF, RECT};
-use windows::Win32::Graphics::Gdi::HDC;
-use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 impl AppWindow {
     pub(super) fn draw_status_badge(&self, draw: &DRAWITEMSTRUCT) {
-        let message = draw.hwndItem == self.controls.issue_message;
+        let message = draw.hwndItem == self.header.issue_message;
         let issue_visible = self.issues.visible().is_some();
         let palette = &self.theme.palette;
         let color = if issue_visible {
@@ -42,7 +40,7 @@ impl AppWindow {
         let show_text = message || !issue_visible;
         let padding = px(HEADER_STATUS_HORIZONTAL_PADDING);
         // 오류 문구는 옆 버튼에 그리므로 그 버튼의 폭으로 아이콘 중심을 계산
-        if !show_text && let Some(issue) = win32::client_rect(self.controls.issue_message) {
+        if !show_text && let Some(issue) = win32::client_rect(self.header.issue_message) {
             text.right = text.left + issue.right;
         }
         text.left += if issue_visible {
@@ -57,7 +55,7 @@ impl AppWindow {
             (background, color)
         };
         let font = &self.fonts.list;
-        let status = self.status_display_text;
+        let status = self.status.header;
         let (center_twice, _) = header_text::paint(
             draw.hDC,
             font,

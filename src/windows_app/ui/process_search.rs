@@ -1,19 +1,16 @@
 mod keyboard;
 mod registration;
+use super::AppWindow;
 use super::choice_combo::ChoiceCombo;
-use super::constants::PROCESS_REFRESH_STALE_INTERVAL;
+use super::prelude::*;
 use super::process_choice::{ProcessChoice, ProcessRows, numeric_pid_input};
 use super::search_picker::{SearchFieldPart, SearchPicker};
-use super::state::StatusIssue;
+use super::status::StatusIssue;
 use super::win32::window_text_into;
-use super::{AppWindow, InfoDialogRequest, MainWindowAction, ProcessListSource, win32};
 use crate::i18n::Strings;
-use crate::windows_app::error::AppError;
 use crate::windows_app::process::{ListCoverage, ProcessList, collect_process_snapshot};
 use registration::RegistrationRequest;
 use std::{rc::Rc, time::Instant};
-use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum SearchUpdate {
@@ -28,16 +25,27 @@ pub(super) enum ProcessRead {
     Requested,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum ProcessSource {
+    #[default]
+    AudioSessions,
+    AllProcesses,
+}
+
 #[derive(Default)]
 pub(super) struct ProcessSearch {
+    pub(super) pid_toggle: HWND,
+    pub(super) pid_help: HWND,
+    pub(super) register_button: HWND,
     pub(super) picker: Option<Rc<SearchPicker>>,
     pub(super) scope: Option<ChoiceCombo>,
     list: ProcessList,
     rows: ProcessRows,
     query: String,
+    register_enabled: Option<bool>,
     request: RegistrationRequest,
     last_refresh: Option<Instant>,
-    pub(super) source: ProcessListSource,
+    pub(super) source: ProcessSource,
     pub(super) by_pid: bool,
 }
 impl ProcessSearch {
@@ -47,20 +55,20 @@ impl ProcessSearch {
 
     // 후보를 고르는 도중에는 오디오 변경 알림이 와도 목록 순서를 유지
     fn refresh_on_audio_change(&self, focus: HWND) -> bool {
-        self.source == ProcessListSource::AudioSessions
+        self.source == ProcessSource::AudioSessions
             && self.query.is_empty()
             && self.request.is_typed()
             && self.closed_picker().is_some_and(|p| p.edit() == focus)
     }
 
     pub(super) fn invalidate_audio_sessions(&mut self) {
-        if self.source == ProcessListSource::AudioSessions {
+        if self.source == ProcessSource::AudioSessions {
             self.last_refresh = None;
         }
     }
 
     fn retry_due(&self) -> bool {
-        self.source == ProcessListSource::AudioSessions
+        self.source == ProcessSource::AudioSessions
             && self.list.coverage == ListCoverage::Failed
             && self.refresh_due()
     }
@@ -107,7 +115,7 @@ impl ProcessSearch {
             .as_ref()
             .filter(|_| update == SearchUpdate::RefreshChoices);
         if preserved.is_some() && changed.is_none() {
-            return;
+            return self.update_register_button();
         }
         if let Some(choice) = preserved.and_then(|old| self.request.choice(old)) {
             self.request = match self.rows.visible_index(choice) {
@@ -132,25 +140,67 @@ impl ProcessSearch {
                 sync_edit,
             );
         }
+        self.update_register_button();
     }
 
-    fn choose_result(&mut self, result_index: usize) {
+    fn clear(&mut self, strings: &Strings) {
+        self.query.clear();
+        self.show_matches(SearchUpdate::Query { rebuild: false }, strings, true);
+    }
+
+    pub(super) fn is_results_window(&self, hwnd: HWND) -> bool {
+        self.picker
+            .as_ref()
+            .is_some_and(|picker| picker.is_results_window(hwnd))
+    }
+
+    fn show_results(&self) {
+        if let Some(picker) = &self.picker {
+            picker.focus_edit();
+            picker.request_open();
+        }
+    }
+
+    pub(super) fn hide_results(&self) {
+        if let Some(picker) = &self.picker {
+            picker.hide_popup(self.request.row());
+        }
+    }
+
+    pub(super) fn dismiss_results(&self) -> bool {
+        if let Some(picker) = &self.picker
+            && picker.open_or_pending()
+        {
+            picker.dismiss_to_edit(self.request.row());
+            return true;
+        }
+        false
+    }
+
+    fn update_placeholder(&self, strings: &'static Strings) {
+        if let Some(picker) = &self.picker {
+            let cue = if self.by_pid {
+                strings.pid_search_placeholder()
+            } else {
+                strings.process_search_placeholder()
+            };
+            let empty_hint = (self.source == ProcessSource::AudioSessions
+                && self.list.coverage == ListCoverage::Complete
+                && self.list.rows.is_empty())
+            .then(|| strings.no_audio_apps());
+            picker.set_placeholder(cue, empty_hint);
+        }
+    }
+
+    pub(super) fn choose_result(&mut self, result_index: usize) {
         if let Some(choice) = self.rows.at(result_index) {
             self.request = RegistrationRequest::Chosen(result_index);
             if let Some(picker) = &self.picker {
                 picker.commit_text(result_index, choice.edit_text());
             }
         }
+        self.update_register_button();
     }
-}
-
-fn replace_text_if_changed(current: &mut String, next: &mut String) -> bool {
-    let changed = current != next;
-    if changed {
-        std::mem::swap(current, next);
-    }
-    next.clear();
-    changed
 }
 
 impl AppWindow {
@@ -168,11 +218,11 @@ impl AppWindow {
 
     fn read_processes(&mut self, read: ProcessRead) -> bool {
         let (changed, error) = self.search.list.refresh(|rows| match self.search.source {
-            ProcessListSource::AudioSessions => {
+            ProcessSource::AudioSessions => {
                 super::audio_runtime::refresh_audio_controller(&mut self.runtime.audio, self.hwnd)?
                     .session_processes(rows)
             }
-            ProcessListSource::AllProcesses => collect_process_snapshot(rows),
+            ProcessSource::AllProcesses => collect_process_snapshot(rows),
         });
         self.finish_process_read(read, error);
         changed
@@ -182,20 +232,20 @@ impl AppWindow {
         self.search.last_refresh = Some(Instant::now());
         if error.is_none()
             || read == ProcessRead::Requested
-            || (self.search.source == ProcessListSource::AudioSessions
-                && self.monitoring_needs_audio())
+            || (self.search.source == ProcessSource::AudioSessions && self.monitoring_needs_audio())
         {
             self.report_issue(StatusIssue::ProcessListUnavailable, error);
         }
-        self.update_search_placeholder();
+        self.search.update_placeholder(self.strings);
     }
 
-    fn refresh_processes(&mut self, read: ProcessRead) -> bool {
-        let changed = self.read_processes(read);
-        if changed {
-            self.show_process_matches(SearchUpdate::RefreshChoices);
+    fn refresh_processes(&mut self, read: ProcessRead) {
+        if self.read_processes(read) {
+            self.search
+                .show_matches(SearchUpdate::RefreshChoices, self.strings, true);
+        } else if read == ProcessRead::Requested {
+            self.search.update_register_button();
         }
-        changed
     }
 
     pub(super) fn refresh_processes_if_stale(&mut self, read: ProcessRead) {
@@ -211,51 +261,32 @@ impl AppWindow {
         if visible {
             self.refresh_processes_if_stale(ProcessRead::Prefetch);
         } else {
-            self.hide_process_results();
+            self.search.hide_results();
             self.release_idle_audio();
         }
     }
 
-    fn clear_process_search(&mut self) {
-        self.search.query.clear();
-        self.show_process_matches(SearchUpdate::Query { rebuild: false });
-    }
-
-    fn show_process_matches(&mut self, update: SearchUpdate) {
-        self.search.show_matches(update, self.strings, true);
-        self.update_register_button();
-    }
-
-    pub(super) fn is_process_results_window(&self, hwnd: HWND) -> bool {
-        self.search
-            .picker
-            .as_ref()
-            .is_some_and(|picker| picker.is_results_window(hwnd))
-    }
-
     pub(super) fn search_running_processes(&mut self, show_results: bool) {
-        let Some(process_picker) = &self.search.picker else {
+        let Some(picker) = &self.search.picker else {
             return;
         };
-        window_text_into(process_picker.edit(), &mut self.display_text_buffer);
-        if !replace_text_if_changed(&mut self.search.query, &mut self.display_text_buffer)
+        if !window_text_into(picker.edit(), &mut self.search.query)
             && self.search.request.is_typed()
         {
-            self.update_register_button();
+            self.search.update_register_button();
             return;
         }
         let rebuild = self.search.refresh_due() && self.read_processes(ProcessRead::Requested);
         self.search
             .show_matches(SearchUpdate::Query { rebuild }, self.strings, false);
-        self.update_register_button();
         if show_results && !self.search.rows.is_empty() {
-            self.show_process_results();
+            self.search.show_results();
         }
     }
 
     fn open_process_results(&mut self) {
         self.prepare_running_process_picker();
-        self.show_process_results();
+        self.search.show_results();
     }
 
     pub(super) fn click_search_frame(&mut self, point: POINT) -> bool {
@@ -279,57 +310,28 @@ impl AppWindow {
         }
         self.refresh_processes_if_stale(ProcessRead::Requested);
         if self.search.input_text().trim().is_empty() && !self.search.is_unfiltered() {
-            self.clear_process_search();
+            self.search.clear(self.strings);
         }
-    }
-
-    fn show_process_results(&self) {
-        if let Some(process_picker) = &self.search.picker {
-            process_picker.focus_edit();
-            process_picker.request_open();
-        }
-    }
-
-    pub(super) fn hide_process_results(&self) {
-        if let Some(process_picker) = &self.search.picker {
-            process_picker.hide_popup(self.search.request.row());
-        }
-    }
-
-    pub(super) fn dismiss_open_process_results(&self) -> bool {
-        let Some(picker) = &self.search.picker else {
-            return false;
-        };
-        let open = picker.open_or_pending();
-        if open {
-            picker.dismiss_to_edit(self.search.request.row());
-        }
-        open
     }
 
     pub(super) fn toggle_process_results(&mut self) {
-        let Some(process_picker) = &self.search.picker else {
+        let Some(picker) = &self.search.picker else {
             return;
         };
-        if process_picker.open_or_pending() {
-            process_picker.focus_edit();
-            process_picker.hide_popup(self.search.request.row());
+        if picker.open_or_pending() {
+            picker.focus_edit();
+            picker.hide_popup(self.search.request.row());
         } else {
             self.open_process_results();
         }
     }
 
-    pub(super) fn commit_process_result(&mut self, result_index: usize) {
-        self.search.choose_result(result_index);
-        self.update_register_button();
-    }
-
-    pub(super) fn set_process_list_source(&mut self, source: ProcessListSource) {
+    pub(super) fn set_process_list_source(&mut self, source: ProcessSource) {
         if self.search.source == source {
             return;
         }
         self.search.source = source;
-        if source == ProcessListSource::AllProcesses {
+        if source == ProcessSource::AllProcesses {
             self.release_idle_audio();
         }
         if matches!(self.search.request, RegistrationRequest::InferredName(_)) {
@@ -337,30 +339,14 @@ impl AppWindow {
         }
         self.layout_search_toolbar();
         self.redraw_search_toolbar();
-        if !self.refresh_processes(ProcessRead::Requested) {
-            self.update_register_button();
-        }
+        self.refresh_processes(ProcessRead::Requested);
     }
 
     pub(super) fn localize_process_search(&mut self) {
-        self.update_search_placeholder();
+        self.search.update_placeholder(self.strings);
         if !self.search.by_pid && self.search.rows.total() != 0 {
-            self.show_process_matches(SearchUpdate::RefreshChoices);
-        }
-    }
-
-    fn update_search_placeholder(&self) {
-        if let Some(picker) = &self.search.picker {
-            let cue = if self.search.by_pid {
-                self.strings.pid_search_placeholder()
-            } else {
-                self.strings.process_search_placeholder()
-            };
-            let empty_hint = (self.search.source == ProcessListSource::AudioSessions
-                && self.search.list.coverage == ListCoverage::Complete
-                && self.search.list.rows.is_empty())
-            .then(|| self.strings.no_audio_apps());
-            picker.set_placeholder(cue, empty_hint);
+            self.search
+                .show_matches(SearchUpdate::RefreshChoices, self.strings, true);
         }
     }
 
@@ -370,28 +356,21 @@ impl AppWindow {
         }
         let choose_pid = enabled && !self.search.request.is_typed();
         self.search.by_pid = enabled;
-        self.update_search_placeholder();
+        self.search.update_placeholder(self.strings);
         self.layout_search_toolbar();
-        win32::show_control(self.controls.pid_help, self.search.by_pid);
+        win32::show_control(self.search.pid_help, self.search.by_pid);
         self.redraw_search_toolbar();
         if choose_pid || self.search.refresh_due() {
             self.read_processes(ProcessRead::Requested);
         }
-        self.show_process_matches(SearchUpdate::ChangeMode);
+        self.search
+            .show_matches(SearchUpdate::ChangeMode, self.strings, true);
         if choose_pid
             && !self.search.rows.is_empty()
             && (self.search.list.coverage == ListCoverage::Partial || self.search.rows.len() > 1)
         {
-            self.show_process_results();
+            self.search.show_results();
         }
-    }
-
-    pub(super) fn pid_details_help_action(&self) -> MainWindowAction {
-        MainWindowAction::ShowInfo(InfoDialogRequest {
-            owner: self.dialog_owner(),
-            title: self.strings.pid_details_help_title(),
-            body: self.strings.pid_details_help(),
-        })
     }
 }
 

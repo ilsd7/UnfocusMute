@@ -47,13 +47,6 @@ fn an_abandoned_startup_mutex_allows_the_next_instance_to_start() {
     assert!(matches!(acquire(&names).unwrap(), Startup::Ready(_)));
 }
 
-#[test]
-fn replacement_instance_always_starts_visible() {
-    assert!(!should_hide_window(true, false, true, true));
-    assert!(!should_hide_window(true, false, false, true));
-    assert!(should_hide_window(false, false, false, true));
-}
-
 fn wide_to_string(value: &[u16]) -> String {
     assert_eq!(value.last(), Some(&0));
     String::from_utf16(&value[..value.len() - 1]).unwrap()

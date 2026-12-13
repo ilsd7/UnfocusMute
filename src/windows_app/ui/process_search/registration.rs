@@ -1,13 +1,10 @@
 use super::super::Reload;
+use super::super::prelude::*;
 use super::super::{process_choice::PidQuery, win32::enable_control};
-use super::{
-    AppWindow, ListCoverage, ProcessChoice, ProcessRead, ProcessRows, ProcessSearch,
-    window_text_into,
-};
+use super::{AppWindow, ListCoverage, ProcessChoice, ProcessRead, ProcessRows, ProcessSearch};
 use crate::config::{is_supported_normalized_target_process_name, normalize_manual_process_name};
 use std::borrow::Cow;
 use std::rc::Rc;
-use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 
 #[derive(Default)]
 pub(super) enum RegistrationRequest {
@@ -62,22 +59,28 @@ impl ProcessSearch {
         }
     }
 
-    pub(super) fn read_input<'a>(&self, scratch: &'a mut String) -> Option<&'a str> {
+    pub(super) fn read_input(&self) -> Option<Cow<'_, str>> {
         let picker = self.picker.as_ref()?;
         if !self.request.is_typed() {
-            return Some("");
+            return Some(Cow::Borrowed(""));
         }
-        // EN_CHANGE가 도착하기 전에 등록을 누를 수 있음
-        window_text_into(picker.edit(), scratch);
-        Some(scratch)
+        // EN_CHANGE보다 등록 요청이 먼저 오면 입력란의 값으로 등록하되 기존 필터는 유지
+        Some(win32::with_window_text(picker.edit(), |text| {
+            if win32::decode_lossy(text).eq(self.query.chars()) {
+                Cow::Borrowed(self.query.as_str())
+            } else {
+                Cow::Owned(win32::decode_lossy(text).collect())
+            }
+        }))
     }
 
-    pub(super) fn remember_pid_candidate(&mut self, text: &str) {
-        if matches!(self.request, RegistrationRequest::Input)
-            && let Some((name, _)) = self.target(text)
-        {
-            self.request = RegistrationRequest::InferredName(name.into_owned());
+    pub(super) fn pid_candidate(&self, text: &str) -> Option<RegistrationRequest> {
+        if !matches!(self.request, RegistrationRequest::Input) {
+            return None;
         }
+        Some(RegistrationRequest::InferredName(
+            self.target(text)?.0.into_owned(),
+        ))
     }
 
     pub(super) fn refreshed_pid_target<'a>(
@@ -133,25 +136,41 @@ impl ProcessSearch {
         let pid = PidQuery::parse(text)?.value?;
         self.rows.matching().find(|choice| choice.pid == Some(pid))
     }
+    pub(in super::super) fn update_register_button(&mut self) {
+        let enabled = self.can_register();
+        if !self.register_button.is_invalid() && self.register_enabled != Some(enabled) {
+            enable_control(self.register_button, enabled);
+            self.register_enabled = Some(enabled);
+        }
+    }
+
+    pub(super) fn can_register(&self) -> bool {
+        self.picker.is_some() && self.target(&self.query).is_some()
+    }
 }
 
 impl AppWindow {
-    pub(in crate::windows_app::ui) fn add_process_picker_target(&mut self) {
-        let Some(text) = self.search.read_input(&mut self.display_text_buffer) else {
+    pub(in super::super) fn add_process_picker_target(&mut self) {
+        if self.search.by_pid {
+            let Some(text) = self.search.read_input() else {
+                return;
+            };
+            if let Some(request) = self.search.pid_candidate(&text) {
+                self.search.request = request;
+            }
+            self.refresh_processes(ProcessRead::Requested);
+        }
+        let Some(text) = self.search.read_input() else {
             return;
         };
         let target = if self.search.by_pid {
-            self.search.remember_pid_candidate(text);
-            self.refresh_processes(ProcessRead::Requested);
-            self.search
-                .read_input(&mut self.display_text_buffer)
-                .and_then(|text| self.search.refreshed_pid_target(text))
+            self.search.refreshed_pid_target(&text)
         } else {
-            self.search.target(text)
+            self.search.target(&text)
         };
         let Some((name, pid)) = target else {
             if self.search.by_pid && !self.search.rows.is_empty() {
-                self.show_process_results();
+                self.search.show_results();
             }
             return;
         };
@@ -167,8 +186,8 @@ impl AppWindow {
         if !added && !self.config.contains_normalized_target(identity) {
             return;
         }
-        self.hide_process_results();
-        self.clear_process_search();
+        self.search.hide_results();
+        self.search.clear(self.strings);
         if added {
             self.refresh_targets();
             self.tick();
@@ -176,29 +195,16 @@ impl AppWindow {
                 picker.focus_edit();
             }
         }
-        self.select_target_by_identity(identity);
-        if !added && unsafe { IsWindowVisible(self.controls.target_list) }.as_bool() {
-            super::win32::focus(self.controls.target_list);
+        self.target_list.select(identity);
+        if !added && unsafe { IsWindowVisible(self.target_list.hwnd) }.as_bool() {
+            win32::focus(self.target_list.hwnd);
         }
-    }
-
-    pub(in crate::windows_app::ui) fn update_register_button(&mut self) {
-        let enabled = self.can_register_input();
-        if self.register_button_enabled != Some(enabled) {
-            enable_control(self.controls.add_selected_button, enabled);
-            self.register_button_enabled = Some(enabled);
-        }
-    }
-
-    pub(super) fn can_register_input(&self) -> bool {
-        let search = &self.search;
-        search.picker.is_some() && search.target(&search.query).is_some()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Cow, ProcessSearch};
+    use super::{Cow, ProcessSearch, WINDOW_STYLE};
     use crate::windows_app::process::ProcessInfo;
 
     #[test]
@@ -206,7 +212,6 @@ mod tests {
         use super::super::super::{geometry::point, targets, targets::tests::TestList};
         use super::super::{SearchPicker, win32};
         use crate::config::AppConfig;
-        use windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE;
 
         let mut config = AppConfig::default();
         for i in 0..24 {
@@ -219,8 +224,7 @@ mod tests {
         let fixture = TestList::new(parent, config, [180, 137]);
         let list = fixture.list;
         let app = &mut *fixture.state.app.borrow_mut();
-        app.controls.add_selected_button =
-            fixture.window.child(win32::BUTTON, WINDOW_STYLE(0), [0; 4]);
+        app.search.register_button = fixture.window.child(win32::BUTTON, WINDOW_STYLE(0), [0; 4]);
         let edit = picker.edit();
         app.search.picker = Some(picker);
         let height = win32::client_rect(list).unwrap().bottom;
@@ -232,7 +236,7 @@ mod tests {
                 let before = win32::list_item_rect(list, row).unwrap();
                 app.search.query = format!("game{row:02}.exe");
                 win32::set_text(edit, &app.search.query);
-                assert!(app.can_register_input());
+                assert!(app.search.can_register());
                 app.register_or_select(app.search.query.as_str().into(), None);
                 app.search.picker.as_ref().unwrap().assert_edit_text("");
                 assert!(targets::selection::selected(list, row));
@@ -254,7 +258,7 @@ mod tests {
             }
         }
         assert_eq!(app.config.targets.len(), 24);
-        app.select_target_by_identity(("game00.exe", Some(42)));
+        app.target_list.select(("game00.exe", Some(42)));
         assert!(app.selected_target().is_none());
     }
 

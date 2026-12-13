@@ -1,33 +1,48 @@
+use super::super::prelude::*;
+use super::super::{AppWindow, runtime_state::MonitorPhase};
 use super::{ExistingInstance, HANDOFF_TIMEOUT_MS};
-use crate::windows_app::error::{AppError, Result};
 use crate::windows_app::process;
-use crate::windows_app::ui::constants::WM_REQUEST_HANDOFF_STATE;
 use std::cmp::Ordering;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::UI::WindowsAndMessaging::{
-    SEND_MESSAGE_TIMEOUT_FLAGS, SMTO_ABORTIFHUNG, SMTO_BLOCK, SMTO_ERRORONEXIT,
-    SendMessageTimeoutW, WM_NULL,
-};
 
-pub(in crate::windows_app::ui) const MONITOR_RUNNING: usize = 0x554d01;
-pub(in crate::windows_app::ui) const MONITOR_PAUSED: usize = 0x554d02;
+const MONITOR_RUNNING: usize = 0x554d01;
+const MONITOR_PAUSED: usize = 0x554d02;
 const LEGACY_COPYDATA_ID: usize = 0x5546_4d48;
 pub(super) type ReleaseVersion = (u32, u32, u32);
 
-/// `lparam`은 WM_COPYDATA를 처리하는 동안 전달된 COPYDATASTRUCT 주소
-pub(in crate::windows_app::ui) unsafe fn update_legacy_pause(
-    lparam: LPARAM,
-    paused: &mut Option<bool>,
-) {
-    if let Some(data) = unsafe { (lparam.0 as *const COPYDATASTRUCT).as_ref() }
-        && data.dwData == LEGACY_COPYDATA_ID
-        && (1..=1024 * 1024).contains(&data.cbData)
-        && !data.lpData.is_null()
-    {
-        let bytes =
-            unsafe { std::slice::from_raw_parts(data.lpData.cast::<u8>(), data.cbData as usize) };
-        *paused = crate::config::AppConfig::legacy_pause(bytes);
+pub(in super::super) const HANDOFF_REJECTED: LRESULT = LRESULT(-1);
+
+impl AppWindow {
+    // 구판이 직접 음소거를 풀도록 WM_COPYDATA의 세션 인계는 거절하고 일시 중지 여부만 읽음
+    pub(in super::super) unsafe fn receive_legacy_pause(&mut self, previous: HWND, lparam: LPARAM) {
+        if let MonitorPhase::WaitingForHandoff {
+            previous: expected,
+            legacy_pause,
+        } = &mut self.runtime.phase
+            && *expected == previous
+            && let Some(data) = unsafe { (lparam.0 as *const COPYDATASTRUCT).as_ref() }
+            && data.dwData == LEGACY_COPYDATA_ID
+            && (1..=1024 * 1024).contains(&data.cbData)
+            && !data.lpData.is_null()
+        {
+            let bytes = unsafe {
+                std::slice::from_raw_parts(data.lpData.cast::<u8>(), data.cbData as usize)
+            };
+            *legacy_pause = crate::config::AppConfig::legacy_pause(bytes);
+        }
+    }
+
+    pub(in super::super) fn handoff_state(&mut self, successor: HWND) -> LRESULT {
+        if !self.runtime.active()
+            || !handoff_successor_is_valid(successor)
+            || !self.retry_pending_config_save()
+        {
+            HANDOFF_REJECTED
+        } else if self.runtime.paused {
+            LRESULT(MONITOR_PAUSED as isize)
+        } else {
+            LRESULT(MONITOR_RUNNING as isize)
+        }
     }
 }
 
@@ -68,10 +83,7 @@ pub(super) fn monitor_pause(
     }
 }
 
-pub(in crate::windows_app::ui) fn request_monitor_state(
-    previous: HWND,
-    successor: HWND,
-) -> Option<usize> {
+pub(in super::super) fn request_monitor_state(previous: HWND, successor: HWND) -> Option<usize> {
     send_with_timeout(
         previous,
         WM_REQUEST_HANDOFF_STATE,
@@ -101,7 +113,7 @@ fn send_with_timeout(
     (sent.0 != 0).then_some(reply)
 }
 
-pub(in crate::windows_app::ui) fn handoff_successor_is_valid(hwnd: HWND) -> bool {
+fn handoff_successor_is_valid(hwnd: HWND) -> bool {
     process::window_process(hwnd)
         .and_then(|(_, pid)| handoff_version(pid, Ordering::Greater))
         .is_some()

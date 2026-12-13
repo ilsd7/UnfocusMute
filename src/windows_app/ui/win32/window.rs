@@ -3,7 +3,6 @@ use crate::windows_app::{error::last_error, ui::geometry::place_after};
 use std::ffi::c_void;
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
-use windows::Win32::UI::Shell::SUBCLASSPROC;
 
 const SYSTEM_COMMAND_MASK: usize = 0xfff0;
 
@@ -75,22 +74,7 @@ pub(in super::super) unsafe fn get_message(msg: &mut MSG) -> Result<bool> {
     }
 }
 
-/// 콜백과 콜백 데이터는 서브클래스가 제거될 때까지 유효해야 함
-pub(in crate::windows_app::ui) unsafe fn attach_subclass(
-    hwnd: HWND,
-    proc: SUBCLASSPROC,
-    id: usize,
-    data: usize,
-    error: &'static str,
-) -> Result<()> {
-    if unsafe { SetWindowSubclass(hwnd, proc, id, data) }.as_bool() {
-        Ok(())
-    } else {
-        Err(AppError::from(error))
-    }
-}
-
-pub(in crate::windows_app::ui) fn system_command_closes_or_minimizes(wparam: WPARAM) -> bool {
+pub(in super::super) fn system_command_closes_or_minimizes(wparam: WPARAM) -> bool {
     [SC_CLOSE, SC_MINIMIZE].contains(&((wparam.0 & SYSTEM_COMMAND_MASK) as u32))
 }
 

@@ -1,18 +1,14 @@
 mod controls;
-mod target_list;
+use super::prelude::*;
+pub(super) use controls::HeaderControls;
 
-use super::constants::*;
-use super::geometry::{edges, inset, move_pixels, rect_size, scale_edges};
+use super::geometry::{inset, move_pixels, scale_edges};
 use super::search_picker::SEARCH_PICKER_HEIGHT;
-use super::theme::{ResolvedTheme, apply_native_control_theme, px, resolve_theme};
-use super::win32::{TextMeasure, measure_padded_text_width_px, move_logical, set_text};
+use super::theme::{ResolvedTheme, apply_native_control_theme, resolve_theme};
+use super::win32::{measure_padded_text_width_px, move_logical, set_text};
 use super::window_position::update_user_scale_from_window;
-use super::{AppWindow, ProcessListSource, choice_combo, theme, win32};
+use super::{AppWindow, ProcessSource, choice_combo, theme};
 use crate::i18n::APP_TITLE;
-use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::HGDIOBJ;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
-use windows::Win32::UI::WindowsAndMessaging::IsIconic;
 
 const HEADER_ROW: RECT = edges(20, 13, WINDOW_WIDTH - 36, 41);
 const HEADER_ITEM_GAP: i32 = 14;
@@ -63,7 +59,7 @@ struct SearchToolbarLayout {
 
 impl AppWindow {
     pub(super) fn rescale_ui_to_window(&mut self) {
-        if self.controls.status == HWND::default() || unsafe { IsIconic(self.hwnd).as_bool() } {
+        if self.header.status == HWND::default() || unsafe { IsIconic(self.hwnd).as_bool() } {
             return;
         }
         let scale_changed = update_user_scale_from_window(self.hwnd);
@@ -81,25 +77,26 @@ impl AppWindow {
             self.apply_scaled_fonts();
             drop(previous);
         }
-        let previous_status_width = self.target_status_width;
+        let previous_status_width = self.target_list.status_width;
         if settle {
             self.refresh_target_status_width();
             self.settled_ui_scale = scale;
         }
         if scale_changed || fonts_changed {
             self.layout_scaled_controls();
-            self.sync_target_row_heights(0..self.target_list.rows.len());
+            self.target_list
+                .sync_heights(0..self.target_list.rows.len());
             win32::redraw_children(self.hwnd, None);
-        } else if previous_status_width != self.target_status_width {
-            self.redraw_target_list();
+        } else if previous_status_width != self.target_list.status_width {
+            self.target_list.redraw();
         }
     }
 
     fn layout_scaled_controls(&self) {
         let issue_visible = self.issues.visible().is_some();
         self.layout_header(issue_visible);
-        position_target_list(self.controls.target_list);
-        win32::move_logical(self.controls.target_empty_title, EMPTY_TITLE_BOUNDS, false);
+        position_target_list(self.target_list.hwnd);
+        win32::move_logical(self.target_list.empty_title, EMPTY_TITLE_BOUNDS, false);
         self.layout_search_toolbar();
     }
 
@@ -114,33 +111,27 @@ impl AppWindow {
         if language_changed {
             self.layout_search_toolbar();
         }
-        self.last_status = None;
+        self.status.last = None;
         self.update_status();
         win32::redraw_children(self.hwnd, None);
     }
 
     pub(super) fn localize_controls(&mut self) {
         let strings = self.strings;
-        win32::set_rtl_reading(
-            self.controls.target_empty_title,
-            self.config.language.is_rtl(),
-        );
-        set_text(
-            self.controls.target_empty_title,
-            strings.empty_target_list(),
-        );
+        win32::set_rtl_reading(self.target_list.empty_title, self.config.language.is_rtl());
+        set_text(self.target_list.empty_title, strings.empty_target_list());
         if let Some(scope) = &mut self.search.scope {
             scope.set_accessible_name(strings.search_scope());
             scope.set_items(strings.process_sources(), self.search.source as usize);
         }
         for (control, label) in [
-            (self.controls.pid_help, strings.pid_details_help_title()),
-            (self.controls.settings_button, strings.settings_title()),
-            (self.controls.add_selected_button, strings.add_selected()),
+            (self.search.pid_help, strings.pid_details_help_title()),
+            (self.header.settings_button, strings.settings_title()),
+            (self.search.register_button, strings.add_selected()),
         ] {
             set_text(control, label);
         }
-        win32::set_accessible_name(self.controls.target_list, strings.registered_apps());
+        win32::set_accessible_name(self.target_list.hwnd, strings.registered_apps());
         if let Some(picker) = &self.search.picker {
             picker.localize_results(strings);
         }
@@ -155,8 +146,8 @@ impl AppWindow {
         if !self.theme.refresh_window(self.hwnd, resolved) {
             return;
         }
-        apply_native_control_theme(self.controls.target_list);
-        apply_native_control_theme(self.controls.pid_toggle);
+        apply_native_control_theme(self.target_list.hwnd);
+        apply_native_control_theme(self.search.pid_toggle);
         if let Some(combo) = &self.search.scope {
             combo.apply_native_theme();
         }
@@ -164,12 +155,12 @@ impl AppWindow {
             process_picker.apply_native_theme();
         }
         // 자식 창을 바로 그리면 WM_DRAWITEM이 다시 들어오므로 현재 메시지 처리가 끝난 뒤 갱신
-        let _ = super::win32::post(self.hwnd, WM_REFRESH_THEME_VISUALS);
+        let _ = win32::post(self.hwnd, WM_REFRESH_THEME_VISUALS);
     }
 
     fn refresh_target_status_width(&mut self) {
         let measure = TextMeasure::new(self.hwnd, self.fonts.list.handle());
-        self.target_status_width = measure
+        self.target_list.status_width = measure
             .width(self.strings.target_ready())
             .max(measure.width(self.strings.target_muted()))
             .max(measure.width(self.strings.target_excluded()))
@@ -182,8 +173,8 @@ impl AppWindow {
         let add_width = (measure.width(self.strings.add_selected()) + 34).clamp(76, 150);
         let add_x = SEARCH_TOOLBAR.right - add_width;
         let label = match self.search.source {
-            ProcessListSource::AudioSessions => self.strings.show_audio_sessions(),
-            ProcessListSource::AllProcesses => self.strings.show_all_processes(),
+            ProcessSource::AudioSessions => self.strings.show_audio_sessions(),
+            ProcessSource::AllProcesses => self.strings.show_all_processes(),
         };
         let scope_width = choice_combo::Surface::Toolbar.field_width(measure.width(label));
         let pid_width = measure.width("PID") + 24;
@@ -212,9 +203,9 @@ impl AppWindow {
             scope.layout(row.scope);
         }
         for (control, bounds) in [
-            (self.controls.pid_toggle, row.pid),
-            (self.controls.pid_help, row.help),
-            (self.controls.add_selected_button, row.add),
+            (self.search.pid_toggle, row.pid),
+            (self.search.pid_help, row.help),
+            (self.search.register_button, row.add),
         ] {
             move_logical(control, bounds, false);
         }
@@ -227,21 +218,21 @@ impl AppWindow {
     pub(super) fn layout_header(&self, issue_visible: bool) {
         let width = |font, text| measure_padded_text_width_px(self.hwnd, font, text);
         let layout = fit_header_row(
-            width(self.fonts.list.handle(), self.status_display_text),
+            width(self.fonts.list.handle(), self.status.header),
             width(self.fonts.body.handle(), self.strings.settings_title()),
             issue_visible,
             px,
         );
         for (control, bounds) in [
-            (self.controls.status, layout.status),
-            (self.controls.issue_message, layout.issue),
-            (self.controls.settings_button, layout.settings),
+            (self.header.status, layout.status),
+            (self.header.issue_message, layout.issue),
+            (self.header.settings_button, layout.settings),
         ] {
             move_pixels(control, bounds, false);
         }
-        let message = self.controls.issue_message;
+        let message = self.header.issue_message;
         if !issue_visible && !message.is_invalid() && unsafe { GetFocus() } == message {
-            win32::focus(self.controls.status);
+            win32::focus(self.header.status);
         }
         win32::show_control(message, issue_visible);
     }
@@ -266,7 +257,17 @@ impl AppWindow {
     }
 
     fn apply_font_to_controls(&self, font: HGDIOBJ, redraw: bool) {
-        for hwnd in self.controls.all() {
+        let header = &self.header;
+        for hwnd in [
+            header.status,
+            header.issue_message,
+            self.target_list.hwnd,
+            self.target_list.empty_title,
+            self.search.pid_toggle,
+            self.search.pid_help,
+            self.search.register_button,
+            header.settings_button,
+        ] {
             if !hwnd.is_invalid() {
                 win32::set_font(hwnd, font, redraw);
             }

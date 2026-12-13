@@ -1,5 +1,5 @@
 use super::config_store::{ConfigReload, ConfigSave, ConfigSaveIntent, ConfigStore};
-use super::state::{ConfigFailure, IssueState, StatusIssue};
+use super::status::{ConfigFailure, IssueState, StatusIssue};
 use super::theme::resolve_theme;
 use super::timers::TimerUpdate;
 use super::{AppWindow, Reload};
@@ -143,7 +143,7 @@ impl AppWindow {
         if self.runtime.active() {
             if before.polling_interval_ms != self.config.polling_interval_ms {
                 self.update_timers(TimerUpdate::RestartAudio);
-                self.last_status = None;
+                self.status.last = None;
             } else if audio_work_changed {
                 self.update_timers(TimerUpdate::SyncAudio);
             }
@@ -267,11 +267,6 @@ impl AppWindow {
             StatusIssue::ConfigSaveFailed,
             "config file kept changing while the app was saving".into(),
         ))
-    }
-
-    fn record_config_error(&mut self, failure: ConfigFailure) {
-        let changed = self.issues.record_config_error(failure);
-        self.refresh_changed_issue(changed);
     }
 }
 

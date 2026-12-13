@@ -1,8 +1,14 @@
+mod issues;
+mod text;
+
+use super::AppWindow;
 use super::message_dialog::{DialogOwner, IssueDialogContent, IssueDialogResult};
-use super::state::{StatusIssue, StatusSnapshot};
+#[cfg(test)]
+pub(super) use issues::STATUS_ISSUE_PRIORITY_ORDER;
+pub(super) use issues::{ConfigFailure, IssueState, StatusIssue};
+pub(super) use text::{StatusDisplay, StatusSnapshot, pause_action};
+
 use super::win32::set_text;
-use super::{AppWindow, MainWindowAction};
-use crate::i18n::APP_TITLE;
 
 pub(super) struct IssueDialogRequest {
     owner: DialogOwner,
@@ -14,21 +20,9 @@ pub(super) enum IssueContext {
     Exit,
 }
 
-pub(super) struct InfoDialogRequest {
-    pub(super) owner: DialogOwner,
-    pub(super) title: &'static str,
-    pub(super) body: &'static str,
-}
-
 impl IssueDialogRequest {
     pub(super) fn report(self) -> IssueDialogResult {
         self.owner.report(&self.content)
-    }
-}
-
-impl InfoDialogRequest {
-    pub(super) fn show(self) {
-        let _ = self.owner.info(self.title, self.body);
     }
 }
 
@@ -37,7 +31,7 @@ impl AppWindow {
         StatusSnapshot {
             paused: self.runtime.paused,
             issue: self.issues.visible(),
-            muted_count: self.target_list.muted_count,
+            muted_count: self.runtime.recovery.confirmed().len(),
         }
     }
 
@@ -55,34 +49,28 @@ impl AppWindow {
             return;
         }
         let snapshot = self.status_snapshot();
-        match self.last_status {
+        match self.status.last {
             Some(last) if last == snapshot => return,
             Some(last) if last.paused == snapshot.paused && last.issue == snapshot.issue => {}
             _ => {
                 let (status, issue) = snapshot.header_labels(self.strings);
-                self.status_display_text = issue.unwrap_or(status);
-                set_text(self.controls.status, status);
-                set_text(self.controls.issue_message, issue.unwrap_or(""));
+                self.status.header = issue.unwrap_or(status);
+                set_text(self.header.status, status);
+                set_text(self.header.issue_message, issue.unwrap_or(""));
                 self.layout_header(issue.is_some());
                 self.redraw_header();
             }
         }
-        self.last_status = Some(snapshot);
+        self.status.last = Some(snapshot);
         if self.runtime.active() {
             self.publish_tray_tip(snapshot);
         }
     }
 
-    pub(super) fn refresh_changed_issue(&mut self, changed: bool) {
+    fn refresh_changed_issue(&mut self, changed: bool) {
         if changed {
-            self.last_status = None;
             self.update_status();
         }
-    }
-
-    pub(super) fn set_issue_with_detail(&mut self, issue: StatusIssue, detail: impl Into<String>) {
-        let changed = self.issues.set_with_detail(issue, detail);
-        self.refresh_changed_issue(changed);
     }
 
     pub(super) fn report_issue(
@@ -90,27 +78,22 @@ impl AppWindow {
         issue: StatusIssue,
         detail: Option<impl Into<String>>,
     ) -> Option<StatusIssue> {
-        if let Some(detail) = detail {
-            self.set_issue_with_detail(issue, detail);
-            Some(issue)
-        } else {
-            self.clear_issue(issue);
-            None
-        }
+        let (changed, active) = match detail {
+            Some(text) => (self.issues.set_with_detail(issue, text), Some(issue)),
+            None => (self.issues.clear(issue), None),
+        };
+        self.refresh_changed_issue(changed);
+        active
     }
 
-    pub(super) fn clear_issue(&mut self, issue: StatusIssue) {
-        self.clear_issues(issue.bit());
+    pub(super) fn record_config_error(&mut self, failure: ConfigFailure) {
+        let changed = self.issues.record_config_error(failure);
+        self.refresh_changed_issue(changed);
     }
 
     pub(super) fn clear_issues(&mut self, mask: u16) {
         let changed = self.issues.clear_mask(mask);
         self.refresh_changed_issue(changed);
-    }
-
-    pub(super) fn issue_details_action(&self) -> Option<MainWindowAction> {
-        let visible = self.issues.visible_mask();
-        (visible != 0).then_some(MainWindowAction::ShowIssues(visible))
     }
 
     pub(super) fn issue_message_request(
@@ -124,7 +107,7 @@ impl AppWindow {
                 IssueContext::Exit,
                 StatusIssue::AudioUnavailable | StatusIssue::AudioUpdateFailed,
             ) => {
-                message.code = "exit-restore-failed";
+                message.diagnostic_code = Some("exit-restore-failed");
                 message.summary = self.strings.mute_restore_incomplete();
                 Some(self.strings.mute_restore_help())
             }
@@ -139,16 +122,10 @@ impl AppWindow {
             (_, StatusIssue::ConfigSaveFailed) if self.config_store.pending.is_none() => None,
             _ => message.explanation,
         };
+        message.detail = self.issues.detail(issue).map(|text| text.to_owned().into());
         IssueDialogRequest {
             owner: self.dialog_owner(),
-            content: IssueDialogContent {
-                title: self.strings.status_issue(),
-                summary: message.summary,
-                explanation: message.explanation,
-                detail: self.issues.detail(issue).map(|text| text.to_owned().into()),
-                diagnostic_code: Some(message.code),
-                allow_ignore: issue.can_ignore(),
-            },
+            content: message,
         }
     }
 
@@ -172,17 +149,13 @@ impl AppWindow {
 
     pub(super) fn acknowledge_issue(&mut self, issue: StatusIssue) {
         if issue.clears_on_acknowledge(self.config_store.pending.is_some()) {
-            self.clear_issue(issue);
+            self.clear_issues(issue.bit());
         }
     }
 
-    pub(super) fn ignore_issue(&mut self, issue: StatusIssue) -> Option<InfoDialogRequest> {
+    pub(super) fn ignore_issue(&mut self, issue: StatusIssue) -> Option<DialogOwner> {
         let changed = self.issues.ignore(issue)?;
         self.refresh_changed_issue(changed);
-        Some(InfoDialogRequest {
-            owner: self.dialog_owner(),
-            title: APP_TITLE,
-            body: self.strings.issue_ignored_explanation(),
-        })
+        Some(self.dialog_owner())
     }
 }

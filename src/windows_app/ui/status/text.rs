@@ -1,8 +1,22 @@
-use super::state::StatusSnapshot;
+use super::StatusIssue;
 use crate::i18n::{APP_TITLE, Strings, append_count};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in super::super) struct StatusSnapshot {
+    pub(in super::super) paused: bool,
+    pub(in super::super) issue: Option<StatusIssue>,
+    pub(in super::super) muted_count: usize,
+}
+
+#[derive(Default)]
+pub(in super::super) struct StatusDisplay {
+    pub(in super::super) last: Option<StatusSnapshot>,
+    pub(in super::super) header: &'static str,
+    pub(in super::super) tip: String,
+}
+
 impl StatusSnapshot {
-    pub(super) fn tray_title(self, strings: &Strings) -> &str {
+    pub(in super::super) fn tray_title(self, strings: &Strings) -> &str {
         match (self.issue, self.paused) {
             (Some(_), _) => strings.status_issue(),
             (None, true) => strings.status_paused(),
@@ -10,7 +24,7 @@ impl StatusSnapshot {
         }
     }
 
-    pub(super) fn header_labels(
+    pub(in super::super) fn header_labels(
         self,
         strings: &'static Strings,
     ) -> (&'static str, Option<&'static str>) {
@@ -23,7 +37,7 @@ impl StatusSnapshot {
         }
     }
 
-    pub(super) fn write_tray_tip(self, strings: &'static Strings, output: &mut String) {
+    pub(in super::super) fn write_tray_tip(self, strings: &'static Strings, output: &mut String) {
         output.clear();
         output.push_str(APP_TITLE);
         output.push_str(" - ");
@@ -42,7 +56,7 @@ impl StatusSnapshot {
     }
 }
 
-pub(super) fn pause_action(strings: &Strings, paused: bool) -> &str {
+pub(in super::super) fn pause_action(strings: &Strings, paused: bool) -> &str {
     if paused {
         strings.resume()
     } else {
@@ -54,7 +68,6 @@ pub(super) fn pause_action(strings: &Strings, paused: bool) -> &str {
 mod tests {
     use super::*;
     use crate::i18n::Language;
-    use crate::windows_app::ui::state::StatusIssue;
     use std::fmt::Write;
 
     #[test]

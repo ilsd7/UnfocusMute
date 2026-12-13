@@ -1,17 +1,15 @@
-use super::theme::{active_palette, high_contrast_is_enabled_or_unknown, px};
-use super::{geometry::edges, shapes, win32};
+use super::super::prelude::*;
+use super::super::shapes;
+use super::super::theme::{active_palette, high_contrast_is_enabled_or_unknown};
 use std::cell::Cell;
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT};
-use windows::Win32::UI::Shell::DefSubclassProc;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetPropW, GetScrollBarInfo, GetWindowLongPtrW, HTVSCROLL, LB_GETITEMHEIGHT,
-    LB_SETCARETINDEX, LB_SETSEL, LB_SETTOPINDEX, OBJID_VSCROLL, RemovePropW, SCROLLBARINFO,
-    SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetPropW, SystemParametersInfoW,
-    WHEEL_DELTA, WM_CHAR, WM_KEYDOWN, WM_NCDESTROY, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-    WM_NCMOUSEMOVE, WM_NCPAINT, WM_PAINT, WM_SETREDRAW, WM_SIZE, WM_VSCROLL, WS_VISIBLE,
-};
-use windows::core::w;
+// 행과 선택이 바뀌는 중에도 목록 상자가 보낸 메시지에서 접근하는 화면 상태
+#[derive(Default)]
+pub(in super::super) struct Viewport {
+    pub(in super::super) bottom: Cell<Option<usize>>,
+    pub(super) mouse_focus: Cell<bool>,
+    wheel: Cell<i32>,
+    hovering: Cell<bool>,
+}
 
 pub(super) fn last_row_fits(list: HWND, last: usize, client: RECT) -> bool {
     win32::list_item_rect(list, last).is_some_and(|r| r.bottom <= client.bottom)
@@ -87,39 +85,6 @@ pub(super) fn wheel_top(
     }
 }
 
-pub(super) fn scroll_wheel(
-    list: HWND,
-    wparam: WPARAM,
-    remainder: &Cell<i32>,
-    bottom: &Cell<Option<usize>>,
-) {
-    let delta = i32::from(win32::hiword(wparam.0 as u32) as i16);
-    let mut partial = remainder.get();
-    let steps = wheel_steps(&mut partial, delta);
-    remainder.set(partial);
-    if steps == 0 {
-        return;
-    }
-    let Some(last) = win32::NativeItems::List(list).count().checked_sub(1) else {
-        return;
-    };
-    let Some(client) = win32::client_rect(list) else {
-        return;
-    };
-    let top = super::targets::top_row(list);
-    let lines = wheel_lines();
-    let next = wheel_top(list, top, last, client.bottom, steps, lines);
-    let aligned_above_end =
-        steps < 0 && bottom.get().is_some_and(|i| i < last) && !last_row_fits(list, last, client);
-    if lines == 0 || (top == next as isize && !aligned_above_end) {
-        return;
-    }
-    bottom.set(None);
-    update_view(list, || unsafe {
-        DefSubclassProc(list, LB_SETTOPINDEX, WPARAM(next), LPARAM(0));
-    });
-}
-
 pub(super) fn update_view(list: HWND, change: impl FnOnce()) {
     // 기본 목록이 이전 화면의 픽셀을 밀어내지 않도록 새 위치가 정해진 뒤 한 번에 다시 그림
     let redraw = unsafe { GetWindowLongPtrW(list, GWL_STYLE) } as u32 & WS_VISIBLE.0 != 0;
@@ -133,51 +98,11 @@ pub(super) fn update_view(list: HWND, change: impl FnOnce()) {
     refresh_frame(list);
 }
 
-pub(super) fn after_message(hwnd: HWND, message: u32, wparam: WPARAM) {
-    let hover = w!("UnfocusMute.ScrollbarHovered");
-    unsafe {
-        match message {
-            WM_NCMOUSEMOVE if wparam.0 == HTVSCROLL as usize => {
-                if GetPropW(hwnd, hover).0.is_null()
-                    && win32::track_mouse_leave(hwnd, TME_NONCLIENT | TME_LEAVE)
-                    && SetPropW(hwnd, hover, Some(HANDLE(std::ptr::dangling_mut()))).is_ok()
-                {
-                    win32::send(hwnd, WM_NCPAINT, 1, 0);
-                }
-                return;
-            }
-            WM_NCMOUSELEAVE | WM_NCDESTROY => {
-                let _ = RemovePropW(hwnd, hover);
-                if message == WM_NCDESTROY {
-                    return;
-                }
-            }
-            WM_VSCROLL | WM_KEYDOWN | WM_CHAR | WM_SIZE | LB_SETSEL | LB_SETCARETINDEX
-            | LB_SETTOPINDEX => {
-                if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
-                    win32::invalidate_control(hwnd);
-                }
-                return;
-            }
-            WM_NCPAINT | WM_PAINT | WM_NCLBUTTONUP => {}
-            _ => return,
-        }
-        if GetPropW(hwnd, hover).0.is_null() {
-            paint_resting_bar(hwnd);
-        }
-    }
-}
-
 pub(super) fn refresh_frame(list: HWND) {
-    use windows::Win32::Graphics::Gdi::{RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
     let _ = win32::redraw(list, None, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE);
 }
 
 fn resting_geometry(hwnd: HWND) -> Option<(RECT, i32, i32)> {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetScrollInfo, GetWindowLongPtrW, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS,
-        SIF_RANGE, WS_VSCROLL,
-    };
     unsafe {
         if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_VSCROLL.0 == 0 {
             return None;
@@ -231,5 +156,84 @@ fn paint_resting_bar(hwnd: HWND) {
         let left = (track.left + track.right - width) / 2;
         let thumb = edges(left, thumb_top, left + width + 1, thumb_bottom + 1);
         shapes::fill_rounded(dc.handle(), thumb, width, palette.inline_completion);
+    }
+}
+
+impl Viewport {
+    pub(super) fn scroll_wheel(&self, list: HWND, wparam: WPARAM) {
+        let delta = i32::from(win32::hiword(wparam.0 as u32) as i16);
+        let mut partial = self.wheel.get();
+        let steps = wheel_steps(&mut partial, delta);
+        self.wheel.set(partial);
+        if steps == 0 {
+            return;
+        }
+        let Some(last) = NativeItems::List(list).count().checked_sub(1) else {
+            return;
+        };
+        let Some(client) = win32::client_rect(list) else {
+            return;
+        };
+        let top = super::top_row(list);
+        let lines = wheel_lines();
+        let next = wheel_top(list, top, last, client.bottom, steps, lines);
+        let aligned_above_end = steps < 0
+            && self.bottom.get().is_some_and(|i| i < last)
+            && !last_row_fits(list, last, client);
+        if lines == 0 || (top == next as isize && !aligned_above_end) {
+            return;
+        }
+        self.bottom.set(None);
+        update_view(list, || unsafe {
+            DefSubclassProc(list, LB_SETTOPINDEX, WPARAM(next), LPARAM(0));
+        });
+    }
+
+    pub(super) fn after_message(&self, hwnd: HWND, message: u32, wparam: WPARAM) {
+        unsafe {
+            match message {
+                WM_NCMOUSEMOVE if wparam.0 == HTVSCROLL as usize => {
+                    if !self.hovering.get()
+                        && win32::track_mouse_leave(hwnd, TME_NONCLIENT | TME_LEAVE)
+                    {
+                        self.hovering.set(true);
+                        win32::send(hwnd, WM_NCPAINT, 1, 0);
+                    }
+                    return;
+                }
+                WM_NCMOUSELEAVE | WM_NCDESTROY => {
+                    self.hovering.set(false);
+                    if message == WM_NCDESTROY {
+                        return;
+                    }
+                }
+                WM_VSCROLL | WM_KEYDOWN | WM_CHAR | WM_SIZE | LB_SETSEL | LB_SETCARETINDEX
+                | LB_SETTOPINDEX => {
+                    if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
+                        win32::invalidate_control(hwnd);
+                    }
+                    return;
+                }
+                WM_NCPAINT | WM_PAINT | WM_NCLBUTTONUP => {}
+                _ => return,
+            }
+            if !self.hovering.get() {
+                paint_resting_bar(hwnd);
+            }
+        }
+    }
+
+    pub(super) fn focus_row(&self, list: HWND, row: Option<usize>) {
+        self.focus(list);
+        super::selection::select_only(list, row);
+    }
+
+    pub(super) fn focus(&self, list: HWND) {
+        if unsafe { IsWindowVisible(list) }.as_bool() {
+            // 클릭할 때 WM_SETFOCUS가 이전 행을 다시 선택하지 않도록 함
+            let previous = self.mouse_focus.replace(true);
+            win32::focus(list);
+            self.mouse_focus.set(previous);
+        }
     }
 }

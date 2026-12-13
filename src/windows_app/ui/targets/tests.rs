@@ -3,7 +3,7 @@ use super::*;
 use crate::config::AppConfig;
 use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
 
-pub(in crate::windows_app::ui) struct TestList {
+pub(in super::super) struct TestList {
     // 목록이 state의 주소를 참조하므로 부모 창을 먼저 파괴
     pub window: win32::TestWindow,
     pub state: Box<WindowState>,
@@ -11,7 +11,7 @@ pub(in crate::windows_app::ui) struct TestList {
 }
 
 impl TestList {
-    pub(in crate::windows_app::ui) fn new(
+    pub(in super::super) fn new(
         window: win32::TestWindow,
         config: AppConfig,
         size: [i32; 2],
@@ -31,7 +31,7 @@ impl TestList {
         {
             let mut app = state.app.borrow_mut();
             app.hwnd = window.controls.hwnd;
-            app.controls.target_list = list;
+            app.target_list.hwnd = list;
             app.rebuild_target_list();
         }
         Self {
@@ -41,7 +41,7 @@ impl TestList {
         }
     }
 
-    pub(in crate::windows_app::ui) fn hidden(config: AppConfig, size: [i32; 2]) -> Self {
+    pub(in super::super) fn hidden(config: AppConfig, size: [i32; 2]) -> Self {
         Self::new(win32::TestWindow::hidden([0; 4]), config, size)
     }
     pub fn rect(&self, row: usize) -> RECT {
@@ -70,6 +70,28 @@ impl TestList {
     }
 }
 
+#[test]
+fn first_display_uses_the_latest_registrations_and_preserves_selection_afterwards() {
+    let fixture = TestList::hidden(AppConfig::default(), [240, 160]);
+    let mut app = fixture.state.app.borrow_mut();
+    app.target_list.deferred = true;
+    app.config = crate::fixtures::config(&["a.exe", "b.exe"]);
+    app.refresh_targets();
+    assert!(!app.runtime.rules.is_empty());
+    assert_eq!(NativeItems::List(fixture.list).count(), 0);
+
+    app.config.remove_target_at(0);
+    app.config.set_target_note_at(0, "memo");
+    app.refresh_targets();
+    assert!(app.target_list.rows.is_empty());
+    app.prepare_first_display();
+    assert_eq!(NativeItems::List(fixture.list).count(), 1);
+    assert_eq!(fixture.rect(0).bottom, px(TARGET_NOTE_ROW_HEIGHT));
+    selection::select_only(fixture.list, Some(0));
+    app.prepare_first_display();
+    assert_eq!(app.selected_target().unwrap().identity(), ("b.exe", None));
+}
+
 fn selection_list() -> TestList {
     let config = crate::fixtures::config(&[
         "a.exe", "b.exe", "c.exe", "d.exe", "e.exe", "f.exe", "g.exe",
@@ -94,7 +116,7 @@ fn shift_click_keeps_the_anchor_and_ctrl_adds_to_the_selection() {
         (MK_SHIFT, 4, 5, &[4, 5]),
     ] {
         fixture.click(row, WM_LBUTTONDOWN, flags | 1);
-        assert!(fixture.state.app.borrow().target_drag.is_none());
+        assert!(fixture.state.app.borrow().target_list.drag.is_none());
         fixture.click(row, WM_LBUTTONUP, flags);
         assert!(selection::selected_rows(list).eq(expected.iter().copied()));
         assert_eq!(selection::caret(list), Some(row));
@@ -160,6 +182,36 @@ fn arrows_start_from_the_selection_nearest_the_last_click() {
         (selection::anchor(list), selection::caret(list)),
         (Some(2), Some(4))
     );
+}
+
+#[test]
+fn deleting_the_caret_row_keeps_the_shift_anchor_and_updates_accessible_rows() {
+    use windows::Win32::System::Variant::VARIANT;
+    let _com = crate::windows_app::com::ComApartment::sta().unwrap();
+    let fixture = selection_list();
+    let list = fixture.list;
+    let mut app = fixture.state.app.borrow_mut();
+    let strings = app.strings;
+    let status = |i: i32| {
+        let child = VARIANT::from(i + 1);
+        unsafe { win32::accessible(list).get_accDescription(&child) }
+            .unwrap()
+            .to_string()
+    };
+    assert!(app.config.set_target_enabled_at(4, false));
+    app.rebuild_target_list();
+    assert_eq!(status(3), strings.target_ready());
+    assert_eq!(status(4), strings.target_excluded());
+
+    selection::select_only(list, Some(3));
+    assert!(app.config.remove_target_at(3));
+    app.rebuild_target_list();
+    assert_eq!(selection::anchor(list), Some(3));
+    assert_eq!(selection::caret(list), Some(0));
+    assert_eq!(selection::count(list), 0);
+    assert_eq!(status(3), strings.target_excluded());
+    assert_eq!(status(4), strings.target_ready());
+    app.target_list.clear_descriptions(0..6);
 }
 
 #[test]
@@ -243,7 +295,7 @@ fn ctrl_click_context_commands_change_only_the_selected_registrations() {
     let (state, list) = (&fixture.state, fixture.list);
     {
         let mut app = state.app.borrow_mut();
-        app.controls.add_selected_button =
+        app.search.register_button =
             fixture
                 .window
                 .child(win32::BUTTON, Default::default(), [0; 4]);

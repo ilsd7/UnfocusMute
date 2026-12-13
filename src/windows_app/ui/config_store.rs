@@ -1,5 +1,5 @@
 use super::constants::CONFIG_RELOAD_CHECK_INTERVAL;
-use super::state::{ConfigFailure, StatusIssue};
+use super::status::{ConfigFailure, StatusIssue};
 use crate::config::{
     AppConfig, ConfigFileStamp, ConfigSourceStamp, ConfigStampCache, ConfigWriteMode, Preferences,
     TargetMove, TargetProcess, WindowPosition, WindowSize, cached_config_file_path,

@@ -1,34 +1,23 @@
 mod handoff;
+use super::prelude::*;
 
-pub(super) use handoff::{
-    MONITOR_PAUSED, MONITOR_RUNNING, handoff_successor_is_valid, request_monitor_state,
-    update_legacy_pause,
-};
+pub(super) use handoff::{HANDOFF_REJECTED, request_monitor_state};
 use handoff::{ReleaseVersion, check_existing_window_response, handoff_version, monitor_pause};
 
-use super::constants::{ID_QUIT, MAIN_WINDOW_CLASS_NAME_PREFIX};
 use super::win32::{dispatch_message, post_command, to_wide};
 use crate::config::cached_config_file_path;
-use crate::windows_app::error::{AppError, Context, Result, last_error};
+use crate::windows_app::error::last_error;
 use crate::windows_app::process::{self, ProcessLifetime};
 use std::cmp::Ordering;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_ALREADY_EXISTS, GetLastError, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::System::Threading::{
     CreateMutexW, OpenMutexW, ReleaseMutex, SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE,
-    GW_ENABLEDPOPUP, GetLastActivePopup, GetWindow, GetWindowThreadProcessId, IsWindowVisible, MSG,
-    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SW_RESTORE,
-    SetForegroundWindow, ShowWindow, ShowWindowAsync, WM_QUIT,
-};
-use windows::core::{Owned, PCWSTR, w};
 
 const HANDOFF_TIMEOUT_MS: u32 = 5_000;
 
@@ -240,15 +229,6 @@ pub(super) fn first_release_running() -> bool {
         .map(|mutex| drop(Owned::new(mutex)))
         .is_ok()
     }
-}
-
-pub(super) fn should_hide_window(
-    replacement_pending: bool,
-    first_run: bool,
-    forced_minimized: bool,
-    start_minimized: bool,
-) -> bool {
-    !replacement_pending && !first_run && (forced_minimized || start_minimized)
 }
 
 pub(super) fn show_main_window(hwnd: HWND) {

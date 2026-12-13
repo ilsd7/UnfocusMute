@@ -1,20 +1,20 @@
+use super::super::prelude::*;
 use super::super::{
     AppWindow,
     choice_combo::{self, ChoiceCombo, ChoiceComboIds},
-    constants::*,
     search_picker::SearchPicker,
-    targets::target_list_subclass_proc,
+    targets::TargetList,
     theme::apply_native_control_theme,
-    win32::{self, ControlParent},
     window_proc::WindowState,
 };
 use super::{EMPTY_TITLE_BOUNDS, position_target_list};
-use crate::windows_app::error::Result;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{
-    LBS_EXTENDEDSEL, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWVARIABLE,
-    WINDOW_STYLE, WS_TABSTOP, WS_VSCROLL,
-};
+
+#[derive(Default)]
+pub(in super::super) struct HeaderControls {
+    pub(in super::super) status: HWND,
+    pub(in super::super) issue_message: HWND,
+    pub(in super::super) settings_button: HWND,
+}
 
 impl AppWindow {
     pub(in super::super) unsafe fn create_controls(&mut self) -> Result<()> {
@@ -23,9 +23,9 @@ impl AppWindow {
             instance: self.resources.instance,
         };
 
-        self.controls.status = controls.button(ID_STATUS, "", [0; 4])?;
-        self.controls.issue_message = controls.button(ID_ISSUE_DETAILS, "", [0; 4])?;
-        self.controls.settings_button = controls.button(ID_SETTINGS, "", [0; 4])?;
+        self.header.status = controls.button(ID_STATUS, "", [0; 4])?;
+        self.header.issue_message = controls.button(ID_ISSUE_DETAILS, "", [0; 4])?;
+        self.header.settings_button = controls.button(ID_SETTINGS, "", [0; 4])?;
         let row = self.search_toolbar();
         self.search.picker = Some(SearchPicker::create(controls, &self.fonts, row.search)?);
         let scope = ChoiceComboIds {
@@ -41,21 +41,23 @@ impl AppWindow {
             self.strings.process_sources(),
             0,
         )?);
-        self.controls.pid_toggle = controls.checkbox(ID_TOGGLE_PROCESS_DETAILS, "PID", row.pid)?;
-        apply_native_control_theme(self.controls.pid_toggle);
-        self.controls.pid_help = controls.button(
+        self.search.pid_toggle = controls.checkbox(ID_TOGGLE_PROCESS_DETAILS, "PID", row.pid)?;
+        apply_native_control_theme(self.search.pid_toggle);
+        self.search.pid_help = controls.button(
             ID_PID_DETAILS_HELP,
             self.strings.pid_details_help_title(),
             row.help,
         )?;
-        win32::show_control(self.controls.pid_help, false);
-        self.controls.add_selected_button = controls.button(ID_ADD_SELECTED, "", row.add)?;
+        win32::show_control(self.search.pid_help, false);
+        self.search.register_button = controls.button(ID_ADD_SELECTED, "", row.add)?;
 
-        self.controls.target_list =
+        self.search.update_register_button();
+
+        self.target_list.hwnd =
             unsafe { controls.target_list(win32::window_data(self.hwnd).cast(), [0; 4])? };
-        position_target_list(self.controls.target_list);
-        apply_native_control_theme(self.controls.target_list);
-        self.controls.target_empty_title = controls.label(
+        position_target_list(self.target_list.hwnd);
+        apply_native_control_theme(self.target_list.hwnd);
+        self.target_list.empty_title = controls.label(
             "",
             SS_CENTER_STYLE | SS_CENTERIMAGE_STYLE | SS_ENDELLIPSIS_STYLE,
             EMPTY_TITLE_BOUNDS,
@@ -79,15 +81,8 @@ impl ControlParent {
             | LBS_NOINTEGRALHEIGHT;
         let style = WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(flags as u32);
         let list = self.create(win32::LIST, "", style, bounds, ID_TARGETS)?;
-        unsafe {
-            win32::attach_subclass(
-                list,
-                Some(target_list_subclass_proc),
-                1,
-                state as usize,
-                "install target list handler",
-            )?;
-        }
+        unsafe { TargetList::attach_subclass(list, 1, state as usize) }
+            .context("install target list handler")?;
         Ok(list)
     }
 }

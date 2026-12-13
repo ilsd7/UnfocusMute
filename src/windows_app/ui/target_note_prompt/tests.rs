@@ -47,7 +47,7 @@ impl TargetNotePrompt {
 #[test]
 fn note_edit_and_list_follow_the_same_direction_without_moving_the_selection() {
     use super::super::{
-        target_model::TargetList,
+        targets::TargetList,
         win32::{send, window_text_eq},
     };
     use windows::Win32::UI::Controls::EM_GETSEL;
@@ -56,10 +56,12 @@ fn note_edit_and_list_follow_the_same_direction_without_moving_the_selection() {
     };
 
     let _com = ComApartment::sta().unwrap();
-    let (_window, mut prompt) = message_only_note(Language::Ar, None);
+    let (window, mut prompt) = message_only_note(Language::Ar, None);
     let edit = prompt.surface.edit;
     let mut config = crate::fixtures::config(&["game.exe"]);
+    let hwnd = window.child(win32::LIST, WINDOW_STYLE(0), [0; 4]);
     let mut list = TargetList::default();
+    list.hwnd = hwnd;
     let selection = || unsafe { send(edit, EM_GETSEL, 0, 0).0 };
     for (note, language, expected) in [
         ("لعبة Minecraft", Language::En, true),
@@ -88,7 +90,7 @@ fn note_edit_and_list_follow_the_same_direction_without_moving_the_selection() {
         let style = unsafe { GetWindowLongPtrW(edit, GWL_EXSTYLE) } as u32;
         config.language = language;
         config.targets_mut()[0].note = Some(note.into());
-        list.rebuild(&config);
+        list.fill(&config);
         assert_eq!(style & WS_EX_RTLREADING.0 != 0, expected, "{note}");
         assert_eq!(list.rows[0].note_rtl, expected, "{note}");
     }
