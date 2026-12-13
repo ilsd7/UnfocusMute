@@ -7,26 +7,22 @@ fn new_and_legacy_configs_keep_their_defaults() {
     assert!(defaults.start_minimized && defaults.hide_to_tray_on_close);
     assert_eq!(defaults.language, Language::En);
     assert_eq!(defaults.theme, ThemePreference::System);
-    for version in [3, 4, 7] {
-        let config: AppConfig =
-            serde_json::from_value(serde_json::json!({"version":version})).unwrap();
-        assert!(config.hide_to_tray_on_close);
-        assert_eq!(config.theme, ThemePreference::System);
-        assert!(config.window_size.is_none());
+    for version in [3, 4, 7, CONFIG_VERSION] {
+        let json = format!(r#"{{"version":{version}}}"#);
+        assert_eq!(
+            AppConfig::from_file_bytes(json.as_bytes()).unwrap(),
+            defaults
+        );
     }
 }
 
 #[test]
 fn retired_restore_on_exit_setting_is_ignored() {
-    let mut config: AppConfig =
-        serde_json::from_str(r#"{"version":7,"restore_muted_on_exit":false}"#).unwrap();
-    config.sanitize();
+    let data = br#"{"version":7,"restore_muted_on_exit":false}"#;
+    let config = AppConfig::from_file_bytes(data).unwrap();
     assert_eq!(config, AppConfig::default());
-    assert!(
-        !serde_json::to_string(&config)
-            .unwrap()
-            .contains("restore_muted_on_exit")
-    );
+    let saved = serde_json::to_string(&config).unwrap();
+    assert!(!saved.contains("restore_muted_on_exit"));
 }
 
 #[test]

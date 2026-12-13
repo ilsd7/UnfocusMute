@@ -6,13 +6,23 @@ fn normalized_name(name: &str) -> Option<Cow<'_, str>> {
 }
 
 pub(crate) fn lowercase_if_needed(text: &str) -> Cow<'_, str> {
-    if !needs_lowercase(text) {
-        Cow::Borrowed(text)
-    } else if text.is_ascii() {
-        Cow::Owned(text.to_ascii_lowercase())
-    } else {
-        Cow::Owned(text.chars().map(filename_lowercase).collect())
+    let mut chars = text.char_indices();
+    for (offset, ch) in chars.by_ref() {
+        let lower = filename_lowercase(ch);
+        if lower == ch {
+            continue;
+        }
+        if text.is_ascii() {
+            return Cow::Owned(text.to_ascii_lowercase());
+        }
+        // Windows에 다시 비교를 요청하지 않도록 앞부분과 첫 변환 결과를 재사용
+        let mut name = String::with_capacity(text.len());
+        name.push_str(&text[..offset]);
+        name.push(lower);
+        name.extend(chars.map(|(_, c)| filename_lowercase(c)));
+        return Cow::Owned(name);
     }
+    Cow::Borrowed(text)
 }
 
 pub(crate) fn needs_lowercase(text: &str) -> bool {
@@ -80,7 +90,7 @@ pub(crate) fn unquote_process_name(input: &str) -> &str {
         .trim_end()
 }
 
-pub(super) fn normalize_process_name(input: &mut Rc<str>) -> Option<&str> {
+pub(crate) fn normalize_process_name(input: &mut Rc<str>) -> Option<&str> {
     match normalized_name(file_name(input)?)? {
         Cow::Borrowed(name) if name.len() == input.len() => {}
         name => *input = name.as_ref().into(),

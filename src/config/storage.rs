@@ -1,5 +1,5 @@
 mod codec;
-mod diagnostic;
+mod decode;
 mod replace_file;
 mod staged_file;
 

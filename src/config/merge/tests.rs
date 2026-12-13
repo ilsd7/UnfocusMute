@@ -123,47 +123,35 @@ fn deleting_the_moved_target_keeps_the_external_order_and_sort_mode() {
 }
 
 #[test]
-fn local_notes_and_mute_state_survive_external_target_additions() {
-    let base = config(&["game.exe"]);
-    for change_note in [true, false] {
-        let mut edits = ConcurrentEdits::new(&base);
-        if change_note {
-            assert!(edits.local.set_target_note_at(0, "local"));
-        } else {
-            edits.local.targets_mut()[0].managed_muted = true;
+fn external_additions_leave_each_local_edit_on_the_correct_target() {
+    // 같은 등록의 메모, 사용 여부, 음소거 기록은 서로 다른 쪽에서 바뀔 수 있음
+    for (before, after) in [("", ""), ("", "local"), ("base", "local"), ("base", "")] {
+        let mut base = config(&["game.exe"]);
+        base.set_target_note_at(0, before);
+        for local_mute in [false, true] {
+            for (external_mute, enabled) in [(true, true), (false, false), (false, true)] {
+                let mut edits = ConcurrentEdits::new(&base);
+                assert_eq!(edits.local.set_target_note_at(0, after), before != after);
+                edits.local.targets_mut()[0].managed_muted = local_mute;
+                edits.disk.targets_mut()[0].managed_muted = external_mute;
+                assert_eq!(edits.disk.set_target_enabled_at(0, enabled), !enabled);
+                let expected = TargetProcess {
+                    note: (!after.is_empty()).then(|| after.into()),
+                    enabled,
+                    managed_muted: local_mute || external_mute,
+                    ..crate::fixtures::target("game.exe")
+                };
+                let disk = edits.disk.clone();
+                assert_eq!(
+                    edits.merge(None).targets.as_slice(),
+                    std::slice::from_ref(&expected)
+                );
+                edits.disk = disk;
+                assert!(edits.disk.add_target("chat.exe"));
+                let chat = crate::fixtures::target("chat.exe");
+                assert_eq!(edits.merge(None).targets.as_slice(), [chat, expected]);
+            }
         }
-        assert!(edits.disk.add_target("chat.exe"));
-        let result = edits.merge(None);
-        assert_eq!(result.targets.len(), 2);
-        assert_eq!(result.targets[0].name.as_ref(), "chat.exe");
-        let game = &result.targets[1];
-        assert_eq!(game.name.as_ref(), "game.exe");
-        assert_eq!(game.note.as_deref(), change_note.then_some("local"));
-        assert_eq!(game.managed_muted, !change_note);
-    }
-}
-
-#[test]
-fn notes_enabled_state_and_runtime_ownership_merge_independently() {
-    let mut base = config(&["game.exe"]);
-    for (base_note, local_mute, external_mute) in [
-        (None, false, true),
-        (Some("base"), true, false),
-        (Some("base"), false, false),
-    ] {
-        base.set_target_note_at(0, base_note.unwrap_or_default());
-        let mut edits = ConcurrentEdits::new(&base);
-        assert!(edits.local.set_target_note_at(0, "local"));
-        edits.local.targets_mut()[0].managed_muted = local_mute;
-        if external_mute {
-            edits.disk.targets_mut()[0].managed_muted = true;
-        } else {
-            assert!(edits.disk.set_target_enabled_at(0, false));
-        }
-        let game = &edits.merge(None).targets[0];
-        assert_eq!(game.note.as_deref(), Some("local"));
-        assert_eq!(game.enabled, external_mute);
-        assert_eq!(game.managed_muted, local_mute || external_mute);
     }
 }
 

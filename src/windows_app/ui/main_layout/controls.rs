@@ -40,7 +40,7 @@ impl AppWindow {
                 scope,
                 row.scope,
                 choice_combo::Surface::Toolbar,
-                &self.strings.process_sources(),
+                self.strings.process_sources(),
                 0,
             )?
         });

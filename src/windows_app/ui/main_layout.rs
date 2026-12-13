@@ -131,7 +131,7 @@ impl AppWindow {
         );
         if let Some(scope) = &mut self.search.scope {
             scope.set_accessible_name(strings.search_scope());
-            scope.set_items(&strings.process_sources(), self.search.source as usize);
+            scope.set_items(strings.process_sources(), self.search.source as usize);
         }
         for (control, label) in [
             (self.controls.pid_help, strings.pid_details_help_title()),

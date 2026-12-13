@@ -72,27 +72,51 @@ macro_rules! config_fields {
     ($($field:ident: $ty:ty = $default:expr),+ $(,)?) => {
         #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
         #[serde(default)]
-        pub struct AppConfig {
+        pub struct Settings<T> {
             $(pub $field: $ty,)+
-            #[serde(default, skip_serializing_if = "targets::is_false")]
+            #[serde(skip_serializing_if = "targets::is_false")]
             pub(crate) custom_target_order: bool,
-            // 마지막 저장본과 등록 목록을 공유하다가 항목이 바뀔 때만 복사
-            pub targets: Rc<Vec<TargetProcess>>,
+            pub targets: T,
         }
 
-        impl Default for AppConfig {
+        impl<T: Default> Default for Settings<T> {
             fn default() -> Self {
-                Self { $($field: $default,)+ custom_target_order: false, targets: Rc::default() }
+                Self { $($field: $default,)+ custom_target_order: false, targets: T::default() }
             }
         }
 
+        // 마지막 저장본과 등록 목록을 공유하다가 항목이 바뀔 때만 복사
+        pub type AppConfig = Settings<Rc<Vec<TargetProcess>>>;
+
         impl AppConfig {
+            fn on_disk<'a>(&'a self, order: &'a [usize]) -> Settings<FileTargets<'a>> {
+                Settings {
+                    $($field: self.$field,)+
+                    custom_target_order: self.custom_target_order,
+                    targets: FileTargets { rows: &self.targets, order },
+                }
+            }
+
             #[cfg(windows)]
             pub(crate) fn same_settings(&self, other: &Self) -> bool {
                 $(self.$field == other.$field &&)+ self.custom_target_order == other.custom_target_order
             }
         }
     };
+}
+
+struct FileTargets<'a> {
+    rows: &'a [TargetProcess],
+    order: &'a [usize],
+}
+
+impl Serialize for FileTargets<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.order.is_empty() {
+            return self.rows.serialize(serializer);
+        }
+        serializer.collect_seq(self.order.iter().map(|&i| &self.rows[i]))
+    }
 }
 
 config_fields! {

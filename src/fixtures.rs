@@ -1,7 +1,8 @@
-use crate::config::{AppConfig, TargetProcess};
+use crate::config::{AppConfig, TargetProcess, normalize_process_name, normalize_target_note};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 pub(crate) struct TestDir(PathBuf);
 
@@ -95,12 +96,38 @@ impl Drop for TestDir {
     }
 }
 
+impl AppConfig {
+    pub(crate) fn add_target(&mut self, name: impl Into<String>) -> bool {
+        self.add_test_target(name.into(), None)
+    }
+
+    pub(crate) fn add_pid_target(&mut self, name: impl Into<String>, pid: u32) -> bool {
+        self.add_test_target(name.into(), Some(pid))
+    }
+
+    pub(crate) fn add_test_target(&mut self, name: String, pid: Option<u32>) -> bool {
+        let mut name = Rc::from(name);
+        normalize_process_name(&mut name).is_some() && self.add_normalized_target(name, pid)
+    }
+
+    pub(crate) fn set_target_note_at(&mut self, index: usize, text: &str) -> bool {
+        self.set_normalized_note_at(index, &normalize_target_note(text).as_deref().map(Rc::from))
+    }
+}
+
 pub(crate) fn target(name: &str) -> TargetProcess {
-    TargetProcess::from_test_name(name, None).unwrap()
+    assert!(crate::config::is_supported_target_process_name(name));
+    raw_target(name)
 }
+
 pub(crate) fn pid_target(name: &str, pid: u32) -> TargetProcess {
-    TargetProcess::from_test_name(name, Some(pid)).unwrap()
+    assert_ne!(pid, 0);
+    TargetProcess {
+        pid: Some(pid),
+        ..target(name)
+    }
 }
+
 pub(crate) fn raw_target(name: impl Into<String>) -> TargetProcess {
     TargetProcess {
         name: std::rc::Rc::from(name.into()),

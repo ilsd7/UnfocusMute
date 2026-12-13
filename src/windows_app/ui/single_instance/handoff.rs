@@ -27,20 +27,8 @@ pub(in crate::windows_app::ui) unsafe fn update_legacy_pause(
     {
         let bytes =
             unsafe { std::slice::from_raw_parts(data.lpData.cast::<u8>(), data.cbData as usize) };
-        *paused = legacy_pause(bytes);
+        *paused = crate::config::AppConfig::legacy_pause(bytes);
     }
-}
-
-fn legacy_pause(bytes: &[u8]) -> Option<bool> {
-    #[derive(serde::Deserialize)]
-    struct Offer {
-        version: u32,
-        paused: bool,
-        target_mute_states: Option<serde::de::IgnoredAny>,
-    }
-    let offer: Offer = serde_json::from_slice(bytes).ok()?;
-    // 이 필드가 있으면 구판의 음소거 기록이 아직 디스크와 달라 자동 종료를 보류
-    (offer.version == 1 && offer.target_mute_states.is_none()).then_some(offer.paused)
 }
 
 pub(super) fn handoff_version(process_id: u32, order: Ordering) -> Option<ReleaseVersion> {
@@ -174,7 +162,13 @@ mod tests {
     fn legacy_handoff_waits_for_unsaved_mute_changes() {
         let dirty = br#"{"version":1,"paused":true,"sessions":[],"target_mute_states":[{"process_name":"game.exe","pid":null,"muted":false}]}"#;
         let saved = br#"{"version":1,"paused":true,"sessions":[]}"#;
-        let handoff = |offer| monitor_pause((1, 5, 0), Some(0), legacy_pause(offer));
+        let handoff = |offer| {
+            monitor_pause(
+                (1, 5, 0),
+                Some(0),
+                crate::config::AppConfig::legacy_pause(offer),
+            )
+        };
         assert_eq!(handoff(dirty), None);
         assert_eq!(handoff(saved), Some(true));
     }

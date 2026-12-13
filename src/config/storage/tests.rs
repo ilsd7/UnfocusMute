@@ -261,3 +261,31 @@ fn oversized_config_files_skip_content_fingerprints() {
 fn supported_wide(input: &str) -> Option<String> {
     normalize_supported_process_name_utf16(&crate::wide::to_wide(input))
 }
+
+#[cfg(windows)]
+#[test]
+fn legacy_pause_requires_an_unambiguous_saved_offer() {
+    for (offer, expected) in [
+        (r#"{"version":1,"paused":true}"#, Some(true)),
+        (
+            r#"{"paused":false,"version":1,"target_mute_states":null}"#,
+            Some(false),
+        ),
+        (r#"{"version":1,"version":1,"paused":false}"#, None),
+        (r#"{"version":1,"paused":false,"paused":true}"#, None),
+        (r#"{"version":2,"paused":true}"#, None),
+        (r#"{"version":1,"paused":0}"#, None),
+        (
+            r#"{"version":1,"paused":true,"target_mute_states":[]}"#,
+            None,
+        ),
+        ("[1,true,null]", Some(true)),
+        ("[1,true]", None),
+    ] {
+        assert_eq!(
+            AppConfig::legacy_pause(offer.as_bytes()),
+            expected,
+            "{offer}"
+        );
+    }
+}

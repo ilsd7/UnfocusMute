@@ -95,7 +95,20 @@ pub(crate) trait TargetLookup {
 
 impl TargetLookup for [TargetProcess] {
     fn session_targets(&self, name: &str, pid: u32) -> [Option<usize>; 2] {
-        [None, Some(pid)].map(|pid| self.target_index((name, pid)))
+        let (all, first) = match self.search_target((name, None)) {
+            Ok(i) => (Some(i), i + 1),
+            Err(i) => (None, i),
+        };
+        // 같은 파일명의 PID별 등록은 파일명 전체 등록 바로 뒤에 모여 있음
+        let exact = self
+            .get(first)
+            .filter(|t| t.name.as_ref() == name)
+            .and_then(|_| {
+                self[first..]
+                    .target_index((name, Some(pid)))
+                    .map(|i| first + i)
+            });
+        [all, exact]
     }
 
     fn find_target(&self, identity: (&str, Option<u32>)) -> Option<&TargetProcess> {
@@ -137,23 +150,6 @@ impl TargetProcess {
             && self.display_order == other.display_order
     }
 
-    fn from_normalized(name: Rc<str>, pid: Option<u32>) -> Option<Self> {
-        (pid != Some(0) && is_supported_normalized_target_process_name(&name)).then_some(Self {
-            name,
-            pid,
-            note: None,
-            enabled: true,
-            display_order: None,
-            managed_muted: false,
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_test_name(name: impl Into<String>, pid: Option<u32>) -> Option<Self> {
-        let mut name = Rc::from(name.into());
-        normalize_process_name(&mut name)?;
-        Self::from_normalized(name, pid)
-    }
     #[cfg(windows)]
     pub(crate) fn push_identity_into(&self, output: &mut String) {
         output.push_str(&self.name);
@@ -183,37 +179,29 @@ pub(super) fn is_false(value: &bool) -> bool {
 }
 
 impl AppConfig {
-    #[cfg(test)]
-    pub fn add_target(&mut self, name: impl Into<String>) -> bool {
-        TargetProcess::from_test_name(name, None)
-            .is_some_and(|target| self.add_target_process(target))
-    }
-
-    #[cfg(test)]
-    pub fn add_pid_target(&mut self, name: impl Into<String>, pid: u32) -> bool {
-        TargetProcess::from_test_name(name, Some(pid))
-            .is_some_and(|target| self.add_target_process(target))
-    }
-
-    pub(crate) fn add_normalized_target(&mut self, name: Rc<str>, pid: Option<u32>) -> bool {
+    pub(crate) fn add_normalized_target(&mut self, mut name: Rc<str>, pid: Option<u32>) -> bool {
         debug_assert!(is_normalized_process_name(&name));
-        TargetProcess::from_normalized(name, pid)
-            .is_some_and(|target| self.add_target_process(target))
-    }
-
-    fn add_target_process(&mut self, mut target: TargetProcess) -> bool {
-        debug_assert!(is_supported_target_process_name(&target.name));
-        let Err(index) = self.targets.search_target(target.identity()) else {
+        if pid == Some(0) || !is_supported_normalized_target_process_name(&name) {
+            return false;
+        }
+        let Err(index) = self.targets.search_target((&name, pid)) else {
             return false;
         };
         if let Some(neighbor) = self.targets[index.saturating_sub(1)..]
             .iter()
             .take(2)
-            .find(|row| row.name == target.name)
+            .find(|row| row.name == name)
         {
-            target.name.clone_from(&neighbor.name);
+            name.clone_from(&neighbor.name);
         }
-        target.display_order = self.next_display_rank();
+        let target = TargetProcess {
+            name,
+            pid,
+            note: None,
+            enabled: true,
+            display_order: self.next_display_rank(),
+            managed_muted: false,
+        };
         self.targets_mut().insert(index, target);
         true
     }
@@ -250,11 +238,6 @@ impl AppConfig {
         if self.custom_target_order {
             self.set_target_display_order(self.target_display_order());
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_target_note_at(&mut self, index: usize, text: &str) -> bool {
-        self.set_normalized_note_at(index, &normalize_target_note(text).as_deref().map(Rc::from))
     }
 
     pub(crate) fn set_normalized_note_at(&mut self, index: usize, note: &Option<Rc<str>>) -> bool {

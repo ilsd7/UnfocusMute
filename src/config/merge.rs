@@ -25,7 +25,8 @@ pub(crate) fn merge_pending_config_changes(
     merge_changed_fields!(base, local, disk; language, theme, window_position, window_size,
         polling_interval_ms, launch_on_startup, start_minimized, hide_to_tray_on_close);
     if local.targets != base.targets {
-        merge_pending_target_changes(&base.targets, &local.targets, disk.targets_mut());
+        disk.targets =
+            merge_pending_target_changes(&base.targets, &local.targets, &disk.targets).into();
     }
     if base.custom_target_order && !local.custom_target_order {
         disk.clear_target_display_order();
@@ -52,23 +53,24 @@ pub(crate) fn merge_pending_config_changes(
 fn merge_pending_target_changes(
     base: &[TargetProcess],
     local: &[TargetProcess],
-    disk: &mut Vec<TargetProcess>,
-) {
+    disk: &[TargetProcess],
+) -> Vec<TargetProcess> {
     let mut baseline = ordered_target_lookup(base);
 
     // 세 목록이 모두 등록 키 순이라 앞에서부터 합치면 중간 삽입이 필요 없음
-    let mut external = std::mem::take(disk).into_iter().peekable();
-    disk.reserve(external.len().max(local.len()));
+    let mut external = disk.iter().peekable();
+    let mut merged = Vec::with_capacity(disk.len().max(local.len()));
     for target in local {
         let key = target.identity();
         while let Some(row) = external.next_if(|row| row.identity() < key) {
             if baseline(row.identity()).is_none() {
-                disk.push(row);
+                merged.push(row.clone());
             }
         }
         let base = baseline(key);
         match external.next_if(|row| row.identity() == key) {
-            Some(mut row) => {
+            Some(saved) => {
+                let mut row = saved.clone();
                 if let Some(base) = base {
                     merge_changed_fields!(base, target, row; note, enabled, managed_muted);
                 } else {
@@ -79,10 +81,10 @@ fn merge_pending_target_changes(
                     row.enabled &= target.enabled;
                     row.managed_muted |= target.managed_muted;
                 }
-                disk.push(row);
+                merged.push(row);
             }
             None if base.is_none() => {
-                disk.push(TargetProcess {
+                merged.push(TargetProcess {
                     display_order: None,
                     ..target.clone()
                 });
@@ -90,7 +92,12 @@ fn merge_pending_target_changes(
             None => {}
         }
     }
-    disk.extend(external.filter(|row| baseline(row.identity()).is_none()));
+    merged.extend(
+        external
+            .filter(|row| baseline(row.identity()).is_none())
+            .cloned(),
+    );
+    merged
 }
 
 #[cfg(test)]

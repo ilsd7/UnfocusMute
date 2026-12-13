@@ -45,51 +45,48 @@ fn a_keyboard_step_moves_the_selected_pid_once_or_leaves_the_order_untouched() {
     assert!(!config.custom_target_order);
 
     config.add_pid_target("game.exe", 15);
-    let selected = config
-        .targets
-        .search_target(("game.exe", Some(20)))
-        .unwrap();
-    for (down, expected_pids) in [(true, [10, 15, 30, 20]), (false, [10, 15, 20, 30])] {
-        assert_eq!(
-            config
-                .step_target(("game.exe", Some(20)), down)
-                .unwrap()
-                .target
-                .key(),
-            ("game.exe", Some(20))
+    let key = ("game.exe", Some(20));
+    let selected = config.targets.target_index(key).unwrap();
+    for (down, expected) in [(true, [10, 15, 30, 20]), (false, [10, 15, 20, 30])] {
+        assert_eq!(config.step_target(key, down).unwrap().target.key(), key);
+        let rows = config.target_display_order();
+        assert!(
+            rows.iter()
+                .map(|&i| config.targets[i].pid.unwrap())
+                .eq(expected)
         );
-        let pids = config
-            .target_display_order()
-            .into_iter()
-            .map(|i| config.targets[i].pid.unwrap());
-        assert!(pids.eq(expected_pids));
     }
     config.remove_target_at(selected);
     let before = config.clone();
-    assert!(config.step_target(("game.exe", Some(20)), true).is_none());
+    assert!(config.step_target(key, true).is_none());
     assert_eq!(config, before);
 }
 
 #[test]
-fn add_and_remove_targets_are_case_insensitive() {
+fn registration_normalizes_names_and_inserts_distinct_pids_in_key_order() {
     let mut config = AppConfig::default();
+    for (input, name) in [("Game.EXE", "game.exe"), ("browser.exe", "browser.exe")] {
+        assert!(config.add_target(input));
+        assert!(!config.add_target(name));
+        assert_eq!(config.targets.len(), 1);
 
-    assert!(config.add_target("Game.EXE"));
-    assert!(!config.add_target("game.exe"));
-    assert_eq!(config.targets.len(), 1);
-    assert!(config.remove_target_at(0));
-    assert!(config.targets.is_empty());
-}
-
-#[test]
-fn single_target_lookup_and_insert_keep_sorted_order() {
-    let mut config = AppConfig::default();
-
+        let app = (name, None);
+        let exact = (name, Some(42));
+        assert!(config.contains_normalized_target(app));
+        assert!(!config.contains_normalized_target(("chat.exe", None)));
+        assert!(config.add_pid_target(name, 42));
+        assert!(!config.add_pid_target(name, 42));
+        assert!(config.contains_normalized_target(app));
+        assert!(config.contains_normalized_target(exact));
+        assert!(!config.contains_normalized_target((name, Some(43))));
+        assert_eq!(config.targets.len(), 2);
+        assert!(config.remove_target_at(1));
+        assert_eq!(config.targets.len(), 1);
+        assert!(config.remove_target_at(0));
+        assert!(config.targets.is_empty());
+    }
     assert!(config.add_target("game.exe"));
-    assert!(config.contains_normalized_target(("game.exe", None)));
-    assert!(!config.contains_normalized_target(("chat.exe", None)));
     assert!(config.add_target("chat.exe"));
-
     assert_eq!(config.targets[0].name.as_ref(), "chat.exe");
     assert_eq!(config.targets[1].name.as_ref(), "game.exe");
 }
@@ -103,10 +100,7 @@ fn registration_and_loaded_settings_reject_the_same_invalid_targets() {
         ("service", Some(42)),
         ("nul.exe", None),
     ] {
-        let added = match pid {
-            Some(pid) => config.add_pid_target(name, pid),
-            None => config.add_target(name),
-        };
+        let added = config.add_test_target(name.into(), pid);
         assert!(!added && config.targets.is_empty(), "{name}, {pid:?}");
         assert!(
             normalized_targets([TargetProcess {
@@ -116,21 +110,6 @@ fn registration_and_loaded_settings_reject_the_same_invalid_targets() {
             .is_empty()
         );
     }
-}
-
-#[test]
-fn exe_and_pid_targets_can_coexist() {
-    let mut config = AppConfig::default();
-
-    assert!(config.add_target("browser.exe"));
-    assert!(config.add_pid_target("browser.exe", 42));
-    assert!(!config.add_pid_target("browser.exe", 42));
-    assert!(config.contains_normalized_target(("browser.exe", None)));
-    assert!(config.contains_normalized_target(("browser.exe", Some(42))));
-    assert!(!config.contains_normalized_target(("browser.exe", Some(43))));
-    assert_eq!(config.targets.len(), 2);
-    assert!(config.remove_target_at(1));
-    assert_eq!(config.targets.len(), 1);
 }
 
 #[test]
@@ -172,25 +151,24 @@ fn target_enabled_state_changes_only_when_needed() {
 
 #[test]
 fn stored_targets_omit_defaults_and_round_trip_every_mute_and_enabled_state() {
-    let config: AppConfig = serde_json::from_str(r#"{"targets":[{"name":"game.exe"}]}"#).unwrap();
-    let mut target = config.targets[0].clone();
+    let row = br#"{"targets":[{"name":"game.exe"}]}"#;
+    let mut target = AppConfig::from_file_bytes(row).unwrap().targets[0].clone();
     assert!(target.enabled && !target.managed_muted);
     for enabled in [false, true] {
         for muted in [false, true] {
             target.enabled = enabled;
             target.managed_muted = muted;
-            let value = serde_json::to_value(&target).unwrap();
+            let json = serde_json::json!({"targets":[target]});
+            let stored = &json["targets"][0];
+            let flag = |key: &str| stored.get(key).and_then(|v| v.as_bool());
+            assert_eq!(flag("enabled"), (!enabled).then_some(false));
+            assert_eq!(flag("managed_muted"), muted.then_some(true));
+            let bytes = serde_json::to_vec(&json).unwrap();
+            let decoded = AppConfig::from_file_bytes(&bytes).unwrap();
+            assert_eq!(decoded.targets[0], target);
             assert_eq!(
-                value.get("enabled").and_then(|v| v.as_bool()),
-                (!enabled).then_some(false)
-            );
-            assert_eq!(
-                value.get("managed_muted").and_then(|v| v.as_bool()),
-                muted.then_some(true)
-            );
-            assert_eq!(
-                serde_json::from_value::<TargetProcess>(value).unwrap(),
-                target
+                serde_json::from_slice::<AppConfig>(&bytes).unwrap(),
+                decoded
             );
         }
     }

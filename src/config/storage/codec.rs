@@ -1,4 +1,4 @@
-use super::{AppConfig, ConfigWriteMode, diagnostic};
+use super::{AppConfig, ConfigWriteMode, decode};
 use crate::config::{CONFIG_VERSION, MAX_CONFIG_FILE_BYTES};
 use std::io;
 
@@ -41,26 +41,14 @@ fn decode_config(bytes: &[u8]) -> io::Result<AppConfig> {
             "config.json root is an array (expected a JSON object)",
         ));
     }
-    let mut config = match serde_json::from_slice::<AppConfig>(bytes) {
-        Ok(config) => config,
-        Err(source_error) => {
-            // JSON 값으로 다시 읽으면 중복 키의 마지막 값을 살리고, 버전이나 필드 오류도 구분할 수 있음
-            let value: serde_json::Value =
-                serde_json::from_slice(bytes).map_err(json_error_to_io)?;
-            if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64) {
-                check_config_version(version)?;
-            }
-            diagnostic::decode_or_diagnose(&value, source_error)?
-        }
-    };
-    check_config_version(u64::from(config.version))?;
+    let mut config = decode::decode(bytes)?;
     if config.custom_target_order {
         config.set_target_display_order(0..config.targets.len());
     }
     Ok(config)
 }
 
-fn check_config_version(version: u64) -> io::Result<()> {
+pub(super) fn check_config_version(version: u64) -> io::Result<()> {
     if !SUPPORTED_VERSIONS.contains(&version) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -95,15 +83,13 @@ pub(super) fn serialize_config(
     mode: ConfigWriteMode,
 ) -> io::Result<SerializedConfig> {
     let mut config = source.clone();
-    if mode == ConfigWriteMode::Full {
+    if mode != ConfigWriteMode::MuteMarkersOnly {
         config.sanitize();
     }
     let sanitized = config == *source;
-    let can_reuse_snapshot = config.prepare_file_order() && sanitized;
-    let mut bytes = serde_json::to_vec_pretty(&config).map_err(io::Error::other)?;
-    if bytes.len() > SMALL_CONFIG_BYTES {
-        compact_json(&mut bytes);
-    }
+    let (rows, dense) = config.file_order();
+    let can_reuse_snapshot = dense && sanitized;
+    let bytes = encode(&config, &rows).map_err(io::Error::other)?;
     if bytes.len() as u64 > MAX_CONFIG_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -119,17 +105,22 @@ pub(super) fn serialize_config(
     })
 }
 
-// 큰 설정을 두 번 직렬화하지 않도록 이미 만든 버퍼에서 들여쓰기만 제거
-fn compact_json(bytes: &mut Vec<u8>) {
-    let mut quoted = false;
-    let mut escaped = false;
-    bytes.retain(|&byte| {
-        if byte == b'"' && !escaped {
-            quoted = !quoted;
+fn encode(config: &AppConfig, rows: &[usize]) -> serde_json::Result<Vec<u8>> {
+    // 이름과 메모만으로도 기준을 넘으면 두 번 직렬화하지 않고 바로 들여쓰기 없는 JSON으로 저장
+    const ROW: usize = "    {\n      \"name\": \"\"\n    }".len();
+    let minimum: usize = config
+        .targets
+        .iter()
+        .map(|row| ROW + row.name.len() + row.note.as_deref().map_or(0, str::len))
+        .sum();
+    let file = config.on_disk(rows);
+    if minimum <= SMALL_CONFIG_BYTES {
+        let pretty = serde_json::to_vec_pretty(&file)?;
+        if pretty.len() <= SMALL_CONFIG_BYTES {
+            return Ok(pretty);
         }
-        escaped = quoted && byte == b'\\' && !escaped;
-        quoted || !byte.is_ascii_whitespace()
-    });
+    }
+    serde_json::to_vec(&file)
 }
 
 #[cfg(test)]
@@ -144,12 +135,16 @@ fn compact_output_matches_serde_with_whitespace_and_escapes_in_strings() {
     assert_eq!(written.bytes, serde_json::to_vec(&config).unwrap());
 }
 
+fn file_too_large(len: u64) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::FileTooLarge,
+        format!("config.json is {len} bytes (limit {MAX_CONFIG_FILE_BYTES} bytes)"),
+    )
+}
+
 pub(super) fn checked_file_len(len: u64) -> io::Result<()> {
     if len > MAX_CONFIG_FILE_BYTES {
-        Err(io::Error::new(
-            io::ErrorKind::FileTooLarge,
-            format!("config.json is {len} bytes (limit {MAX_CONFIG_FILE_BYTES} bytes)"),
-        ))
+        Err(file_too_large(len))
     } else {
         Ok(())
     }

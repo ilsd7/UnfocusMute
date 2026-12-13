@@ -70,34 +70,34 @@ fn move_row(rows: &mut [usize], from: usize, to: usize) {
 }
 
 impl AppConfig {
-    /// 파일에는 배열 순서만 남으므로 다시 읽어도 표시 순번이 같을 때만 메모리의 저장본을 재사용
-    pub(in crate::config) fn prepare_file_order(&mut self) -> bool {
+    /// 설정에서 행이 제거되거나 합쳐졌다면 다음 로드 때 순번도 달라짐
+    pub(crate) fn file_order(&self) -> (Vec<usize>, bool) {
         if !self.custom_target_order {
-            return self.targets.iter().all(|t| t.display_order.is_none());
+            return (
+                Vec::new(),
+                self.targets.iter().all(|t| t.display_order.is_none()),
+            );
         }
-        if !self
-            .targets
-            .is_sorted_by_key(TargetProcess::display_order_key)
-        {
-            self.targets = self
-                .target_display_order()
-                .into_iter()
-                .map(|i| self.targets[i].clone())
-                .collect::<Vec<_>>()
-                .into();
+        // 일반적인 1..=N 순번은 한 번에 뒤집음. 누락이나 중복이 있으면 등록 키 순으로 동률 해소
+        let mut rows = vec![usize::MAX; self.targets.len()];
+        for (i, t) in self.targets.iter().enumerate() {
+            let rank = t.display_order_key() as usize;
+            if rank >= rows.len() || rows[rank] != usize::MAX {
+                rows.iter_mut().enumerate().for_each(|(i, r)| *r = i);
+                rows.sort_unstable_by_key(|&i| (self.targets[i].display_order_key(), i));
+                return (rows, false);
+            }
+            rows[rank] = i;
         }
-        self.targets
-            .iter()
-            .enumerate()
-            .all(|(i, t)| t.display_order_key() == i as u32)
+        (rows, true)
     }
 
     pub(crate) fn target_display_order(&self) -> Vec<usize> {
-        let mut rows: Vec<_> = (0..self.targets.len()).collect();
         if self.custom_target_order {
-            rows.sort_unstable_by_key(|&i| (self.targets[i].display_order_key(), i));
+            self.file_order().0
+        } else {
+            (0..self.targets.len()).collect()
         }
-        rows
     }
 
     pub(crate) fn move_target_row(
