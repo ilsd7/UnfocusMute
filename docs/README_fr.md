@@ -43,7 +43,7 @@ UnfocusMute est une application légère qui s’exécute dans la zone de notifi
 
 C’est particulièrement pratique si un jeu ne propose pas de couper le son en arrière-plan et que vous le laissez tourner pendant que vous passez à autre chose avec `Alt`+`Tab`. Vous pouvez aussi l’utiliser avec n’importe quelle autre application, y compris votre navigateur.
 
-UnfocusMute est une application Windows native écrite en Rust. Son exécutable pèse environ 700 ko et se lance sans installation. Aucun environnement d’exécution supplémentaire n’est nécessaire.
+UnfocusMute est une application Windows native écrite en Rust. Son exécutable pèse environ 500 ko et se lance sans installation. Aucun environnement d’exécution supplémentaire n’est nécessaire.
 
 <br>
 
@@ -216,16 +216,16 @@ La cible recommandée pour les versions publiées est `x86_64-pc-windows-msvc`. 
 
 Outils nécessaires :
 
-- Rust
-- Visual Studio Build Tools 2022 ou Visual Studio 2022 avec les outils de compilation C++ de MSVC pour x64/x86
-- SDK Windows 10/11
-
-`cargo-about` est également nécessaire pour mettre à jour `THIRD_PARTY_NOTICES.md`.
+- Rust (version indiquée dans [`rust-toolchain.toml`](../rust-toolchain.toml))
+- Outils de compilation Microsoft C++ (MSVC pour x64/x86)
+- SDK Windows 10 (version 1703 ou ultérieure) ou SDK Windows 11
 
 <details>
 <summary>Afficher les commandes de compilation et de création du paquet</summary>
 
 Si vous utilisez rustup et que la cible x64 MSVC manque, ajoutez-la avec `rustup target add x86_64-pc-windows-msvc`.
+
+**Compiler uniquement l’exécutable**
 
 ```powershell
 cargo build --release --target x86_64-pc-windows-msvc --locked
@@ -237,15 +237,19 @@ Exécutable :
 target\x86_64-pc-windows-msvc\release\unfocusmute.exe
 ```
 
-Archive de distribution :
+**Créer l’archive ZIP à distribuer**
+
+Ce script compile l’exécutable et crée l’archive ZIP en une seule étape. Pour réduire la taille de l’exécutable x64, lancez d’abord `rustup component add rust-src`. Le script utilisera alors des options de compilation expérimentales pour optimiser aussi la bibliothèque standard de Rust.
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-Le résultat est créé dans `dist\UnfocusMute-windows-x64.zip`, avec le fichier de vérification SHA-256 `dist\UnfocusMute-windows-x64.zip.sha256` au même emplacement. L’archive contient l’exécutable avec numéro de version (`UnfocusMute-v<version>.exe`), `LICENSE` et `THIRD_PARTY_NOTICES.md`.
+Le script crée `dist\UnfocusMute-windows-x64.zip` et le fichier de contrôle SHA-256 `dist\UnfocusMute-windows-x64.zip.sha256`. L’archive contient `UnfocusMute-v<version>.exe`, `LICENSE` et `THIRD_PARTY_NOTICES.md`.
 
-Lorsque vous devez actualiser les mentions de licence des dépendances tierces :
+**Mettre à jour les mentions de licence des dépendances tierces**
+
+Vous n’avez besoin de `cargo-about` que pour mettre à jour `THIRD_PARTY_NOTICES.md`.
 
 ```powershell
 cargo about generate about.hbs -c about.toml --locked --offline -o THIRD_PARTY_NOTICES.md

@@ -43,7 +43,7 @@ UnfocusMute एक हल्का Windows ट्रे ऐप है। चु�
 
 अगर किसी गेम में बैकग्राउंड में आवाज़ बंद करने का विकल्प नहीं है, तो यह सुविधा खास तौर पर तब काम आती है जब आप गेम को चालू रखकर `Alt`+`Tab` से किसी दूसरे काम पर जाते हैं। गेम के अलावा, आप इसे ब्राउज़र समेत किसी भी दूसरे ऐप के साथ इस्तेमाल कर सकते हैं।
 
-UnfocusMute एक नेटिव Windows ऐप है जिसे Rust में लिखा गया है। इसकी `.exe` फ़ाइल लगभग 700 KB की है। आप इसे बिना इंस्टॉल किए सीधे चला सकते हैं। अलग से कोई रनटाइम इंस्टॉल करने की भी ज़रूरत नहीं है।
+UnfocusMute एक नेटिव Windows ऐप है जिसे Rust में लिखा गया है। इसकी `.exe` फ़ाइल लगभग 500 KB की है। आप इसे बिना इंस्टॉल किए सीधे चला सकते हैं। अलग से कोई रनटाइम इंस्टॉल करने की भी ज़रूरत नहीं है।
 
 <br>
 
@@ -216,16 +216,16 @@ if ($actualHash -ne $expectedHash) {
 
 ज़रूरी टूल:
 
-- Rust
-- Visual Studio Build Tools 2022 या Visual Studio 2022, x64/x86 के लिए MSVC C++ बिल्ड टूल के साथ
-- Windows 10/11 SDK
-
-`THIRD_PARTY_NOTICES.md` को अपडेट करने के लिए `cargo-about` भी ज़रूरी है।
+- Rust ([`rust-toolchain.toml`](../rust-toolchain.toml) में दिया गया संस्करण)
+- x64/x86 के लिए Microsoft C++ बिल्ड टूल्स (MSVC)
+- Windows 10 SDK (संस्करण 1703 या उसके बाद का) या Windows 11 SDK
 
 <details>
 <summary>बिल्ड और पैकेजिंग कमांड देखें</summary>
 
 अगर आप rustup का इस्तेमाल करते हैं और x64 MSVC टार्गेट इंस्टॉल नहीं है, तो `rustup target add x86_64-pc-windows-msvc` चलाएँ।
+
+**सिर्फ़ `.exe` फ़ाइल बनाएँ**
 
 ```powershell
 cargo build --release --target x86_64-pc-windows-msvc --locked
@@ -237,15 +237,19 @@ cargo build --release --target x86_64-pc-windows-msvc --locked
 target\x86_64-pc-windows-msvc\release\unfocusmute.exe
 ```
 
-वितरण के लिए ZIP फ़ाइल:
+**वितरण के लिए ZIP फ़ाइल बनाएँ**
+
+नीचे दी गई स्क्रिप्ट एक ही बार में `.exe` और ZIP फ़ाइलें बनाती है। x64 की `.exe` फ़ाइल का आकार कम करने के लिए पहले `rustup component add rust-src` चलाएँ। इससे स्क्रिप्ट प्रयोगात्मक बिल्ड विकल्पों की मदद से Rust की स्टैंडर्ड लाइब्रेरी को भी ऑप्टिमाइज़ कर सकती है।
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-परिणाम `dist\UnfocusMute-windows-x64.zip` में बनता है, और उसी जगह SHA-256 जाँच फ़ाइल `dist\UnfocusMute-windows-x64.zip.sha256` भी बनती है। इस पैकेज में संस्करण सहित `.exe` फ़ाइल (`UnfocusMute-v<version>.exe`), `LICENSE` और `THIRD_PARTY_NOTICES.md` शामिल होते हैं।
+स्क्रिप्ट `dist\UnfocusMute-windows-x64.zip` और उसकी SHA-256 चेकसम फ़ाइल `dist\UnfocusMute-windows-x64.zip.sha256` बनाती है। ZIP फ़ाइल में `UnfocusMute-v<version>.exe`, `LICENSE` और `THIRD_PARTY_NOTICES.md` होते हैं।
 
-जब थर्ड-पार्टी लाइसेंस नोटिस अपडेट करना हो:
+**थर्ड-पार्टी लाइसेंस नोटिस अपडेट करें**
+
+`cargo-about` की ज़रूरत सिर्फ़ `THIRD_PARTY_NOTICES.md` को अपडेट करने के लिए होती है।
 
 ```powershell
 cargo about generate about.hbs -c about.toml --locked --offline -o THIRD_PARTY_NOTICES.md

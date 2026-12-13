@@ -43,7 +43,7 @@ UnfocusMuteは、Windowsのタスクトレイに常駐する軽量アプリで�
 
 バックグラウンドで音を消す設定がないゲームを起動したまま、`Alt`+`Tab` で別の作業に切り替えるときに特に便利です。ゲームに限らず、ブラウザーを含めどんなアプリにも使えます。
 
-Rustで開発したWindows用のネイティブアプリで、実行ファイルのサイズは約700 KBです。インストールせずにそのまま使えます。別途ランタイムを用意する必要もありません。
+Rustで開発したWindows用のネイティブアプリで、実行ファイルのサイズは約500 KBです。インストールせずにそのまま使えます。別途ランタイムを用意する必要もありません。
 
 <br>
 
@@ -216,16 +216,16 @@ if ($actualHash -ne $expectedHash) {
 
 必要なツール:
 
-- Rust
-- Visual Studio Build Tools 2022 または Visual Studio 2022（x64/x86 用の MSVC C++ ビルドツールを含む）
-- Windows 10/11 SDK
-
-`THIRD_PARTY_NOTICES.md` を更新する場合は、`cargo-about` も必要です。
+- Rust（[`rust-toolchain.toml`](../rust-toolchain.toml) で指定されているバージョン）
+- x64/x86 用の Microsoft C++ ビルドツール（MSVC）
+- Windows 10 SDK（バージョン 1703 以降）または Windows 11 SDK
 
 <details>
 <summary>ビルドとパッケージ作成のコマンドを表示</summary>
 
 rustup を使っていて x64 MSVC ターゲットが未導入の場合は、`rustup target add x86_64-pc-windows-msvc` で追加してください。
+
+**実行ファイルだけをビルドする**
 
 ```powershell
 cargo build --release --target x86_64-pc-windows-msvc --locked
@@ -237,15 +237,19 @@ cargo build --release --target x86_64-pc-windows-msvc --locked
 target\x86_64-pc-windows-msvc\release\unfocusmute.exe
 ```
 
-配布用の圧縮ファイル:
+**配布用の ZIP ファイルを作成する**
+
+以下のスクリプトで、実行ファイルのビルドと ZIP ファイルの作成をまとめて行えます。先に `rustup component add rust-src` を実行しておくと、実験的なビルドオプションで Rust の標準ライブラリも最適化され、x64 版の実行ファイルが小さくなります。
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-成果物は `dist\UnfocusMute-windows-x64.zip` に作成され、同じ場所に SHA-256 チェックサムファイル `dist\UnfocusMute-windows-x64.zip.sha256` も作成されます。圧縮ファイルには、バージョン付きの実行ファイル（`UnfocusMute-v<version>.exe`）、`LICENSE`、`THIRD_PARTY_NOTICES.md`が含まれます。
+スクリプトを実行すると、`dist\UnfocusMute-windows-x64.zip` と SHA-256 チェックサムファイル `dist\UnfocusMute-windows-x64.zip.sha256` が作成されます。ZIP ファイルには `UnfocusMute-v<version>.exe`、`LICENSE`、`THIRD_PARTY_NOTICES.md` が含まれます。
 
-サードパーティライセンス表記を更新する場合:
+**サードパーティのライセンス表記を更新する**
+
+`cargo-about` が必要なのは、`THIRD_PARTY_NOTICES.md` を更新するときだけです。
 
 ```powershell
 cargo about generate about.hbs -c about.toml --locked --offline -o THIRD_PARTY_NOTICES.md

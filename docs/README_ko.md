@@ -43,7 +43,7 @@ UnfocusMute는 선택한 게임이나 앱이 백그라운드로 전환되면 자
 
 백그라운드 음소거 옵션이 없는 게임을 켜 둔 채 `Alt`+`Tab`으로 다른 작업을 할 때 특히 편리합니다. 게임뿐 아니라 브라우저를 비롯해 어떤 앱에든 사용할 수 있습니다.
 
-Rust로 만든 Windows 네이티브 앱으로, 실행 파일 크기는 약 700KB입니다. 따로 설치할 필요 없이 바로 실행할 수 있고, 별도의 런타임도 필요하지 않습니다.
+Rust로 만든 Windows 네이티브 앱으로, 실행 파일 크기는 약 500KB입니다. 따로 설치할 필요 없이 바로 실행할 수 있고, 별도의 런타임도 필요하지 않습니다.
 
 <br>
 
@@ -216,16 +216,16 @@ if ($actualHash -ne $expectedHash) {
 
 필요한 도구:
 
-- Rust
-- Visual Studio Build Tools 2022 또는 Visual Studio 2022 (x64/x86용 MSVC C++ 빌드 도구 포함)
-- Windows 10/11 SDK
-
-`THIRD_PARTY_NOTICES.md`를 갱신할 때는 `cargo-about`도 필요합니다.
+- Rust ([`rust-toolchain.toml`](../rust-toolchain.toml)에 지정된 버전)
+- x64/x86용 Microsoft C++ 빌드 도구(MSVC)
+- Windows 10 SDK(버전 1703 이상) 또는 Windows 11 SDK
 
 <details>
 <summary>빌드 및 패키징 명령어 보기</summary>
 
 rustup을 사용하고 x64 MSVC 타깃이 없다면 `rustup target add x86_64-pc-windows-msvc`로 추가하세요.
+
+**실행 파일만 빌드하기**
 
 ```powershell
 cargo build --release --target x86_64-pc-windows-msvc --locked
@@ -237,15 +237,19 @@ cargo build --release --target x86_64-pc-windows-msvc --locked
 target\x86_64-pc-windows-msvc\release\unfocusmute.exe
 ```
 
-배포용 압축 파일:
+**배포용 ZIP 만들기**
+
+아래 스크립트로 빌드와 패키징을 한 번에 할 수 있습니다. 먼저 `rustup component add rust-src`를 실행하면 실험적 빌드 옵션으로 Rust 표준 라이브러리까지 최적화해 x64 실행 파일의 크기를 줄일 수 있습니다.
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-결과물은 `dist\UnfocusMute-windows-x64.zip`에 생성되며, 같은 위치에 SHA-256 확인용 `dist\UnfocusMute-windows-x64.zip.sha256`도 함께 만들어집니다. 압축 파일에는 버전명이 포함된 실행 파일(`UnfocusMute-v<version>.exe`), `LICENSE`, `THIRD_PARTY_NOTICES.md`가 들어 있습니다.
+`dist\UnfocusMute-windows-x64.zip`과 SHA-256 체크섬 파일 `dist\UnfocusMute-windows-x64.zip.sha256`이 생성됩니다. ZIP 파일에는 `UnfocusMute-v<version>.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`가 들어 있습니다.
 
-서드파티 라이선스 고지를 갱신해야 할 때:
+**서드파티 라이선스 고지 갱신하기**
+
+`cargo-about`은 `THIRD_PARTY_NOTICES.md`를 갱신할 때만 필요합니다.
 
 ```powershell
 cargo about generate about.hbs -c about.toml --locked --offline -o THIRD_PARTY_NOTICES.md

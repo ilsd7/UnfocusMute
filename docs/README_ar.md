@@ -45,7 +45,7 @@ UnfocusMute تطبيق خفيف يعمل من علبة النظام في Windows
 
 يفيدك هذا خصوصًا عندما لا تتيح اللعبة كتم صوتها في الخلفية وتريد تركها قيد التشغيل والانتقال باستخدام <span dir="ltr"><kbd>Alt</kbd>+<kbd>Tab</kbd></span> لإنجاز عمل آخر. ويمكنك أيضًا استخدامه مع أي تطبيق آخر، بما في ذلك متصفحك.
 
-UnfocusMute تطبيق أصلي لنظام Windows مكتوب بلغة Rust. يبلغ حجم ملفه التنفيذي نحو 700 كيلوبايت. يمكنك تشغيله مباشرة من دون تثبيت التطبيق أو الحاجة إلى بيئة تشغيل إضافية.
+UnfocusMute تطبيق أصلي لنظام Windows مكتوب بلغة Rust. يبلغ حجم ملفه التنفيذي نحو 500 كيلوبايت. يمكنك تشغيله مباشرة من دون تثبيت التطبيق أو الحاجة إلى بيئة تشغيل إضافية.
 
 <br>
 
@@ -214,16 +214,16 @@ if ($actualHash -ne $expectedHash) {
 
 الأدوات المطلوبة:
 
-- Rust
-- Visual Studio Build Tools 2022 أو Visual Studio 2022، مع أدوات بناء <span dir="ltr">MSVC C++ (x64/x86)</span>
-- Windows 10/11 SDK
-
-ستحتاج أيضًا إلى <code dir="ltr">cargo-about</code> عند تحديث <code dir="ltr">THIRD_PARTY_NOTICES.md</code>.
+- إصدار Rust المحدد في ملف <a href="../rust-toolchain.toml"><code dir="ltr">rust-toolchain.toml</code></a>
+- أدوات بناء <span dir="ltr">Microsoft C++ (MSVC)</span> لكل من <span dir="ltr">x64</span> و<span dir="ltr">x86</span>
+- حزمة <span dir="ltr">Windows 10 SDK</span> (الإصدار 1703 أو أحدث) أو <span dir="ltr">Windows 11 SDK</span>
 
 <details>
 <summary>عرض أوامر البناء وإنشاء الحزمة</summary>
 
 إذا كنت تستخدم rustup ولم يكن هدف <span dir="ltr">x64 MSVC</span> مثبّتًا، فأضفه بالأمر <code dir="ltr">rustup target add x86_64-pc-windows-msvc</code>.
+
+**بناء الملف التنفيذي فقط**
 
 <pre dir="ltr"><code>cargo build --release --target x86_64-pc-windows-msvc --locked</code></pre>
 
@@ -231,13 +231,17 @@ if ($actualHash -ne $expectedHash) {
 
 <pre dir="ltr"><code>target\x86_64-pc-windows-msvc\release\unfocusmute.exe</code></pre>
 
-حزمة التوزيع:
+**إنشاء ملف ZIP للتوزيع**
+
+يبني البرنامج النصي التالي الملف التنفيذي وينشئ ملف ZIP في خطوة واحدة. لتقليل حجم الملف التنفيذي لمعمارية <span dir="ltr">x64</span>، شغّل أولًا <code dir="ltr">rustup component add rust-src</code>. يتيح ذلك للبرنامج النصي تحسين مكتبة Rust القياسية أيضًا باستخدام خيارات بناء تجريبية.
 
 <pre dir="ltr"><code>pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1</code></pre>
 
-يتم إنشاء الناتج في <code dir="ltr">dist\UnfocusMute-windows-x64.zip</code>، ومعه ملف تحقق SHA-256 في <code dir="ltr">dist\UnfocusMute-windows-x64.zip.sha256</code>. تحتوي الحزمة على الملف التنفيذي الذي يتضمن رقم الإصدار (<code dir="ltr">UnfocusMute-v&lt;version&gt;.exe</code>)، و<code dir="ltr">LICENSE</code>، و<code dir="ltr">THIRD_PARTY_NOTICES.md</code>.
+ينشئ البرنامج النصي ملف <code dir="ltr">dist\UnfocusMute-windows-x64.zip</code> وملف التحقق <code dir="ltr">dist\UnfocusMute-windows-x64.zip.sha256</code> الذي يحتوي على بصمة <span dir="ltr">SHA-256</span>. يضم ملف ZIP الملفات <code dir="ltr">UnfocusMute-v&lt;version&gt;.exe</code> و<code dir="ltr">LICENSE</code> و<code dir="ltr">THIRD_PARTY_NOTICES.md</code>.
 
-عند الحاجة إلى تحديث إشعارات تراخيص الطرف الثالث:
+**تحديث إشعارات تراخيص الجهات الخارجية**
+
+لا تحتاج إلى <code dir="ltr">cargo-about</code> إلا لتحديث ملف <code dir="ltr">THIRD_PARTY_NOTICES.md</code>.
 
 <pre dir="ltr"><code>cargo about generate about.hbs -c about.toml --locked --offline -o THIRD_PARTY_NOTICES.md</code></pre>
 

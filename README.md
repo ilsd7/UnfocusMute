@@ -43,7 +43,7 @@ UnfocusMute is a lightweight Windows tray app that automatically mutes selected 
 
 When you use `Alt`+`Tab` to leave a game that has no background mute option, UnfocusMute keeps it quiet until you switch back. You can also use it with any other app, including your browser.
 
-UnfocusMute is a native Windows app written in Rust. The executable is about 700 KB. You can run it directly without installing the app or a separate runtime.
+UnfocusMute is a native Windows app written in Rust. The executable is about 500 KB. You can run it directly without installing the app or a separate runtime.
 
 <br>
 
@@ -216,16 +216,16 @@ The recommended release target is `x86_64-pc-windows-msvc`. Run the commands bel
 
 Required tools:
 
-- Rust
-- Visual Studio Build Tools 2022 or Visual Studio 2022, with the MSVC C++ build tools for x64/x86
-- Windows 10/11 SDK
-
-You also need `cargo-about` when updating `THIRD_PARTY_NOTICES.md`.
+- Rust (the version pinned in [`rust-toolchain.toml`](rust-toolchain.toml))
+- Microsoft C++ Build Tools (MSVC for x64/x86)
+- Windows 10 SDK (version 1703 or later) or Windows 11 SDK
 
 <details>
 <summary>Show build and packaging commands</summary>
 
 If you use rustup and the x64 MSVC target is missing, run `rustup target add x86_64-pc-windows-msvc`.
+
+**Build just the executable**
 
 ```powershell
 cargo build --release --target x86_64-pc-windows-msvc --locked
@@ -237,15 +237,19 @@ Executable:
 target\x86_64-pc-windows-msvc\release\unfocusmute.exe
 ```
 
-Distribution archive:
+**Create the distribution ZIP**
+
+The script builds the executable and creates the ZIP in one step. Run `rustup component add rust-src` first for a smaller x64 executable. This lets the script use experimental build options to optimize the Rust standard library as well.
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-The output is created at `dist\UnfocusMute-windows-x64.zip`, with a SHA-256 verification file at `dist\UnfocusMute-windows-x64.zip.sha256`. The archive includes the versioned executable (`UnfocusMute-v<version>.exe`), `LICENSE`, and `THIRD_PARTY_NOTICES.md`.
+The script creates `dist\UnfocusMute-windows-x64.zip` and its SHA-256 checksum file, `dist\UnfocusMute-windows-x64.zip.sha256`. The ZIP contains `UnfocusMute-v<version>.exe`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`.
 
-When you need to refresh the third-party license notices:
+**Update third-party license notices**
+
+You need `cargo-about` only if you want to regenerate `THIRD_PARTY_NOTICES.md`.
 
 ```powershell
 cargo about generate about.hbs -c about.toml --locked --offline -o THIRD_PARTY_NOTICES.md

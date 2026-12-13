@@ -43,7 +43,7 @@ UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应�
 
 有些游戏没有后台静音选项。想让游戏继续运行，又要用 `Alt`+`Tab` 切换窗口做别的事时，这个功能就特别实用。除了游戏，它也适用于其他任何应用，包括你的浏览器。
 
-UnfocusMute 是用 Rust 编写的原生 Windows 应用，可执行文件大小约为 700 KB。无需安装即可直接运行，也不需要额外的运行库。
+UnfocusMute 是用 Rust 编写的原生 Windows 应用，可执行文件大小约为 500 KB。无需安装即可直接运行，也不需要额外的运行库。
 
 <br>
 
@@ -216,16 +216,16 @@ if ($actualHash -ne $expectedHash) {
 
 所需工具：
 
-- Rust
-- Visual Studio Build Tools 2022 或 Visual Studio 2022，需安装适用于 x64/x86 的 MSVC C++ 生成工具
-- Windows 10/11 SDK
-
-更新 `THIRD_PARTY_NOTICES.md` 时还需要安装 `cargo-about`。
+- Rust（版本由 [`rust-toolchain.toml`](../rust-toolchain.toml) 指定）
+- 适用于 x64/x86 的 Microsoft C++ 生成工具（MSVC）
+- Windows 10 SDK（版本 1703 或更高版本）或 Windows 11 SDK
 
 <details>
 <summary>查看构建和打包命令</summary>
 
 如果使用 rustup 且尚未安装 x64 MSVC 目标，请运行 `rustup target add x86_64-pc-windows-msvc`。
+
+**仅生成可执行文件**
 
 ```powershell
 cargo build --release --target x86_64-pc-windows-msvc --locked
@@ -237,15 +237,19 @@ cargo build --release --target x86_64-pc-windows-msvc --locked
 target\x86_64-pc-windows-msvc\release\unfocusmute.exe
 ```
 
-运行以下命令即可生成发布用的 ZIP 压缩包。
+**创建用于发布的 ZIP 压缩包**
+
+以下脚本会自动构建可执行文件并打包为 ZIP 文件。若要减小 x64 可执行文件的体积，请先运行 `rustup component add rust-src`，这样脚本就能使用实验性构建选项一并优化 Rust 标准库。
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-结果会生成到 `dist\UnfocusMute-windows-x64.zip`，同一位置还会生成用于 SHA-256 校验的 `dist\UnfocusMute-windows-x64.zip.sha256`。压缩包中包含带版本号的可执行文件（`UnfocusMute-v<version>.exe`）、`LICENSE` 和 `THIRD_PARTY_NOTICES.md`。
+脚本会生成 `dist\UnfocusMute-windows-x64.zip` 和对应的 SHA-256 校验文件 `dist\UnfocusMute-windows-x64.zip.sha256`。压缩包内含 `UnfocusMute-v<version>.exe`、`LICENSE` 和 `THIRD_PARTY_NOTICES.md`。
 
-需要更新第三方许可证声明时：
+**更新第三方许可证声明**
+
+只有在更新 `THIRD_PARTY_NOTICES.md` 时才需要 `cargo-about`。
 
 ```powershell
 cargo about generate about.hbs -c about.toml --locked --offline -o THIRD_PARTY_NOTICES.md
