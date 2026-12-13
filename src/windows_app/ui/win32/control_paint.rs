@@ -80,6 +80,15 @@ pub(in super::super) fn draw_flat_button(
     font: HGDIOBJ,
     palette: &ThemePalette,
 ) -> bool {
+    draw_flat_button_with_offset(draw, font, palette, 0)
+}
+
+pub(in super::super) fn draw_flat_button_with_offset(
+    draw: &DRAWITEMSTRUCT,
+    font: HGDIOBJ,
+    palette: &ThemePalette,
+    offset_twice: i32,
+) -> bool {
     let hwnd = draw.hwndItem;
     let hdc = draw.hDC;
 
@@ -126,7 +135,7 @@ pub(in super::super) fn draw_flat_button(
             button_rect,
             text_color,
             CENTERED_TEXT,
-            Some(button_rect.top + button_rect.bottom - 1),
+            Some(button_rect.top + button_rect.bottom - 1 + offset_twice),
         );
     });
 

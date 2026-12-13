@@ -119,7 +119,8 @@ impl TargetNotePrompt {
             ],
         );
         let row = [MARGIN, BUTTON_Y, CONTENT_WIDTH, BUTTON_HEIGHT];
-        let [clear_button, _, save_button] = buttons.create(controls, font, row)?;
+        let [clear_button, _, save_button] =
+            buttons.create(controls, &mut surface, row, language.is_rtl())?;
         let mut prompt = Self {
             note_label,
             clear_button,
@@ -231,8 +232,8 @@ pub(super) fn prompt_target_note(
 
 impl Dialog for TargetNotePrompt {
     fn draw(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
-        Some(if draw.hwndItem == self.surface.frame {
-            self.surface.draw_edit_frame(draw)
+        if draw.hwndItem == self.surface.frame {
+            Some(self.surface.draw_edit_frame(draw))
         } else if draw.CtlType == ODT_STATIC {
             let colors = &self.surface.theme.palette;
             super::shapes::fill(draw.hDC, &draw.rcItem, colors.page);
@@ -241,13 +242,10 @@ impl Dialog for TargetNotePrompt {
                 draw.rcItem,
                 colors.text,
             );
-            true
+            Some(true)
         } else {
-            matches!(
-                draw.CtlID as i32,
-                ID_TARGET_NOTE_SAVE | ID_TARGET_NOTE_CLEAR | ID_TARGET_NOTE_CANCEL
-            ) && self.surface.draw_button(draw)
-        })
+            self.surface.draw_button(draw)
+        }
     }
 
     fn command(&mut self, _hwnd: HWND, command: Command) -> DialogCommand {

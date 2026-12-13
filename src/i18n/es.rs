@@ -13,7 +13,7 @@ translation! {
     search_results: "Resultados de búsqueda",
     registered_apps: "Aplicaciones registradas",
     show_audio_sessions: "Audio detectado",
-    show_all_processes: "Todas las aplicaciones",
+    show_all_processes: "Todas las apps",
     add_selected: "Registrar",
     remove_selected: "Quitar de la lista",
     pause: "Pausar",

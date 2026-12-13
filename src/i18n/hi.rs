@@ -11,7 +11,7 @@ translation! {
     search_scope: "खोज का दायरा",
     toggle_search_results: "खोज के नतीजे दिखाएँ या छिपाएँ",
     search_results: "खोज के नतीजे",
-    registered_apps: "रजिस्टर किए गए ऐप",
+    registered_apps: "रजिस्टर किए गए ऐप्स",
     show_audio_sessions: "ऑडियो वाले ऐप्स",
     show_all_processes: "सभी ऐप्स",
     add_selected: "रजिस्टर करें",

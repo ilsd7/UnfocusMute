@@ -217,7 +217,12 @@ impl DialogOwner {
                 win32::set_font(item, font, true);
             }
         }
-        let [_, _, ok] = buttons.create(controls, font, layout.actions)?;
+        let [_, _, ok] = buttons.create(
+            controls,
+            &mut surface,
+            layout.actions,
+            self.language.is_rtl(),
+        )?;
         win32::focus(if surface.edit.is_invalid() {
             ok
         } else {
@@ -237,7 +242,6 @@ impl DialogOwner {
 
 impl Dialog for MessageDialog<'_> {
     fn draw(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
-        let id = draw.CtlID as i32;
         if self.kind == MessageKind::Issue && draw.hwndItem == self.surface.frame {
             Some(self.surface.draw_edit_frame(draw))
         } else if draw.CtlType == ODT_STATIC {
@@ -266,10 +270,7 @@ impl Dialog for MessageDialog<'_> {
             );
             Some(true)
         } else {
-            (id == self.kind.ok_id()
-                || (self.kind == MessageKind::Issue
-                    && matches!(id, ID_ISSUE_DIALOG_COPY | ID_ISSUE_DIALOG_IGNORE)))
-            .then(|| self.surface.draw_button(draw))
+            self.surface.draw_button(draw)
         }
     }
 

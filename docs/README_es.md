@@ -68,7 +68,7 @@ Luego ejecuta el archivo `.exe` que contiene (por ejemplo, `UnfocusMute-v2.0.0.e
 
 ¡Listo!
 
-> **¿La aplicación no aparece en la lista?** Cambia de `Audio detectado` a `Todas las aplicaciones` para ver todas las aplicaciones en ejecución.<br>
+> **¿La aplicación no aparece en la lista?** Cambia de `Audio detectado` a `Todas las apps` para ver todas las aplicaciones en ejecución.<br>
 > Si no conoces el nombre del archivo, [consulta cómo encontrarlo](#buscar-el-nombre-de-archivo-de-la-aplicación).
 
 ### Buscar el nombre de archivo de la aplicación
