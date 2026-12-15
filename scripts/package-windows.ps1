@@ -154,7 +154,7 @@ function Build-PackageExecutable {
         $Codegen = @()
         if ($Target -ceq 'x86_64-pc-windows-msvc') {
             $Codegen = @(
-                '--', '-C', 'passes=hotcoldsplit,iroutliner,mergefunc',
+                '--', '-C', 'passes=iroutliner,mergefunc',
                 '-C', 'llvm-args=--apply-ext-tsp-for-size'
             )
             # 고정된 Rust 버전의 표준 라이브러리까지 앱과 같은 설정으로 최적화
