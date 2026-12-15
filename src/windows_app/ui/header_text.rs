@@ -123,8 +123,7 @@ impl Label {
         let visible = visible_ink(self.color, self.background);
         let center_twice = text_ink_center_twice(pixels, width, 0..width, &visible)?;
         let (left, right) = if self.format.contains(DT_CENTER) {
-            let mut columns =
-                (0..width).filter(|&x| pixels.chunks_exact(width).any(|row| visible(row[x])));
+            let mut columns = super::drawing::ink_columns(pixels, width, visible);
             let first = columns.next()?;
             (
                 first as i32,

@@ -113,7 +113,7 @@ pub(super) fn serialize_config(
 }
 
 fn encode(config: &AppConfig, rows: &[usize]) -> serde_json::Result<Vec<u8>> {
-    // JSON 이스케이프와 PID의 추가 자릿수를 빼고도 한도를 넘으면 작은 형식으로 한 번만 저장
+    // 들여쓰기한 JSON이 64KiB를 넘는 게 확실하면 처음부터 들여쓰기 없이 직렬화
     const ROW: usize = "    {\n      \"name\": \"\"\n    },\n".len();
     const NOTE: usize = ",\n      \"note\": \"\"".len();
     const PID: usize = ",\n      \"pid\": 0".len();

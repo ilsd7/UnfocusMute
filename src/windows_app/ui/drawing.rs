@@ -17,6 +17,14 @@ pub(super) fn visible_ink(color: COLORREF, background: COLORREF) -> impl Fn(u32)
     move |p| contrast != 0 && luma(p).abs_diff(bg) * 4 >= contrast
 }
 
+pub(super) fn ink_columns<'a>(
+    pixels: &'a [u32],
+    width: usize,
+    visible: impl Fn(u32) -> bool + 'a,
+) -> impl DoubleEndedIterator<Item = usize> + 'a {
+    (0..width).filter(move |&x| pixels.chunks_exact(width).any(|row| visible(row[x])))
+}
+
 pub(super) fn text_ink_center_twice(
     pixels: &[u32],
     width: usize,

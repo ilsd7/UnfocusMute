@@ -230,54 +230,33 @@ mod tests {
 
     #[test]
     fn native_labels_keep_the_identity_and_follow_display_order() {
-        use win32::TestWindow;
-        let _com = crate::windows_app::com::ComApartment::sta().unwrap();
-        let parent = TestWindow::new([0; 4]);
-        let hwnd = parent.child(win32::LIST, Default::default(), [0; 4]);
-        let items = NativeItems::List(hwnd);
-        let mut list = TargetList {
-            hwnd,
-            ..Default::default()
-        };
-        let mut config = AppConfig::default();
-        let plain = "browser.exe";
-        let pid_name = "browser.exe (PID 42)";
-        use Language::{En, Ko};
-        for (pid, note, enabled, language, label) in [
-            (None, None, true, En, plain),
-            (Some(42), None, true, En, pid_name),
-            (None, Some("게임"), true, En, "browser.exe - 게임"),
-            (
-                Some(42),
-                Some("main window"),
-                true,
-                En,
-                "browser.exe (PID 42) - main window",
-            ),
-            (None, None, false, Ko, "[일시 중지] browser.exe"),
-        ] {
-            let item = TargetProcess {
-                pid,
-                note: note.map(Into::into),
-                enabled,
-                ..target(plain)
-            };
-            config.language = language;
-            config.targets_mut().push(item);
-            list.fill(&config);
-            let (row, t) = list.preview(list.rows.len() - 1).unwrap();
-            let identity = row.label(t);
-            assert_eq!(identity, if pid.is_some() { pid_name } else { plain });
-            assert_eq!(
-                String::from_utf16(&items.label(list.rows.len() - 1)).unwrap(),
-                label
-            );
+        let mut config = crate::fixtures::config(&["browser.exe"]);
+        config.language = Language::Ko;
+        config.add_pid_target("browser.exe", 42);
+        let fixture = super::super::tests::TestList::hidden(config, [300, 140]);
+        let items = NativeItems::List(fixture.list);
+        let label = |i| String::from_utf16(&items.label(i)).unwrap();
+        assert_eq!(label(0), "browser.exe");
+        assert_eq!(label(1), "browser.exe (PID 42)");
+
+        let mut app = fixture.state.app.borrow_mut();
+        app.config.set_target_note_at(0, "게임");
+        app.config.set_target_note_at(1, "main window");
+        app.config.move_target_row(1, 0).unwrap();
+        app.rebuild_target_list();
+        assert_eq!(label(0), "browser.exe (PID 42) - main window");
+        assert_eq!(label(1), "browser.exe - 게임");
+        for (i, identity) in ["browser.exe (PID 42)", "browser.exe"]
+            .into_iter()
+            .enumerate()
+        {
+            let (row, target) = app.target_list.preview(i).unwrap();
+            assert_eq!(row.label(target), identity);
         }
-        assert_eq!(list.rows[0].label(&config.targets[0]), "browser.exe");
-        let last = list.rows.len() - 1;
-        config.move_target_row(0, last).unwrap();
-        list.fill(&config);
-        assert_eq!(String::from_utf16(&items.label(last)).unwrap(), plain);
+        app.config.set_target_enabled_at(0, false);
+        app.config.set_target_note_at(0, "");
+        app.rebuild_target_list();
+        assert_eq!(label(1), "[일시 중지] browser.exe");
     }
 
     #[test]

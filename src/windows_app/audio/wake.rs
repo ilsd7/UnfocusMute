@@ -11,7 +11,7 @@ enum Change {
     Session(Creation),
 }
 
-// 콜백 두 종류가 같은 채널로 보내고, UI가 각 알림을 사용할 때까지 순서대로 보관
+// 장치와 세션 알림을 한 채널로 받으므로 한쪽을 처리할 때 다른 쪽 알림은 따로 보관
 pub(super) struct AudioEvents {
     pub(super) wake: Arc<AudioWake>,
     receiver: Receiver<Change>,

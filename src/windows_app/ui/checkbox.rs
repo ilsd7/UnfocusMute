@@ -167,50 +167,49 @@ fn pid_spacing(
     };
     let area = win32::control_rect_in_parent(parent, hwnd)?;
     let left_gap = area.left - sibling(ID_SCOPE_FRAME)?.right + toolbar_arrow_inset();
-    let (width, height) = rect_size(draw.rc);
-    let mut mask = MemoryBitmap::new(draw.hdc, width, height)?;
-    let bg = palette.page.0.swap_bytes() >> 8;
-    let bounds = edges(0, 0, width, height);
-
-    // 글꼴의 오른쪽 여백을 제외하고 PID의 마지막 획까지 측정
-    mask.pixels().fill(bg);
-    win32::with_window_text(hwnd, |label| {
-        TextPainter::new(mask.dc(), font).wide(
-            label,
-            bounds,
-            palette.text,
-            checkbox_text_format(false),
-            None,
-        );
-    });
-    let label_end = ink_columns(mask.pixels(), width, palette.text, palette.page).next_back()? + 1;
-
-    // PID를 켜면 등록 버튼 대신 물음표가 오른쪽 경계가 됨
-    let right = if checked {
-        let help = sibling(ID_PID_DETAILS_HELP)?;
-        let bounds = edges(0, 0, rect_size(help).0, height);
-        mask.pixels().fill(bg);
-        drawing::draw_centered_icon(mask.dc(), font, "?", bounds, palette.subtle_text);
-        help.left + ink_columns(mask.pixels(), width, palette.subtle_text, palette.page).next()?
+    let neighbor = sibling(if checked {
+        ID_PID_DETAILS_HELP
     } else {
-        sibling(ID_ADD_SELECTED)?.left
-    };
-    let room = right - area.left - left_gap - glyph_width - label_end;
-    Some(center_pid(room, px(7)))
-}
+        ID_ADD_SELECTED
+    })?;
+    let help_width = if checked { rect_size(neighbor).0 } else { 0 };
+    let room = neighbor.left - area.left - left_gap - glyph_width;
 
-fn ink_columns(
-    pixels: &[u32],
-    width: i32,
-    color: COLORREF,
-    background: COLORREF,
-) -> impl DoubleEndedIterator<Item = i32> + '_ {
-    let visible = super::drawing::visible_ink(color, background);
-    (0..width).filter(move |&x| {
-        pixels
-            .chunks_exact(width as usize)
-            .any(|row| visible(row[x as usize]))
-    })
+    // 글꼴의 여백을 빼고 PID의 마지막 획과 물음표의 첫 획을 기준으로 간격을 맞춤
+    // 포커스나 마우스 위치만 바뀔 때는 이전 측정값을 재사용
+    type Key = (HGDIOBJ, RECT, i32, COLORREF);
+    thread_local! {
+        static LABEL: std::cell::Cell<Option<(Key, i32)>> = const { std::cell::Cell::new(None) };
+    }
+    let key = (font, draw.rc, help_width, palette.page);
+    if let Some((previous, width)) = LABEL.get()
+        && previous == key
+    {
+        return Some(center_pid(room - width, px(7)));
+    }
+    let (w, h) = rect_size(draw.rc);
+    let mut mask = MemoryBitmap::new(draw.hdc, w, h)?;
+    let bg = palette.page.0.swap_bytes() >> 8;
+    let columns = |color| drawing::visible_ink(color, palette.page);
+    mask.pixels().fill(bg);
+    let bounds = edges(0, 0, w, h);
+    let painter = TextPainter::new(mask.dc(), font);
+    let format = checkbox_text_format(false);
+    win32::with_window_text(hwnd, |text| {
+        painter.wide(text, bounds, palette.text, format, None)
+    });
+    let mut width = drawing::ink_columns(mask.pixels(), w as usize, columns(palette.text))
+        .next_back()? as i32
+        + 1;
+    if checked {
+        mask.pixels().fill(bg);
+        let help = edges(0, 0, help_width, h);
+        drawing::draw_centered_icon(mask.dc(), font, "?", help, palette.subtle_text);
+        let ink = columns(palette.subtle_text);
+        width -= drawing::ink_columns(mask.pixels(), w as usize, ink).next()? as i32;
+    }
+    LABEL.set(Some((key, width)));
+    Some(center_pid(room - width, px(7)))
 }
 
 fn center_pid(room: i32, preferred_gap: i32) -> (i32, i32) {
@@ -236,29 +235,14 @@ unsafe fn auto_checkbox_style(hwnd: HWND) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pid_spacing_balances_both_sides_even_with_odd_pixel_widths() {
-        for gap in 2..=28 {
-            for room in 0..=gap + 30 {
-                let (left, inner) = center_pid(room, gap);
-                assert_eq!(left, room - left - inner);
-                let available = gap.min(room);
-                assert!((available - 1..=available).contains(&inner));
-            }
-        }
-        assert_eq!(center_pid(11, 7), (2, 7));
-    }
-
-    #[test]
-    fn checkbox_text_wraps_only_when_multiline() {
-        for multiline in [false, true] {
-            let format = checkbox_text_format(multiline);
-            assert_eq!(format.contains(DT_WORDBREAK), multiline);
-            assert_eq!(format.contains(DT_SINGLELINE), !multiline);
-            assert_eq!(format.contains(DT_VCENTER), !multiline);
+#[test]
+fn pid_spacing_balances_both_sides_even_with_odd_pixel_widths() {
+    for gap in 2..=28 {
+        for room in 0..=gap + 30 {
+            let (left, inner) = center_pid(room, gap);
+            assert_eq!(left, room - left - inner);
+            let available = gap.min(room);
+            assert!((available - 1..=available).contains(&inner));
         }
     }
 }

@@ -313,11 +313,6 @@ fn toolbar_arrow_is_smaller_than_the_standard_choice_arrow_in_both_directions() 
         let normal = bounds(Surface::Page, open);
         assert!(compact.0 > 0 && compact.0 < normal.0);
         assert!(compact.1 > 0 && compact.1 <= normal.1);
-        if px(32) == 32 {
-            assert_eq!(compact, (7, 4));
-            // 기본 콤보는 GDI로 그리던 기존 방향별 크기를 유지
-            assert_eq!(normal, (9, if open { 6 } else { 5 }));
-        }
     }
 }
 

@@ -151,59 +151,39 @@ fn draw_thumb(dc: HDC, rect: RECT, color: COLORREF, background: COLORREF) {
     }
 }
 
+// 손잡이 위치가 아직 정해지지 않았으면 기본 스크롤바를 그대로 표시
+fn native_scrollbar(list: HWND) -> Option<SCROLLBARINFO> {
+    let mut bar = SCROLLBARINFO {
+        cbSize: size_of::<SCROLLBARINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetScrollBarInfo(list, OBJID_VSCROLL, &mut bar) }.ok()?;
+    (bar.xyThumbBottom > bar.xyThumbTop && bar.xyThumbTop >= 0).then_some(bar)
+}
+
 fn track_bounds(list: HWND) -> Option<RECT> {
     if high_contrast_is_enabled_or_unknown()
         || unsafe { GetWindowLongPtrW(list, GWL_STYLE) } as u32 & WS_VSCROLL.0 == 0
     {
         return None;
     }
+    let rect = native_scrollbar(list)?.rcScrollBar;
     let parent = unsafe { GetParent(list) }.ok()?;
-    let area = win32::control_rect_in_parent(parent, list)?;
-    let client = win32::client_rect(list)?;
-    let left = area.left + client.right;
-    (area.right > left && client.bottom > 0)
-        .then(|| edges(left, area.top, area.right, area.top + client.bottom))
-}
-
-fn thumb_geometry(hwnd: HWND, track: RECT) -> Option<(i32, i32, i32)> {
-    let (width, height) = rect_size(track);
-    if width <= 0 || height <= 0 {
+    let mut origin = point(rect.left, rect.top);
+    if !unsafe { ScreenToClient(parent, &mut origin) }.as_bool() {
         return None;
     }
-    unsafe {
-        let mut info = SCROLLBARINFO {
-            cbSize: size_of::<SCROLLBARINFO>() as u32,
-            ..Default::default()
-        };
-        if GetScrollBarInfo(hwnd, OBJID_VSCROLL, &mut info).is_ok()
-            && info.xyThumbBottom > info.xyThumbTop
-            && info.xyThumbTop >= 0
-            && info.xyThumbBottom <= height
-        {
-            return Some((
-                track.top + info.xyThumbTop,
-                track.top + info.xyThumbBottom,
-                info.dxyLineButton,
-            ));
-        }
-        // 처음 그릴 때는 스크롤 범위만 있고 손잡이 위치는 아직 없을 수 있음
-        let mut scroll = SCROLLINFO {
-            cbSize: size_of::<SCROLLINFO>() as u32,
-            fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
-            ..Default::default()
-        };
-        GetScrollInfo(hwnd, SB_VERT, &mut scroll).ok()?;
-        let range = i64::from(scroll.nMax) - i64::from(scroll.nMin) + 1;
-        let page = i64::from(scroll.nPage).max(1);
-        let usable = i64::from(height - 2 * width);
-        if range <= page || usable <= 0 {
-            return None;
-        }
-        let thumb = (usable * page / range).clamp(i64::from(system_px(8)).min(usable), usable);
-        let position = (i64::from(scroll.nPos) - i64::from(scroll.nMin)).clamp(0, range - page);
-        let start = track.top + width + (position * (usable - thumb) / (range - page)) as i32;
-        Some((start, start + thumb as i32, width))
-    }
+    let (w, h) = rect_size(rect);
+    Some(edges(origin.x, origin.y, origin.x + w, origin.y + h))
+}
+
+fn thumb_geometry(list: HWND, track: RECT) -> Option<(i32, i32, i32)> {
+    let bar = native_scrollbar(list)?;
+    Some((
+        track.top + bar.xyThumbTop,
+        track.top + bar.xyThumbBottom,
+        bar.dxyLineButton,
+    ))
 }
 
 #[cfg(test)]
@@ -306,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn thumb_stays_centered_and_gray_in_both_themes() {
+    fn thumb_stays_centered_and_uses_the_state_color_in_both_themes() {
         let fixture = scrolling_list();
         let list = fixture.list;
         let bar = &fixture.state.target_view.scrollbar;
@@ -333,10 +313,7 @@ mod tests {
                 assert!(!ink.is_empty());
                 assert_eq!(ink[0] + ink.last().unwrap() + 1, track.right);
                 assert_eq!(bitmap.pixel_at(0, track.bottom / 2), palette.panel);
-                let color = bitmap.pixel_at(track.right / 2, y);
-                assert_eq!(color, expected);
-                let [r, g, b, _] = color.0.to_le_bytes();
-                assert_eq!((r, g), (g, b));
+                assert_eq!(bitmap.pixel_at(track.right / 2, y), expected);
                 ink.len()
             });
             let [idle, hot, down, dragged, restored] = widths;
