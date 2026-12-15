@@ -113,13 +113,16 @@ pub(super) fn serialize_config(
 }
 
 fn encode(config: &AppConfig, rows: &[usize]) -> serde_json::Result<Vec<u8>> {
-    // 이름과 메모만으로도 기준을 넘으면 두 번 직렬화하지 않고 바로 들여쓰기 없는 JSON으로 저장
-    const ROW: usize = "    {\n      \"name\": \"\"\n    }".len();
-    let minimum: usize = config
-        .targets
-        .iter()
-        .map(|row| ROW + row.name.len() + row.note.as_deref().map_or(0, str::len))
-        .sum();
+    // JSON 이스케이프와 PID의 추가 자릿수를 빼고도 한도를 넘으면 작은 형식으로 한 번만 저장
+    const ROW: usize = "    {\n      \"name\": \"\"\n    },\n".len();
+    const NOTE: usize = ",\n      \"note\": \"\"".len();
+    const PID: usize = ",\n      \"pid\": 0".len();
+    let minimum = config.targets.iter().fold(0, |size, row| {
+        size + ROW
+            + row.name.len()
+            + row.note.as_deref().map_or(0, |note| NOTE + note.len())
+            + usize::from(row.pid.is_some()) * PID
+    });
     let file = config.on_disk(rows);
     if minimum <= SMALL_CONFIG_BYTES {
         let pretty = serde_json::to_vec_pretty(&file)?;
