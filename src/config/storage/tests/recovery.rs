@@ -190,10 +190,10 @@ fn files_with_unsupported_versions_are_preserved_on_load_and_save() {
             let dir = TestDir::containing(&original);
             assert_eq!(dir.load_error().kind(), Unsupported);
             let error = dir.assert_startup_and_save_protect_file(Unsupported, original);
-            assert!(
-                error
-                    .to_string()
-                    .contains(&format!("settings version {version}"))
+            let supported = crate::config::SUPPORTED_VERSIONS;
+            assert_eq!(
+                error.to_string(),
+                format!("unsupported settings version {version} (supported: {supported:?})")
             );
         }
     }

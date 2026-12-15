@@ -1,5 +1,7 @@
-use super::codec::{SUPPORTED_VERSIONS, check_config_version};
-use crate::config::{AppConfig, TargetProcess, ThemePreference, WindowPosition, WindowSize};
+use super::codec::check_config_version;
+use crate::config::{
+    AppConfig, TargetProcess, ThemePreference, VERSION_LIST, WindowPosition, WindowSize,
+};
 use crate::i18n::Language;
 mod reader;
 use reader::{Kind, read};
@@ -110,7 +112,7 @@ impl Value {
     #[cold]
     fn setting_error(&self, key: &str) -> io::Error {
         let expected = match key {
-            "version" => &format!("one of {SUPPORTED_VERSIONS:?}"),
+            "version" => &format!("one of {VERSION_LIST}"),
             "polling_interval_ms" => "an unsigned integer",
             "theme" => r#""system", "light", or "dark""#,
             "language" => concat!("one of ", env!("UNFOCUSMUTE_LANGUAGE_CODES")),

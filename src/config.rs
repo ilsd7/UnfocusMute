@@ -27,7 +27,18 @@ pub(crate) use {
     },
 };
 
-const CONFIG_VERSION: u32 = 10;
+// 현재 설정 형식과 이전 정식 배포본에서 쓰던 형식만 지원
+macro_rules! config_versions {
+    ($($old:literal),+ => $current:literal) => {
+        const CONFIG_VERSION: u32 = $current;
+        const SUPPORTED_VERSIONS: &[u64] = &[$($old,)* $current];
+        const VERSION_LIST: &str =
+            concat!("[", $(stringify!($old), ", ",)* stringify!($current), "]");
+    };
+}
+
+config_versions!(3, 4, 7 => 10);
+
 const DEFAULT_POLLING_INTERVAL_MS: u64 = 3_000;
 const MIN_POLLING_INTERVAL_MS: u64 = 100;
 const MAX_POLLING_INTERVAL_MS: u64 = 10_000;

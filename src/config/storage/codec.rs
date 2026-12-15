@@ -1,11 +1,9 @@
 use super::{AppConfig, ConfigFileStamp, ConfigWriteMode, decode};
-use crate::config::{CONFIG_VERSION, MAX_CONFIG_FILE_BYTES};
+use crate::config::{MAX_CONFIG_FILE_BYTES, SUPPORTED_VERSIONS, VERSION_LIST};
 use std::io;
 
 // 이 크기를 넘으면 들여쓰기 없이 저장하고, 파일이 손상돼도 자동 복구로 원본을 덮어쓰지 않음
 pub(super) const SMALL_CONFIG_BYTES: usize = 64 * 1024;
-// 현재 형식과 정식 배포본에서 쓰던 형식만 지원
-pub(super) const SUPPORTED_VERSIONS: [u64; 4] = [3, 4, 7, CONFIG_VERSION as u64];
 
 impl ConfigFileStamp {
     pub(crate) fn decode(&self) -> io::Result<AppConfig> {
@@ -59,7 +57,7 @@ pub(super) fn check_config_version(version: u64) -> io::Result<()> {
     if !SUPPORTED_VERSIONS.contains(&version) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            format!("unsupported settings version {version} (supported: {SUPPORTED_VERSIONS:?})"),
+            format!("unsupported settings version {version} (supported: {VERSION_LIST})"),
         ));
     }
     Ok(())
