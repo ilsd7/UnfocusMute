@@ -1,10 +1,12 @@
 <img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
 
-<div>
-  <summary><h1>UnfocusMute</h1></summary>
-  <p>चुने हुए गेम और ऐप से दूसरी विंडो में जाते ही उनकी आवाज़ अपने-आप बंद हो जाती है।<br>
-  वापस आने पर आवाज़ फिर चालू हो जाती है।</p>
-</div>
+<ul type="none">
+  <li>
+    <summary><h1>UnfocusMute</h1></summary>
+    चुने हुए गेम और ऐप से दूसरी विंडो में जाते ही उनकी आवाज़ अपने-आप बंद हो जाती है।<br>
+    वापस आने पर आवाज़ फिर चालू हो जाती है।
+  </li>
+</ul>
 
 <br clear="left">
 
@@ -29,7 +31,7 @@
   <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_hi.png" width="600" alt="UnfocusMute मुख्य विंडो">
+    <img src="images/screenshot_hi.png" width="800" alt="UnfocusMute मुख्य विंडो">
   </p>
 </div>
 

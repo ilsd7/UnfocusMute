@@ -1,10 +1,12 @@
 <img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
 
-<div>
-  <summary><h1>UnfocusMute</h1></summary>
-  <p>Silencia automaticamente os jogos e apps selecionados quando você muda de janela<br>
-  e reativa o som quando você volta para eles.</p>
-</div>
+<ul type="none">
+  <li>
+    <summary><h1>UnfocusMute</h1></summary>
+    Silencia automaticamente os jogos e apps selecionados quando você muda de janela<br>
+    e reativa o som quando você volta para eles.
+  </li>
+</ul>
 
 <br clear="left">
 
@@ -29,7 +31,7 @@
   <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_pt.png" width="600" alt="Janela principal do UnfocusMute">
+    <img src="images/screenshot_pt.png" width="800" alt="Janela principal do UnfocusMute">
   </p>
 </div>
 

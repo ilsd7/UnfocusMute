@@ -1,10 +1,12 @@
 <img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
 
-<div>
-  <summary><h1>UnfocusMute</h1></summary>
-  <p>선택한 게임이나 앱에서 다른 창으로 전환하면 자동으로 음소거하고,<br>
-  돌아오면 소리를 다시 켜 줍니다.</p>
-</div>
+<ul type="none">
+  <li>
+    <summary><h1>UnfocusMute</h1></summary>
+    선택한 게임이나 앱에서 다른 창으로 전환하면 자동으로 음소거하고,<br>
+    돌아오면 소리를 다시 켜 줍니다.
+  </li>
+</ul>
 
 <br clear="left">
 
@@ -29,7 +31,7 @@
   <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_ko.png" width="600" alt="UnfocusMute 메인 창">
+    <img src="images/screenshot_ko.png" width="800" alt="UnfocusMute 메인 창">
   </p>
 </div>
 

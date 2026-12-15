@@ -1,10 +1,12 @@
 <img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
 
-<div>
-  <summary><h1>UnfocusMute</h1></summary>
-  <p>選んだゲームやアプリから別のウィンドウに切り替えると、自動でミュートします。<br>
-  元の画面に戻ると、また音が聞こえます。</p>
-</div>
+<ul type="none">
+  <li>
+    <summary><h1>UnfocusMute</h1></summary>
+    選んだゲームやアプリから別のウィンドウに切り替えると、自動でミュートします。<br>
+    元の画面に戻ると、また音が聞こえます。
+  </li>
+</ul>
 
 <br clear="left">
 
@@ -29,7 +31,7 @@
   <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_ja.png" width="600" alt="UnfocusMuteのメインウィンドウ">
+    <img src="images/screenshot_ja.png" width="800" alt="UnfocusMuteのメインウィンドウ">
   </p>
 </div>
 

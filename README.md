@@ -1,10 +1,12 @@
 <img align="left" src="assets/app-icon.svg" width="160" height="160" alt="">
 
-<div>
-  <summary><h1>UnfocusMute</h1></summary>
-  <p>Automatically mutes selected games and apps when they lose focus<br>
-  and restores their audio when you switch back.</p>
-</div>
+<ul type="none">
+  <li>
+    <summary><h1>UnfocusMute</h1></summary>
+    Automatically mutes selected games and apps when they lose focus<br>
+    and restores their audio when you switch back.
+  </li>
+</ul>
 
 <br clear="left">
 
@@ -29,7 +31,7 @@
   <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="docs/images/screenshot_en.png" width="600" alt="UnfocusMute main window">
+    <img src="docs/images/screenshot_en.png" width="800" alt="UnfocusMute main window">
   </p>
 </div>
 

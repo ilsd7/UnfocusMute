@@ -1,10 +1,12 @@
 <img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
 
-<div>
-  <summary><h1>UnfocusMute</h1></summary>
-  <p>切换到其他窗口时，所选游戏或应用会自动静音，<br>
-  切换回来时恢复声音。</p>
-</div>
+<ul type="none">
+  <li>
+    <summary><h1>UnfocusMute</h1></summary>
+    切换到其他窗口时，所选游戏或应用会自动静音，<br>
+    切换回来时恢复声音。
+  </li>
+</ul>
 
 <br clear="left">
 
@@ -29,7 +31,7 @@
   <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_zh-CN.png" width="600" alt="UnfocusMute 主窗口">
+    <img src="images/screenshot_zh-CN.png" width="800" alt="UnfocusMute 主窗口">
   </p>
 </div>
 

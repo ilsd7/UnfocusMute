@@ -1,10 +1,12 @@
 <img align="right" src="../assets/app-icon.svg" width="160" height="160" alt="">
 
-<div dir="rtl">
-  <summary><h1>UnfocusMute</h1></summary>
-  <p>يكتم صوت الألعاب والتطبيقات التي تختارها تلقائيًا عند الانتقال إلى نافذة أخرى،<br>
-  ويعيد الصوت عندما تعود إلى اللعبة أو التطبيق.</p>
-</div>
+<ul type="none" dir="rtl">
+  <li>
+    <summary><h1>UnfocusMute</h1></summary>
+    يكتم صوت الألعاب والتطبيقات التي تختارها تلقائيًا عند الانتقال إلى نافذة أخرى،<br>
+    ويعيد الصوت عندما تعود إلى اللعبة أو التطبيق.
+  </li>
+</ul>
 
 <br clear="right">
 
@@ -29,7 +31,7 @@
   <br>
   <p dir="ltr"><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_ar.png" width="600" alt="نافذة UnfocusMute الرئيسية">
+    <img src="images/screenshot_ar.png" width="800" alt="نافذة UnfocusMute الرئيسية">
   </p>
 </div>
 
