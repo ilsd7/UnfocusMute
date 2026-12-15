@@ -1,0 +1,252 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="920" height="920" viewBox="-7.963 -9.338 920 920">
+  <title>UnfocusMute</title>
+  <defs>
+    <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="162" y1="11" x2="540" y2="894">
+      <stop offset="0" stop-color="#6596ce"/>
+      <stop offset="0.18" stop-color="#4979b0"/>
+      <stop offset="0.31" stop-color="#5080ba"/>
+      <stop offset="0.535" stop-color="#406fa9"/>
+      <stop offset="0.693" stop-color="#3a679d"/>
+      <stop offset="0.86" stop-color="#4474ad"/>
+      <stop offset="1" stop-color="#325b8e"/>
+    </linearGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="290" y1="85" x2="460" y2="710">
+      <stop offset="0" stop-color="#456fa1"/>
+      <stop offset="0.26" stop-color="#284d79"/>
+      <stop offset="0.62" stop-color="#102c4b"/>
+      <stop offset="1" stop-color="#0b213a"/>
+    </linearGradient>
+    <linearGradient id="outer" gradientUnits="userSpaceOnUse" x1="737.544" y1="118.579" x2="865.031" y2="545.796">
+      <stop offset="0" stop-color="#89b5e7"/>
+      <stop offset="0.21" stop-color="#5d8bbf"/>
+      <stop offset="0.5" stop-color="#456fa2"/>
+      <stop offset="0.77" stop-color="#1b406b"/>
+      <stop offset="0.87" stop-color="#16375c"/>
+      <stop offset="0.94" stop-color="#1d4168"/>
+      <stop offset="1" stop-color="#112e50"/>
+    </linearGradient>
+    <linearGradient id="inner" gradientUnits="userSpaceOnUse" x1="696.996" y1="157.867" x2="809.584" y2="535.154">
+      <stop offset="0" stop-color="#122b4b"/>
+      <stop offset="0.205" stop-color="#1d4169"/>
+      <stop offset="0.5" stop-color="#456fa2"/>
+      <stop offset="0.82" stop-color="#6591c5"/>
+      <stop offset="1" stop-color="#86b0e0"/>
+    </linearGradient>
+    <linearGradient id="tip" gradientUnits="userSpaceOnUse" x1="433.5" y1="433.5" x2="484.5" y2="484.5">
+      <stop offset="0" stop-color="#89b5e7"/>
+      <stop offset="0.205" stop-color="#6f9bd0"/>
+      <stop offset="0.39" stop-color="#3f6b9c"/>
+      <stop offset="0.68" stop-color="#1b4069"/>
+      <stop offset="0.9" stop-color="#142e4e"/>
+      <stop offset="1" stop-color="#142f51"/>
+    </linearGradient>
+    <linearGradient id="joint" gradientUnits="userSpaceOnUse" x1="696.996" y1="155.867" x2="697.423" y2="173.577">
+      <stop offset="0" stop-color="#142f54"/>
+      <stop offset="0.3" stop-color="#214c7c"/>
+      <stop offset="0.71" stop-color="#6997ca"/>
+      <stop offset="1" stop-color="#84b0e4"/>
+    </linearGradient>
+    <linearGradient id="cap" gradientUnits="userSpaceOnUse" x1="827.308" y1="297.244" x2="834.755" y2="322.2">
+      <stop offset="0" stop-color="#9ec5f1"/>
+      <stop offset="0.45" stop-color="#729fd1"/>
+      <stop offset="1" stop-color="#456fa2"/>
+    </linearGradient>
+    <radialGradient id="speaker" gradientUnits="userSpaceOnUse" cx="307" cy="305" r="456">
+      <stop offset="0" stop-color="#5686c0"/>
+      <stop offset="0.25" stop-color="#517fb6"/>
+      <stop offset="0.51" stop-color="#4573ab"/>
+      <stop offset="0.685" stop-color="#416ea4"/>
+      <stop offset="0.845" stop-color="#416ea7"/>
+      <stop offset="1" stop-color="#365f93"/>
+    </radialGradient>
+    <linearGradient id="horn" gradientUnits="userSpaceOnUse" x1="361.5" y1="361.5" x2="450.991" y2="450.991">
+      <stop offset="0" stop-color="#8ab6e9"/>
+      <stop offset="0.23" stop-color="#517faf"/>
+      <stop offset="0.6" stop-color="#2e577f"/>
+      <stop offset="0.75" stop-color="#1b395e"/>
+      <stop offset="0.835" stop-color="#18395e"/>
+      <stop offset="0.925" stop-color="#19395e"/>
+      <stop offset="1" stop-color="#122e4e"/>
+    </linearGradient>
+    <linearGradient id="cut" gradientUnits="userSpaceOnUse" x1="520.034" y1="520.034" x2="637" y2="637">
+      <stop offset="0" stop-color="#9ec9f5"/>
+      <stop offset="0.05" stop-color="#80a5d6"/>
+      <stop offset="0.13" stop-color="#2c5180"/>
+      <stop offset="0.24" stop-color="#153458"/>
+      <stop offset="0.55" stop-color="#142f52"/>
+      <stop offset="0.775" stop-color="#1e416c"/>
+      <stop offset="0.96" stop-color="#102947"/>
+      <stop offset="1" stop-color="#142e51"/>
+    </linearGradient>
+    <linearGradient id="bar" gradientUnits="userSpaceOnUse" x1="474.449" y1="474.449" x2="499.551" y2="499.551">
+      <stop offset="0" stop-color="#a3c9f3"/>
+      <stop offset="0.175" stop-color="#77a2d6"/>
+      <stop offset="0.68" stop-color="#2e5988"/>
+      <stop offset="0.88" stop-color="#1c406a"/>
+      <stop offset="1" stop-color="#132d4e"/>
+    </linearGradient>
+    <linearGradient id="ivory" gradientUnits="userSpaceOnUse" x1="0" y1="85" x2="0" y2="720">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.165" stop-color="#f3f8ff"/>
+      <stop offset="0.235" stop-color="#e0e9f5"/>
+      <stop offset="0.314" stop-color="#ffffff"/>
+      <stop offset="0.402" stop-color="#eaf2fc"/>
+      <stop offset="0.54" stop-color="#f8fbff"/>
+      <stop offset="0.77" stop-color="#e7effb"/>
+      <stop offset="0.815" stop-color="#dee8f5"/>
+      <stop offset="0.9" stop-color="#f9fcff"/>
+      <stop offset="1" stop-color="#e0eaf6"/>
+    </linearGradient>
+    <linearGradient id="inlay" gradientUnits="userSpaceOnUse" x1="426" y1="91" x2="145" y2="715">
+      <stop offset="0" stop-color="#e0eaf5"/>
+      <stop offset="0.33" stop-color="#fbfcff"/>
+      <stop offset="0.6" stop-color="#eef4fc"/>
+      <stop offset="0.9" stop-color="#d8e4f1"/>
+      <stop offset="1" stop-color="#ceddeb"/>
+    </linearGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="867" y1="375" x2="490" y2="880">
+      <stop offset="0" stop-color="#fbfdff"/>
+      <stop offset="0.18" stop-color="#eef5fe"/>
+      <stop offset="0.46" stop-color="#f7fbff"/>
+      <stop offset="0.86" stop-color="#d6e1f0"/>
+      <stop offset="1" stop-color="#e8f0fa"/>
+    </linearGradient>
+    <linearGradient id="barBack" gradientUnits="userSpaceOnUse" x1="499.551" y1="499.551" x2="513.546" y2="513.546">
+      <stop offset="0" stop-color="#d8e4ef"/>
+      <stop offset="0.62" stop-color="#fbfdff"/>
+      <stop offset="0.835" stop-color="#f6f9fd"/>
+      <stop offset="1" stop-color="#e3edf8"/>
+    </linearGradient>
+    <linearGradient id="polish" gradientUnits="userSpaceOnUse" x1="330" y1="204" x2="419" y2="720">
+      <stop offset="0" stop-color="#f3fbff" stop-opacity="0.49"/>
+      <stop offset="0.31" stop-color="#ddefff" stop-opacity="0.245"/>
+      <stop offset="0.5" stop-color="#b9d7f7" stop-opacity="0.105"/>
+      <stop offset="0.675" stop-color="#a9caff" stop-opacity="0.12"/>
+      <stop offset="0.81" stop-color="#d5ecff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#8ab4e8" stop-opacity="0.18"/>
+    </linearGradient>
+    <radialGradient id="falloff" gradientUnits="userSpaceOnUse" cx="445.75" cy="441" r="480">
+      <stop offset="0" stop-color="#14315d" stop-opacity="0"/>
+      <stop offset="0.756" stop-color="#1c3f68" stop-opacity="0.15"/>
+      <stop offset="0.82" stop-color="#295181" stop-opacity="0.05"/>
+      <stop offset="0.87" stop-color="#85baff" stop-opacity="0.082"/>
+      <stop offset="0.944" stop-color="#133b70" stop-opacity="0.145"/>
+      <stop offset="1" stop-color="#325687" stop-opacity="0"/>
+    </radialGradient>
+    <path id="arrowFace" d="
+      M853.482 316.612 A431.5 431.5 0 1 1 733.128 123.349
+      A14.5 14.5 0 0 0 753.231 122.961 L783.429 92.763 A10 10 0 0 1 800.5 99.835
+      V217.5 A10 10 0 0 1 790.5 227.5 H672.835 A10 10 0 0 1 665.763 210.429 L702.019 174.173
+      A14.5 14.5 0 0 0 701.246 152.948 A382 382 0 1 0 816.102 328.031
+      A19.543 19.543 0 0 1 829.167 303.473 A19.543 19.543 0 0 1 853.482 316.612 Z"/>
+
+    <!-- Limit the contact shadow to the white sides. -->
+    <filter id="contact" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5.45"/>
+      <feOffset dx="1.85" dy="2.55" result="shade"/>
+      <feFlood flood-color="#17375b" flood-opacity="0.425"/>
+      <feComposite in2="shade" operator="in"/>
+    </filter>
+
+    <!-- Opposed samples of the soft edge model light from the upper left.
+         Both the broad variations and the fine grain are monochrome. -->
+    <filter id="satin" color-interpolation-filters="sRGB" x="-4%" y="-4%" width="108%" height="108%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5.05" result="edgeMask"/>
+      <feOffset in="edgeMask" dx="-3.05" dy="-3.85" result="lit"/>
+      <feOffset in="edgeMask" dx="3.05" dy="3.85" result="unlit"/>
+      <feComposite in="lit" in2="unlit" operator="arithmetic" k2="0.86" k3="-0.59" k4="0.23"/>
+      <feColorMatrix values="0 0 0 1 0  0 0 0 1 0  0 0 0 1 0  0 0 0 0 1" result="relief"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.026" numOctaves="4" seed="28"/>
+      <feColorMatrix values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1" result="pigment"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.365" numOctaves="2" seed="29"/>
+      <feColorMatrix values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1" result="grain"/>
+      <feComposite in="pigment" in2="grain" operator="arithmetic" k2="0.4" k3="0.6" result="texture"/>
+      <feComposite in="relief" in2="texture" operator="arithmetic" k2="0.684" k3="0.316" result="finish"/>
+      <feComposite in="SourceGraphic" in2="finish" operator="arithmetic" k2="1" k3="0.236" k4="-0.118"/>
+      <feComposite in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!-- The blue edges share a silhouette with the contact shadow. -->
+    <g id="bevel">
+      <path fill="url(#outer)" stroke="url(#edge)" stroke-width="1.5" d="
+          M859.711 314.753 A438 438 0 1 1 737.544 118.579
+          A8 8 0 0 0 748.635 118.365 L778.833 88.167 A16.5 16.5 0 0 1 807 99.835
+          V217.5 A16.5 16.5 0 0 1 790.5 234 H672.835 A16.5 16.5 0 0 1 661.167 205.833 L697.423 169.577
+          A8 8 0 0 0 696.996 157.867 A375.5 375.5 0 1 0 809.899 329.97
+          A26.043 26.043 0 0 1 827.308 297.244 A26.043 26.043 0 0 1 859.711 314.753 Z"/>
+      <path fill="url(#tip)" d="
+          M737.544 118.579 A8 8 0 0 0 748.635 118.365 L778.833 88.167 A16.5 16.5 0 0 1 807 99.835
+          V217.5 A16.5 16.5 0 0 1 790.5 234 H672.835 A16.5 16.5 0 0 1 661.167 205.833 L697.423 169.577 L705.201 177.355 L756.413 126.143 Z"/>
+      <path fill="url(#inner)" d="
+          M697.423 169.577 A8 8 0 0 0 696.996 157.867 A375.5 375.5 0 1 0 809.899 329.97
+          L825.17 325.196 A391.5 391.5 0 1 1 707.457 145.76 L706.615 178.769 Z"/>
+      <path fill="url(#joint)" d="
+          M697.423 169.577 A8 8 0 0 0 696.996 157.867 L709.418 143.49 L708.737 180.891 Z"/>
+      <path fill="url(#cap)" d="
+          M809.899 329.97 A26.043 26.043 0 0 1 827.308 297.244 A26.043 26.043 0 0 1 859.711 314.753 Z"/>
+      <path fill="url(#horn)" stroke="url(#edge)" stroke-width="1.5" d="
+          M246 368 A33 33 0 0 1 279 335
+          L396.491 335 A9 9 0 0 0 402.583 332.625
+          L533.755 212.007 A24 24 0 0 1 574 229.673
+          L574 333.083 A7 7 0 0 1 571.95 338.033
+          L340.033 569.95 A7 7 0 0 1 335.083 572
+          L279 572 A33 33 0 0 1 246 539 Z"/>
+      <path fill="url(#cut)" stroke="url(#edge)" stroke-width="1.5" d="
+          M563.757 476.31 A6 6 0 0 1 574 480.552
+          L574 677.327 A24 24 0 0 1 533.755 694.993
+          L440.066 608.842 A6 6 0 0 1 439.884 600.183 Z"/>
+      <path fill="url(#bar)" stroke="url(#edge)" stroke-width="1.5" d="
+          M282.449 666.449 L680.449 268.449 A17.75 17.75 0 0 1 705.551 268.449 A17.75 17.75 0 0 1 705.551 293.551
+          L307.551 691.551 A17.75 17.75 0 0 1 282.449 691.551 A17.75 17.75 0 0 1 282.449 666.449 Z"/>
+    </g>
+    <mask id="wallMask" style="mask-type:alpha">
+      <use xlink:href="#walls"/>
+    </mask>
+  </defs>
+
+  <g id="walls">
+    <!-- White sidewalls. The back is scaled by 1.023 about (440, 440), then shifted by (14, 11.25). -->
+    <path fill="url(#ivory)" stroke="#c6d5e6" stroke-width="0.85" stroke-linejoin="round" d="
+        M475.626 3.451 L490.445 4.661 A448.074 448.074 0 0 1 758.387 122.436 L753.807 134.842 L725.316 131.788 A420 420 0 0 0 474.162 21.392 Z
+        M792.755 83.489 L814.868 86.54 A16.88 16.88 0 0 1 829.441 103.261 V223.633 A16.88 16.88 0 0 1 812.562 240.512
+        H692.19 A16.88 16.88 0 0 1 686.792 239.626 L667.558 233.133 L790.5 217.5 Z"/>
+    <path fill="url(#inlay)" stroke="#c6d5e6" stroke-width="0.85" stroke-linejoin="round" d="
+        M516.956 72.249 L532.726 75.041 A384.136 384.136 0 0 0 112.923 605.164
+        L106.592 590.454 L89.14 597.966 A394.5 394.5 0 0 1 520.268 53.54 Z"/>
+    <path fill="url(#rim)" stroke="#c6d5e6" stroke-width="0.85" stroke-linejoin="round" d="
+        M843.196 297.563 L866.47 305.537 A26.642 26.642 0 0 1 883.364 323.122 A448.074 448.074 0 0 1 902.074 451.25 A448.074 448.074 0 0 1 25.726 582.977
+        L21.355 568.766 L46.247 561.109 A411.957 411.957 0 0 0 851.957 440 A411.957 411.957 0 0 0 834.755 322.2 Z"/>
+    <path fill="url(#ivory)" stroke="#c6d5e6" stroke-width="0.85" stroke-linejoin="round" d="
+        M557.979 207.039 L574.693 212.93 A24.552 24.552 0 0 1 591.082 236.086
+        V341.874 A7.161 7.161 0 0 1 588.985 346.938 L351.734 584.189 A7.161 7.161 0 0 1 346.67 586.286
+        H289.297 A33.759 33.759 0 0 1 261.549 571.755 L251.876 557.796 L279 539 L540 336 Z
+        M571.47 475.658 L588.494 487.728 A6.138 6.138 0 0 1 591.082 492.735 V694.035 A24.552 24.552 0 0 1 548.675 710.888
+        L532.547 693.801 L534 596 Z"/>
+    <path fill="url(#barBack)" stroke="#c6d5e6" stroke-width="0.85" stroke-linejoin="round" d="
+        M699.03 264.306 L718.988 271.515 A18.158 18.158 0 0 1 725.659 301.433 L318.505 708.587
+        A18.158 18.158 0 0 1 290.152 705.184 L279.835 688.225 L295 679 L693 281 Z"/>
+  </g>
+  <use xlink:href="#bevel" filter="url(#contact)" mask="url(#wallMask)"/>
+  <use xlink:href="#bevel"/>
+
+  <!-- Keep the grain on the blue faces, clear of the edges and white sides. -->
+  <g filter="url(#satin)">
+    <use xlink:href="#arrowFace" transform="translate(-2 -2.75)" fill="url(#face)" stroke="url(#polish)" stroke-width="1.3"/>
+    <use xlink:href="#arrowFace" transform="translate(-2 -2.75)" fill="url(#falloff)"/>
+    <path fill="url(#speaker)" transform="translate(-2 -2.75)" stroke="url(#polish)" stroke-width="1.3" d="
+        M252.5 368 A26.5 26.5 0 0 1 279 341.5
+        L396.491 341.5 A15.5 15.5 0 0 0 406.983 337.41
+        L538.155 216.792 A17.5 17.5 0 0 1 567.5 229.673
+        L567.5 332.255 A2.5 2.5 0 0 1 566.768 334.023
+        L336.023 564.768 A2.5 2.5 0 0 1 334.255 565.5
+        L279 565.5 A26.5 26.5 0 0 1 252.5 539 Z"/>
+    <path fill="url(#speaker)" transform="translate(-2 -2.75)" stroke="url(#polish)" stroke-width="1.3" d="
+        M563.232 486.027 A2.5 2.5 0 0 1 567.5 487.795
+        L567.5 677.327 A17.5 17.5 0 0 1 538.155 690.208
+        L446.768 606.175 A2.5 2.5 0 0 1 446.693 602.567 Z"/>
+    <path fill="url(#face)" transform="translate(-1.1 -1.513)" stroke="url(#polish)" stroke-width="1.3" d="
+        M286.338 670.338 L684.338 272.338 A12.25 12.25 0 0 1 701.662 272.338 A12.25 12.25 0 0 1 701.662 289.662
+        L303.662 687.662 A12.25 12.25 0 0 1 286.338 687.662 A12.25 12.25 0 0 1 286.338 670.338 Z"/>
+  </g>
+</svg>

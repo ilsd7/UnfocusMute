@@ -1,4 +1,4 @@
-<img align="left" src="../assets/app-icon.png" width="160" height="160" alt="">
+<img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
 
 <div>
   <summary><h1>UnfocusMute</h1></summary>
