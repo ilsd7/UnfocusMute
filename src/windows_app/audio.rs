@@ -1,5 +1,4 @@
 use crate::windows_app::error::{AppError, Context, Result};
-use std::sync::Arc;
 use windows::Win32::Media::Audio::{IAudioSessionManager2, IMMDeviceEnumerator};
 
 mod endpoints;
@@ -19,10 +18,10 @@ use endpoints::{EndpointNotification, active_render_devices, device_enumerator, 
 use notifications::SessionNotifications;
 use outputs::RenderOutputs;
 use session::{SessionControl, SessionSource, SessionVisit, SessionVisitor, session_snapshot};
-use wake::AudioWake;
+use wake::AudioEvents;
 
 pub struct AudioController {
-    wake: Arc<AudioWake>,
+    events: AudioEvents,
     session_notifications: Option<SessionNotifications>,
     enumerator: IMMDeviceEnumerator,
     outputs: RenderOutputs<IAudioSessionManager2>,
@@ -35,7 +34,7 @@ pub(crate) use recovery::MuteRecovery;
 
 impl Drop for AudioController {
     fn drop(&mut self) {
-        self.wake.disconnect();
+        self.events.wake.disconnect();
     }
 }
 
@@ -43,7 +42,7 @@ impl AudioController {
     pub fn new(post_change: impl Fn() -> bool + Send + Sync + 'static) -> Result<Self> {
         let mut controller = Self {
             enumerator: unsafe { device_enumerator()? },
-            wake: Arc::new(AudioWake::new(post_change)),
+            events: AudioEvents::new(post_change),
             session_notifications: None,
             outputs: RenderOutputs::new(),
             endpoint_notification: None,
@@ -53,37 +52,30 @@ impl AudioController {
     }
 
     pub fn take_notification(&self, monitoring: bool) -> bool {
-        let changed = self.wake.take();
+        let changed = self.events.wake.take();
         if changed
             && !monitoring
             && let Some(events) = &self.session_notifications
         {
-            events.prune();
+            events.prune(&self.events);
         }
         changed
     }
 
     pub fn refresh_endpoints(&mut self) -> Result<()> {
-        let notified = match &self.endpoint_notification {
-            Some(events) => events.take_changes(|id| self.outputs.disconnected(id)),
-            None => {
-                self.endpoint_notification =
-                    unsafe { EndpointNotification::new(&self.enumerator, &self.wake) }.ok();
-                true
-            }
-        };
-        if !notified
-            && !self
-                .outputs
-                .needs_refresh(self.session_notifications.is_some())
+        let start = self.session_notifications.is_none();
+        if self.endpoint_notification.is_none() {
+            self.endpoint_notification =
+                unsafe { EndpointNotification::new(&self.enumerator, &self.events.wake) }.ok();
+        } else if !self.events.take_devices(|id| self.outputs.disconnected(id))
+            && !self.outputs.needs_refresh(!start)
         {
             return Ok(());
         }
         let devices = active_render_devices(&self.enumerator);
-        let start = self.session_notifications.is_none();
         if let Some(current) = self.outputs.refresh(devices, session_manager, start) {
             if start {
-                self.session_notifications = SessionNotifications::start(&self.wake);
+                self.session_notifications = SessionNotifications::start(&self.events.wake);
             }
             if let Some(events) = &self.session_notifications
                 && !events.subscribe(current)
@@ -136,7 +128,7 @@ impl SessionSource for &AudioController {
         visit: &mut SessionVisitor<'_>,
     ) -> Result<()> {
         if with_announcements && let Some(notifications) = &self.session_notifications {
-            notifications.visit(|emit| self.enumerate_controls(emit), visit)
+            notifications.visit(&self.events, |emit| self.enumerate_controls(emit), visit)
         } else {
             self.enumerate_controls(visit)
         }

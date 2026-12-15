@@ -3,13 +3,10 @@ use super::outputs::EndpointSubscriptions;
 use super::session::{
     SessionControl, SessionRecord, SessionVisit, SessionVisitor, session_snapshot,
 };
-use super::wake::AudioWake;
+use super::wake::{AudioEvents, AudioWake};
 use crate::windows_app::com::ComApartment;
 use std::cell::{RefCell, RefMut};
-use std::sync::{
-    Arc, Condvar, Mutex, Weak,
-    mpsc::{self, Receiver, Sender},
-};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use windows::Win32::Media::Audio::{
     IAudioSessionControl, IAudioSessionManager2, IAudioSessionNotification,
@@ -22,7 +19,6 @@ use windows::core::{AgileReference, ComObject, PCWSTR, Ref, implement};
 struct SessionCreated {
     wake: Weak<AudioWake>,
     source: Weak<str>,
-    created: Sender<Creation>,
 }
 
 #[allow(non_snake_case)]
@@ -34,12 +30,13 @@ impl IAudioSessionNotification_Impl for SessionCreated_Impl {
             if let Some(session) = session.as_ref()
                 && let Ok(reference) = AgileReference::new(session)
             {
-                let _ = self.created.send(Creation {
+                wake.session_created(Creation {
                     source: self.source.clone(),
                     session: reference,
                 });
+            } else {
+                wake.notify();
             }
-            wake.notify();
         }
         Ok(())
     }
@@ -48,11 +45,10 @@ impl IAudioSessionNotification_Impl for SessionCreated_Impl {
 /// 세션 생성 알림은 MTA 스레드에서 구독해야 받을 수 있음
 pub(super) struct SessionNotifications {
     updates: Weak<SubscriptionUpdates>,
-    created: Receiver<Creation>,
     pending: RefCell<Vec<(Weak<str>, SessionRecord)>>,
 }
 
-struct Creation {
+pub(super) struct Creation {
     source: Weak<str>,
     session: AgileReference<IAudioSessionControl>,
 }
@@ -69,25 +65,22 @@ fn pending_session(
 }
 
 impl SessionNotifications {
-    fn channel(updates: &Arc<SubscriptionUpdates>) -> (Sender<Creation>, Self) {
-        let (sender, created) = mpsc::channel();
-        let events = Self {
+    fn new(updates: &Arc<SubscriptionUpdates>) -> Self {
+        Self {
             updates: Arc::downgrade(updates),
-            created,
             pending: RefCell::default(),
-        };
-        (sender, events)
+        }
     }
 
     pub(super) fn start(wake: &Arc<AudioWake>) -> Option<Self> {
         let updates = Arc::default();
-        let (sender, events) = Self::channel(&updates);
+        let events = Self::new(&updates);
         let wake = Arc::downgrade(wake);
         thread::Builder::new()
             .name("audio-session-events".into())
             .spawn(move || {
                 if let Ok(_com) = ComApartment::initialize(COINIT_MULTITHREADED) {
-                    listen(wake, sender, updates);
+                    listen(wake, updates);
                 }
             })
             .ok()?;
@@ -102,22 +95,14 @@ impl SessionNotifications {
     }
 
     // 세션 생성 알림이 목록보다 먼저 올 수 있어 목록에 나타날 때까지 참조를 보관
-    fn pending(&self) -> RefMut<'_, Vec<(Weak<str>, SessionRecord)>> {
+    fn pending(&self, events: &AudioEvents) -> RefMut<'_, Vec<(Weak<str>, SessionRecord)>> {
         let mut pending = self.pending.borrow_mut();
         pending.retain(|(source, _)| source.strong_count() > 0);
-        for event in self.created.try_iter() {
-            if event.source.strong_count() == 0 {
-                continue;
-            }
-            let Some(control) = event
-                .session
-                .resolve()
-                .ok()
-                .and_then(|session| SessionControl::from_interface(session).ok())
-            else {
-                continue;
-            };
-            if control.pid != 0
+        for event in events.take_sessions() {
+            if event.source.strong_count() > 0
+                && let Ok(session) = event.session.resolve()
+                && let Ok(control) = SessionControl::from_interface(session)
+                && control.pid != 0
                 && pending_session(&pending, &control, |s| s.ptr_eq(&event.source)).is_none()
             {
                 pending.push((event.source, SessionRecord::new(control)));
@@ -127,16 +112,17 @@ impl SessionNotifications {
         pending
     }
 
-    pub(super) fn prune(&self) {
-        drop(self.pending());
+    pub(super) fn prune(&self, events: &AudioEvents) {
+        drop(self.pending(events));
     }
 
     pub(super) fn visit(
         &self,
+        events: &AudioEvents,
         enumerate: impl FnOnce(&mut SessionVisitor<'_>) -> super::Result<()>,
         dispatch: &mut SessionVisitor<'_>,
     ) -> super::Result<()> {
-        let mut pending = self.pending();
+        let mut pending = self.pending(events);
         if pending.is_empty() {
             return enumerate(dispatch);
         }
@@ -161,7 +147,7 @@ impl SessionNotifications {
     }
 }
 
-fn listen(wake: Weak<AudioWake>, created: Sender<Creation>, updates: Arc<SubscriptionUpdates>) {
+fn listen(wake: Weak<AudioWake>, updates: Arc<SubscriptionUpdates>) {
     let mut enumerator = None;
     let mut subscriptions: Vec<SessionSubscription> = Vec::new();
     let mut pending = Vec::new();
@@ -179,7 +165,7 @@ fn listen(wake: Weak<AudioWake>, created: Sender<Creation>, updates: Arc<Subscri
             }
             let Some(sub) = enumerator
                 .as_ref()
-                .and_then(|devices| SessionSubscription::open(devices, &wake, &created, source))
+                .and_then(|devices| SessionSubscription::open(devices, &wake, source))
             else {
                 return true;
             };
@@ -258,7 +244,6 @@ impl SessionSubscription {
     fn open(
         devices: &IMMDeviceEnumerator,
         wake: &Weak<AudioWake>,
-        created: &Sender<Creation>,
         source: &Weak<str>,
     ) -> Option<Self> {
         let wide = crate::wide::to_wide(&source.upgrade()?);
@@ -267,7 +252,6 @@ impl SessionSubscription {
         let client = ComObject::new(SessionCreated {
             wake: wake.clone(),
             source: source.clone(),
-            created: created.clone(),
         });
         unsafe { manager.RegisterSessionNotification(client.as_interface()) }.ok()?;
         let subscription = Self { manager, client };
@@ -296,7 +280,7 @@ mod tests {
     #[test]
     fn subscription_updates_retry_pending_outputs_and_wake_on_removal_or_shutdown() {
         let updates = Arc::default();
-        let (_, events) = SessionNotifications::channel(&updates);
+        let events = SessionNotifications::new(&updates);
         let send = |current| assert!(events.subscribe(current));
         let mut pending = Vec::new();
         let receive =
@@ -333,20 +317,16 @@ mod tests {
     #[test]
     fn callback_only_session_survives_until_the_enumerator_reports_it_once() {
         let _ui = ComApartment::sta().unwrap();
-        let wake = Arc::new(AudioWake::new(|| true));
-        let (sender, events) = SessionNotifications::channel(&Arc::default());
+        let incoming = AudioEvents::new(|| true);
+        let wake = &incoming.wake;
+        let events = SessionNotifications::new(&Arc::default());
         let lifetime = Arc::<str>::from("first");
         assert!(!events.subscribe(Vec::new()));
         let source = Arc::downgrade(&lifetime);
-        let weak = Arc::downgrade(&wake);
+        let weak = Arc::downgrade(wake);
         thread::spawn(move || {
             let _mta = ComApartment::initialize(COINIT_MULTITHREADED).unwrap();
-            let client: IAudioSessionNotification = SessionCreated {
-                wake: weak,
-                source,
-                created: sender,
-            }
-            .into();
+            let client: IAudioSessionNotification = SessionCreated { wake: weak, source }.into();
             let synthetic = super::super::test_session::session("new-session", false);
             synthetic.state.fail_read.set(true);
             let control: IAudioSessionControl = synthetic.control.interface.cast().unwrap();
@@ -355,12 +335,16 @@ mod tests {
         .join()
         .unwrap();
         assert!(wake.take());
+        // 장치 변경을 먼저 처리해도 방금 받은 세션은 다음 조회까지 남아야 함
+        wake.device_changed(None);
+        assert!(incoming.take_devices(|_| panic!("unexpected removal")));
         let enumerated = super::super::test_session::session("new-session", false);
         enumerated.state.fail_write.set(true);
         for (enumerate_on, paired) in [("second", false), ("first", true), ("first", false)] {
             let mut seen = Vec::new();
             events
                 .visit(
+                    &incoming,
                     |emit| {
                         emit(enumerate_on, enumerated.unresolved());
                         Ok(())
@@ -390,24 +374,24 @@ mod tests {
                 assert_eq!(seen, ["first"]);
             }
         }
-        assert!(events.pending().is_empty());
+        assert!(events.pending(&incoming).is_empty());
     }
 
     #[test]
     fn session_creation_bursts_post_once_until_consumed() {
         let posts = Arc::new(AtomicUsize::new(0));
-        let wake = Arc::new(AudioWake::new({
+        let wake = AudioEvents::new({
             let posts = posts.clone();
             move || {
                 posts.fetch_add(1, Ordering::Relaxed);
                 true
             }
-        }));
+        })
+        .wake;
         let lifetime = Arc::<str>::from("test output");
         let client: IAudioSessionNotification = SessionCreated {
             wake: Arc::downgrade(&wake),
             source: Arc::downgrade(&lifetime),
-            created: mpsc::channel().0,
         }
         .into();
         let created = || unsafe {

@@ -1,11 +1,7 @@
 use super::session::co_task_mem_string;
 use super::wake::AudioWake;
 use super::{AppError, Context, Result, keep_available};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Weak};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
     DEVICE_STATE, DEVICE_STATE_ACTIVE, EDataFlow, ERole, IAudioSessionManager2, IMMDevice,
@@ -18,7 +14,6 @@ use windows::core::{ComObject, PCWSTR, implement};
 pub(super) struct EndpointNotification {
     enumerator: IMMDeviceEnumerator,
     client: ComObject<EndpointNotificationClient>,
-    removed: Receiver<String>,
 }
 
 impl EndpointNotification {
@@ -26,33 +21,14 @@ impl EndpointNotification {
         enumerator: &IMMDeviceEnumerator,
         wake: &Arc<AudioWake>,
     ) -> Result<Self> {
-        let (removed_tx, removed) = mpsc::channel();
-        let client = ComObject::new(EndpointNotificationClient {
-            changed: AtomicBool::new(false),
-            wake: Arc::downgrade(wake),
-            removed: removed_tx,
-        });
+        let client = ComObject::new(EndpointNotificationClient(Arc::downgrade(wake)));
         unsafe { enumerator.RegisterEndpointNotificationCallback(client.as_interface()) }
             .context("register audio endpoint notification")?;
 
         Ok(Self {
             enumerator: enumerator.clone(),
             client,
-            removed,
         })
-    }
-
-    pub(super) fn take_changes(&self, mut disconnected: impl FnMut(&str)) -> bool {
-        // 장치 ID를 큐에 넣은 뒤 changed를 게시하므로 보통은 채널을 확인할 필요가 없음
-        if !self.client.changed.load(Ordering::Acquire)
-            || !self.client.changed.swap(false, Ordering::AcqRel)
-        {
-            return false;
-        }
-        for id in self.removed.try_iter() {
-            disconnected(&id);
-        }
-        true
     }
 }
 
@@ -67,23 +43,15 @@ impl Drop for EndpointNotification {
 }
 
 #[implement(IMMNotificationClient)]
-struct EndpointNotificationClient {
-    changed: AtomicBool,
-    wake: std::sync::Weak<AudioWake>,
-    removed: Sender<String>,
-}
+struct EndpointNotificationClient(Weak<AudioWake>);
 
 impl EndpointNotificationClient {
     fn topology_changed(&self, removed: Option<&PCWSTR>) {
-        if let Some(device) = removed
-            && !device.is_null()
-            && let Ok(id) = unsafe { device.to_string() }
-        {
-            let _ = self.removed.send(id);
-        }
-        self.changed.store(true, Ordering::Release);
-        if let Some(wake) = self.wake.upgrade() {
-            wake.notify();
+        if let Some(wake) = self.0.upgrade() {
+            let id = removed
+                .filter(|id| !id.is_null())
+                .and_then(|id| unsafe { id.to_string().ok() });
+            wake.device_changed(id);
         }
     }
 }
@@ -189,40 +157,41 @@ pub(super) fn active_render_devices(
 
 #[cfg(test)]
 mod tests {
+    use super::super::wake::AudioEvents;
     use super::*;
     use windows::Win32::Media::Audio::eCapture;
     use windows::core::w;
 
     #[test]
     fn metadata_does_not_invalidate_render_sessions() {
-        let wake = Arc::new(AudioWake::new(|| true));
-        let (removed, removed_ids) = mpsc::channel();
-        let callback = ComObject::new(EndpointNotificationClient {
-            changed: AtomicBool::new(false),
-            wake: Arc::downgrade(&wake),
-            removed,
-        });
-        let changed = &callback.changed;
+        let events = AudioEvents::new(|| true);
+        let wake = &events.wake;
+        let callback = ComObject::new(EndpointNotificationClient(Arc::downgrade(wake)));
+        let changed = || events.take_devices(|_| panic!("unexpected removal"));
         let client = callback.as_interface::<IMMNotificationClient>();
         let device = w!("test-device");
         unsafe {
             client
                 .OnDefaultDeviceChanged(eCapture, eMultimedia, device)
                 .unwrap();
-            assert!(!changed.load(Ordering::Acquire) && !wake.take());
+            assert!(!changed() && !wake.take());
             client
                 .OnPropertyValueChanged(device, PROPERTYKEY::default())
                 .unwrap();
-            assert!(!changed.swap(false, Ordering::AcqRel) && !wake.take());
+            assert!(!changed() && !wake.take());
             client
                 .OnDefaultDeviceChanged(eRender, eMultimedia, device)
                 .unwrap();
-            assert!(changed.swap(false, Ordering::AcqRel) && wake.take());
-            assert!(removed_ids.try_recv().is_err());
+            assert!(changed() && wake.take());
+            assert!(!changed());
             client.OnDeviceRemoved(device).unwrap();
             client.OnDeviceAdded(device).unwrap();
-            assert_eq!(removed_ids.try_recv().unwrap(), "test-device");
-            assert!(changed.load(Ordering::Acquire) && wake.take());
+            client.OnDeviceRemoved(w!("second-device")).unwrap();
+            assert!(events.take_sessions().is_empty());
+            let mut ids = Vec::new();
+            assert!(events.take_devices(|id| ids.push(id.to_owned())) && wake.take());
+            assert_eq!(ids, ["test-device", "second-device"]);
+            assert!(!changed());
         }
     }
 }
