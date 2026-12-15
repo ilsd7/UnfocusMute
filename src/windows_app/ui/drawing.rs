@@ -266,15 +266,15 @@ mod tests {
         use super::{draw_target_selection, px};
         use crate::windows_app::ui::geometry::edges;
         use crate::windows_app::ui::memory_bitmap::MemoryBitmap;
-        use crate::windows_app::ui::targets::{TARGET_NOTE_ROW_HEIGHT, TARGET_PLAIN_ROW_HEIGHT};
+        use crate::windows_app::ui::targets::{TARGET_NAMED_ROW_HEIGHT, TARGET_PLAIN_ROW_HEIGHT};
         use crate::windows_app::ui::{shapes, theme::ThemeSurface};
 
         let width = px(160);
-        let bitmap = MemoryBitmap::for_test(width, px(TARGET_NOTE_ROW_HEIGHT));
+        let bitmap = MemoryBitmap::for_test(width, px(TARGET_NAMED_ROW_HEIGHT));
         let theme = ThemeSurface::current();
         let palette = &theme.palette;
         let pixel = |x, y| bitmap.pixel_at(x, y);
-        for height in [px(TARGET_PLAIN_ROW_HEIGHT), px(TARGET_NOTE_ROW_HEIGHT)] {
+        for height in [px(TARGET_PLAIN_ROW_HEIGHT), px(TARGET_NAMED_ROW_HEIGHT)] {
             let row = edges(0, 0, width, height);
             let middle = height / 2;
             shapes::fill(bitmap.dc(), &row, palette.panel);

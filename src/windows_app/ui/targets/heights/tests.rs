@@ -2,7 +2,7 @@ use super::*;
 use crate::windows_app::ui::{
     geometry::{edges, move_pixels, point, point_lparam},
     memory_bitmap::MemoryBitmap,
-    targets::{self, TARGET_NOTE_ROW_HEIGHT, tests::TestList, viewport},
+    targets::{self, tests::TestList, viewport},
 };
 
 #[test]
@@ -13,15 +13,14 @@ fn registering_more_apps_preserves_native_row_heights() {
     for count in 1..=10 {
         let mut app = state.app.borrow_mut();
         app.config.add_target(format!("game{count:02}.exe"));
-        if count % 2 == 0 {
-            app.config.set_target_note_at(count - 1, "note");
-        }
         app.rebuild_target_list();
-        for row in 0..count {
-            let expected = [TARGET_PLAIN_ROW_HEIGHT, TARGET_NOTE_ROW_HEIGHT][row % 2];
-            let actual = send(LB_GETITEMHEIGHT, row).0;
-            assert_eq!(actual, px(expected) as isize, "count={count}, row={row}");
+        if count % 2 == 0 {
+            app.supply_app_names([count - 1]);
         }
+    }
+    for row in 0..10 {
+        let expected = [TARGET_PLAIN_ROW_HEIGHT, TARGET_NAMED_ROW_HEIGHT][row % 2];
+        assert_eq!(send(LB_GETITEMHEIGHT, row).0, px(expected) as isize);
     }
     let wheel_scrolls = viewport::wheel_lines() != 0;
     send(WM_VSCROLL, SB_BOTTOM.0 as usize);
@@ -90,7 +89,7 @@ fn registering_more_apps_preserves_native_row_heights() {
     assert!(targets::selection::selected(list, 4) && targets::selection::selected(list, 6));
     send(WM_VSCROLL, SB_LINEUP.0 as usize);
     assert_eq!(state.target_view.bottom.get(), None);
-    let exact = 2 * px(TARGET_NOTE_ROW_HEIGHT) + px(TARGET_PLAIN_ROW_HEIGHT);
+    let exact = 2 * px(TARGET_NAMED_ROW_HEIGHT) + px(TARGET_PLAIN_ROW_HEIGHT);
     assert!(move_pixels(list, edges(0, 0, 180, exact), false));
     send(WM_KEYDOWN, VK_END.0 as usize);
     assert!(targets::selection::selected(list, 9));
@@ -104,20 +103,14 @@ fn registering_more_apps_preserves_native_row_heights() {
 
 #[test]
 fn wheel_bursts_move_mixed_height_rows_in_one_direction() {
-    let mut config = crate::config::AppConfig::default();
+    let fixture = TestList::hidden(TestList::games(96), [240, 137]);
+    let (state, list) = (&fixture.state, fixture.list);
+    let named = (0..20).chain((25..96).step_by(3));
+    state.app.borrow_mut().supply_app_names(named);
     let mut starts = vec![0];
     for i in 0..96 {
-        config.add_target(format!("game{i:02}.exe"));
-        let height = if i < 20 || i >= 24 && i % 3 == 1 {
-            assert!(config.set_target_note_at(i, "note"));
-            TARGET_NOTE_ROW_HEIGHT
-        } else {
-            TARGET_PLAIN_ROW_HEIGHT
-        };
-        starts.push(starts[i] + px(height));
+        starts.push(starts[i] + rect_size(fixture.rect(i)).1);
     }
-    let fixture = TestList::hidden(config, [240, 137]);
-    let (state, list) = (&fixture.state, fixture.list);
     for i in (0..96).step_by(2) {
         fixture.send(LB_SETSEL, 1, i);
     }

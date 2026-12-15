@@ -11,7 +11,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::IAccPropServices;
 
 pub(in super::super) const TARGET_PLAIN_ROW_HEIGHT: i32 = 44;
-pub(in super::super) const TARGET_NOTE_ROW_HEIGHT: i32 = 52;
+pub(in super::super) const TARGET_NAMED_ROW_HEIGHT: i32 = 52;
 
 #[derive(Default)]
 pub(in super::super) struct TargetList {

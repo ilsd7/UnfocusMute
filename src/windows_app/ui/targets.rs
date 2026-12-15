@@ -12,7 +12,7 @@ mod window;
 pub(super) use commands::TargetContextMenuRequest;
 #[cfg(test)]
 pub(super) use model::TARGET_PLAIN_ROW_HEIGHT;
-pub(super) use model::{TARGET_NOTE_ROW_HEIGHT, TargetList};
+pub(super) use model::{TARGET_NAMED_ROW_HEIGHT, TargetList};
 pub(super) use viewport::Viewport;
 
 use super::AppWindow;

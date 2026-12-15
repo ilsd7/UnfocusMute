@@ -11,6 +11,14 @@ pub(in super::super) struct TestList {
 }
 
 impl TestList {
+    pub fn games(count: usize) -> AppConfig {
+        let mut config = AppConfig::default();
+        for i in 0..count {
+            config.add_target(format!("game{i:02}.exe"));
+        }
+        config
+    }
+
     pub(in super::super) fn new(
         window: win32::TestWindow,
         config: AppConfig,
@@ -105,7 +113,7 @@ fn first_display_uses_the_latest_registrations_and_preserves_selection_afterward
     assert!(app.target_list.rows.is_empty());
     app.prepare_first_display();
     assert_eq!(NativeItems::List(fixture.list).count(), 1);
-    assert_eq!(fixture.rect(0).bottom, px(TARGET_NOTE_ROW_HEIGHT));
+    assert_eq!(fixture.rect(0).bottom, px(TARGET_PLAIN_ROW_HEIGHT));
     selection::select_only(fixture.list, Some(0));
     app.prepare_first_display();
     assert_eq!(app.selected_target().unwrap().identity(), ("b.exe", None));

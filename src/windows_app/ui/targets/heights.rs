@@ -1,6 +1,6 @@
 use super::super::prelude::*;
 use super::TargetList;
-use super::model::{TARGET_NOTE_ROW_HEIGHT, TARGET_PLAIN_ROW_HEIGHT};
+use super::model::{TARGET_NAMED_ROW_HEIGHT, TARGET_PLAIN_ROW_HEIGHT};
 use std::ops::Range;
 
 const LEGACY_MAX_ROW_HEIGHT: i32 = 255;
@@ -9,10 +9,8 @@ impl TargetList {
     pub(in super::super) fn measure_height(&self, row: usize, fallback: i32) -> i32 {
         px(match self.preview(row) {
             None => fallback,
-            Some((entry, t)) if entry.app_name().is_none() && t.note.is_none() => {
-                TARGET_PLAIN_ROW_HEIGHT
-            }
-            Some(_) => TARGET_NOTE_ROW_HEIGHT,
+            Some((entry, _)) if entry.app_name().is_some() => TARGET_NAMED_ROW_HEIGHT,
+            Some(_) => TARGET_PLAIN_ROW_HEIGHT,
         })
     }
 

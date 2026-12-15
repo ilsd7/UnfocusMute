@@ -217,19 +217,12 @@ mod tests {
     fn check_selected_row(height: i32) {
         use super::super::super::{geometry::point, targets, targets::tests::TestList};
         use super::super::{SearchPicker, win32};
-        use crate::config::AppConfig;
 
-        let mut config = AppConfig::default();
-        for i in 0..24 {
-            config.add_target(format!("game{i:02}.exe"));
-            if i % 5 < 2 {
-                config.set_target_note_at(i, "note");
-            }
-        }
         let (parent, picker) = SearchPicker::message_only();
-        let fixture = TestList::new(parent, config, [180, height]);
+        let fixture = TestList::new(parent, TestList::games(24), [180, height]);
         let list = fixture.list;
         let app = &mut *fixture.state.app.borrow_mut();
+        app.supply_app_names((0..24).filter(|i| i % 5 < 2));
         app.search.register_button = fixture.window.child(win32::BUTTON, WINDOW_STYLE(0), [0; 4]);
         let edit = picker.edit();
         app.search.picker = Some(picker);

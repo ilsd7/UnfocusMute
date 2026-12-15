@@ -245,7 +245,7 @@ fn icon_identity_note_and_status_share_the_same_visible_center() {
     let mut app = fixture.state.app.borrow_mut();
     app.target_list.status_width = 100;
     let palette = app.theme.palette;
-    app.target_list.apps.supply_game_info();
+    app.supply_app_names([0]);
     let mut mask = None;
     for lang in Language::ALL {
         app.config.language = lang;

@@ -146,16 +146,22 @@ fn app_details_survive_retries_and_failed_icon_resizes() {
 }
 
 impl AppCatalog {
-    fn game_update(&mut self) -> Vec<Request> {
+    fn game_update(&mut self, indices: impl IntoIterator<Item = usize>) -> Vec<Request> {
         self.next = Some((Instant::now(), ICON_SIZE));
         let mut requests = self.entries.clone();
-        requests[0].app = known(1);
+        for i in indices {
+            requests[i].app = known(1);
+        }
         requests
     }
+}
 
-    pub(in super::super) fn supply_game_info(&mut self) {
-        let update = self.game_update();
-        assert!(self.apply(update));
+impl AppWindow {
+    pub fn supply_app_names(&mut self, indices: impl IntoIterator<Item = usize>) {
+        let apps = &mut self.target_list.apps;
+        let update = apps.game_update(indices);
+        assert!(apps.apply(update));
+        self.display_target_apps();
     }
 }
 
@@ -165,11 +171,12 @@ fn replacing_a_registration_discards_pending_results_even_at_the_same_index() {
     let old = crate::fixtures::config(&["game.exe"]);
     let new = crate::fixtures::config(&["other.exe"]);
     catalog.sync_targets(&[], &old.targets);
-    let pending = catalog.game_update();
+    let pending = catalog.game_update([0]);
     catalog.sync_targets(&old.targets, &new.targets);
     assert!(!catalog.apply(pending));
     assert!(catalog.get(0).is_none());
-    catalog.supply_game_info();
+    let update = catalog.game_update([0]);
+    assert!(catalog.apply(update));
     assert!(!catalog.apply(catalog.entries.clone()));
     let inserted = crate::fixtures::config(&["a.exe", "other.exe"]);
     catalog.sync_targets(&new.targets, &inserted.targets);
@@ -180,7 +187,7 @@ fn replacing_a_registration_discards_pending_results_even_at_the_same_index() {
 #[test]
 fn app_details_follow_the_registration_through_edits_and_reordering() {
     use super::super::tests::TestList;
-    use super::super::{TARGET_NOTE_ROW_HEIGHT, TARGET_PLAIN_ROW_HEIGHT, selection};
+    use super::super::{TARGET_NAMED_ROW_HEIGHT, TARGET_PLAIN_ROW_HEIGHT, selection};
 
     let config = crate::fixtures::config(&["game.exe", "player.exe"]);
     let fixture = TestList::hidden(config, [510, 88]);
@@ -188,11 +195,14 @@ fn app_details_follow_the_registration_through_edits_and_reordering() {
     let items = NativeItems::List(fixture.list);
     let label = |i| String::from_utf16(&items.label(i)).unwrap();
     let height = |row| rect_size(fixture.rect(row)).1;
-    assert_eq!(height(0), px(TARGET_PLAIN_ROW_HEIGHT));
     app.target_list.select(("player.exe", None));
-    app.target_list.apps.supply_game_info();
-    app.display_target_apps();
-    assert_eq!(height(0), px(TARGET_NOTE_ROW_HEIGHT));
+    for note in ["memo", ""] {
+        assert!(app.config.set_target_note_at(0, note));
+        app.rebuild_target_list();
+        assert_eq!(height(0), px(TARGET_PLAIN_ROW_HEIGHT));
+    }
+    app.supply_app_names([0]);
+    assert_eq!(height(0), px(TARGET_NAMED_ROW_HEIGHT));
     assert_eq!(label(0), "game.exe - Game");
     assert!(selection::selected(fixture.list, 1));
     assert_eq!(
@@ -200,7 +210,7 @@ fn app_details_follow_the_registration_through_edits_and_reordering() {
         win32::client_rect(fixture.list).unwrap().bottom
     );
     // 아이콘 크기만 바뀔 때 행을 새로 만들지 않는지 확인하려고 행에 값을 남겨 둠
-    let mut resized = app.target_list.apps.game_update();
+    let mut resized = app.target_list.apps.game_update([0]);
     Arc::get_mut(resized[0].app.as_mut().unwrap())
         .unwrap()
         .source
@@ -230,8 +240,7 @@ fn app_details_follow_the_registration_through_edits_and_reordering() {
     // 목록에 추가하지 못한 행은 앱 정보를 갱신할 때 다시 추가
     fixture.send(LB_DELETESTRING, 1, 0);
     app.target_list.rows.pop();
-    app.target_list.apps.supply_game_info();
-    app.display_target_apps();
+    app.supply_app_names([0]);
     assert_eq!(label(1), "game.exe - Game - 게임");
     app.config.remove_target_at(0);
     app.rebuild_target_list();

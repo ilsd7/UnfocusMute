@@ -226,13 +226,9 @@ mod tests {
         assert!(bar.bounds.get().is_none());
         {
             let mut app = fixture.state.app.borrow_mut();
-            for i in 0..15 {
-                app.config.add_target(format!("game-{i}.exe"));
-                if i % 2 == 0 {
-                    app.config.set_target_note_at(i, "note");
-                }
-            }
+            app.config = TestList::games(16);
             app.rebuild_target_list();
+            app.supply_app_names((0..16).step_by(2));
         }
         fixture.send(WM_PAINT, 0, 0);
         assert!(bar.bounds.get().is_some());

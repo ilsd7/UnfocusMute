@@ -4,7 +4,7 @@ use super::prelude::*;
 use super::geometry::scale_edges;
 use super::main_layout::TARGET_PANEL;
 use super::memory_bitmap::{paint_client, paint_item};
-use super::targets::TARGET_NOTE_ROW_HEIGHT;
+use super::targets::TARGET_NAMED_ROW_HEIGHT;
 use super::theme::active_palette;
 use super::{AppWindow, popup_menu, shapes};
 use windows::Win32::UI::Controls::{ODT_LISTBOX, ODT_MENU};
@@ -85,9 +85,10 @@ impl AppWindow {
             return false;
         }
 
-        measure.itemHeight =
-            self.target_list
-                .measure_height(measure.itemID as usize, TARGET_NOTE_ROW_HEIGHT) as u32;
+        let row = measure.itemID as usize;
+        measure.itemHeight = self
+            .target_list
+            .measure_height(row, TARGET_NAMED_ROW_HEIGHT) as u32;
         true
     }
 
