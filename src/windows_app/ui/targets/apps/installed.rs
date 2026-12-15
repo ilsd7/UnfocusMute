@@ -29,12 +29,10 @@ impl Candidate {
         if matches!(self, Self::Ambiguous) {
             return;
         }
-        if let Self::Unique(old) = self
-            && String::from_utf16_lossy(&old[..old.len() - 1]).eq_ignore_ascii_case(path)
-        {
+        let mut wide = win32::to_wide(path);
+        if matches!(self, Self::Unique(old) if super::same_path(old, &wide)) {
             return;
         }
-        let mut wide = win32::to_wide(path);
         if exists(&mut wide) {
             *self = if matches!(self, Self::Missing) {
                 Self::Unique(wide)
@@ -60,7 +58,7 @@ pub(super) fn find(stopped: &mut [&mut Request], size: i32) {
     if missing.is_empty() {
         return;
     }
-    // Windows 표시 이름은 등록 경로가 없는 파일에만 사용
+    // 실행 경로를 찾지 못한 앱만 Windows의 MuiCache에서 다시 찾음
     visit_display_paths(&mut buffer, |path| {
         let name = file_name(path);
         if let Ok(i) = missing.binary_search_by(|(g, _)| g[0].name.as_ref().cmp(&name)) {

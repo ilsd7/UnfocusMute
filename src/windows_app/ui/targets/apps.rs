@@ -14,10 +14,14 @@ pub(super) const ICON_SIZE: i32 = 24;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(8);
 const RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
-#[derive(PartialEq)]
 struct Source {
     path: Vec<u16>,
     size: i32,
+}
+
+fn same_path(a: &[u16], b: &[u16]) -> bool {
+    use windows::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+    a == b || unsafe { CompareStringOrdinal(a, b, true) == CSTR_EQUAL }
 }
 
 pub(super) struct AppInfo {
@@ -133,10 +137,8 @@ impl AppCatalog {
             }
             let _com = crate::windows_app::com::ComApartment::sta().ok();
             let rows = &processes.rows;
-            resolve(&mut batch, rows, size, retry, image_path, resources::read);
-            if retry {
-                installed::find(&mut stopped_apps(&mut batch, rows), size);
-            }
+            let mut stopped = resolve(&mut batch, rows, size, retry, image_path, resources::read);
+            installed::find(&mut stopped, size);
             batch
         });
         if let Ok(worker) = worker {
@@ -179,51 +181,32 @@ fn image_path(pid: u32, name: &str) -> Option<Vec<u16>> {
     })
 }
 
-fn stopped_apps<'a>(requests: &'a mut [Request], rows: &[ProcessInfo]) -> Vec<&'a mut Request> {
-    requests
-        .iter_mut()
-        .filter(|r| r.app.is_none() && r.matches(rows).is_empty())
-        .collect()
-}
-
 impl Request {
-    // ProcessList는 파일명, PID 순으로 정렬됨. PID 등록은 해당 프로세스 하나만 검사
-    fn matches<'a>(&self, rows: &'a [ProcessInfo]) -> &'a [ProcessInfo] {
-        let name = self.name.as_ref();
-        let key = (name, self.pid.unwrap_or(0));
-        let start = rows.partition_point(|p| (p.name.as_str(), p.pid) < key);
-        let rest = &rows[start..];
-        let matches = |p: &&ProcessInfo| p.name == name && self.pid.is_none_or(|pid| p.pid == pid);
-        &rest[..rest.iter().take_while(matches).count()]
-    }
-
-    fn source_to_read(
+    fn source(
         &mut self,
-        rows: &[ProcessInfo],
+        paths: impl Iterator<Item = Option<Vec<u16>>>,
         size: i32,
         retry: bool,
-        path_for: &mut impl FnMut(u32, &str) -> Option<Vec<u16>>,
     ) -> Option<Source> {
-        let mut path = None;
-        let mut unavailable = false;
-        for row in self.matches(rows) {
-            let Some(found) = path_for(row.pid, &self.name) else {
-                unavailable = true;
+        let mut path: Option<Vec<u16>> = None;
+        let mut incomplete = false;
+        for found in paths {
+            let Some(found) = found else {
+                incomplete = true;
                 continue;
             };
             // 경로가 달라졌다고 확인된 경우에만 기존 정보를 버림
-            self.app.take_if(|app| app.source.path != found);
-            if path.as_ref().is_some_and(|p| p != &found) {
+            self.app.take_if(|app| !same_path(&app.source.path, &found));
+            if path.as_ref().is_some_and(|p| !same_path(p, &found)) {
                 return None;
             }
             path = Some(found);
         }
-        if unavailable {
+        if incomplete {
             return None;
         }
         if let Some(app) = &self.app {
-            let incomplete = app.name.is_none() || app.icon.is_none();
-            if app.source.size == size && !(retry && incomplete) {
+            if app.source.size == size && !(retry && (app.name.is_none() || app.icon.is_none())) {
                 return None;
             }
             path.get_or_insert_with(|| app.source.path.clone());
@@ -232,37 +215,68 @@ impl Request {
     }
 }
 
-fn resolve(
-    requests: &mut [Request],
+fn resolve<'a>(
+    requests: &'a mut [Request],
     processes: &[ProcessInfo],
     size: i32,
     retry: bool,
     mut path_for: impl FnMut(u32, &str) -> Option<Vec<u16>>,
     mut read: impl FnMut(Source, Option<&AppInfo>) -> Option<AppInfo>,
-) {
-    for index in 0..requests.len() {
-        let (prior, rest) = requests.split_at_mut(index);
-        let request = &mut rest[0];
-        let Some(source) = request.source_to_read(processes, size, retry, &mut path_for) else {
-            continue;
-        };
-        // 같은 파일명으로 등록된 여러 PID는 경로까지 일치할 때만 아이콘을 공유
-        let shared = prior
-            .iter()
-            .rev()
-            .take_while(|r| r.name == request.name)
-            .filter_map(|r| r.app.as_ref())
-            .find(|app| app.source == source);
-        let old = request.app.as_deref();
-        let better = |app: &AppInfo| old.is_none_or(|old| app.improves(old));
-        let updated = match shared {
-            Some(app) => better(app).then(|| app.clone()),
-            None => read(source, old).filter(better).map(Arc::new),
-        };
-        if let Some(app) = updated {
-            request.app = Some(app);
+) -> Vec<&'a mut Request> {
+    let mut stopped = Vec::new();
+    let mut shared = Vec::<&Arc<AppInfo>>::new();
+    let mut paths = Vec::new();
+    for group in requests.chunk_by_mut(|a, b| a.name == b.name) {
+        let multiple = group.len() > 1;
+        let name = group[0].name.as_ref();
+        let start = processes.partition_point(|p| p.name.as_str() < name);
+        let rest = &processes[start..];
+        let rows = &rest[..rest.partition_point(|p| p.name == name)];
+
+        // 등록 목록은 파일명과 PID 순이라 같은 이름끼리는 PID 없는 등록이 맨 앞에 옴
+        // 파일명으로 조회한 실행 경로를 PID별로 다시 읽지 않도록 이번 조회에서만 공유
+        paths.clear();
+        if multiple && group[0].pid.is_none() {
+            paths.extend(rows.iter().map(|p| path_for(p.pid, name)));
+        }
+        shared.clear();
+        for request in group {
+            let range = match request.pid {
+                None => 0..rows.len(),
+                Some(pid) => rows
+                    .binary_search_by_key(&pid, |p| p.pid)
+                    .map_or(0..0, |i| i..i + 1),
+            };
+            if range.is_empty() && request.app.is_none() {
+                if retry {
+                    stopped.push(request);
+                }
+                continue;
+            }
+            let exact = request.pid.is_some();
+            let images = range.map(|i| match paths.get_mut(i) {
+                None => path_for(rows[i].pid, &rows[i].name),
+                Some(path) if exact => path.take(),
+                Some(path) => path.clone(),
+            });
+            if let Some(source) = request.source(images, size, retry) {
+                let old = request.app.as_deref();
+                let same = |app: &&Arc<AppInfo>| same_path(&app.source.path, &source.path);
+                let cached = shared.iter().copied().find(same);
+                let updated = cached.cloned().or_else(|| read(source, old).map(Arc::new));
+                if let Some(app) = updated.filter(|app| old.is_none_or(|old| app.improves(old))) {
+                    request.app = Some(app);
+                }
+            }
+            if multiple
+                && let Some(app) = &request.app
+                && app.source.size == size
+            {
+                shared.push(app);
+            }
         }
     }
+    stopped
 }
 
 #[cfg(test)]

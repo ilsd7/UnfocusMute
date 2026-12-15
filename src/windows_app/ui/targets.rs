@@ -140,9 +140,17 @@ impl TargetList {
             selected[index] = true;
         }
         let native_anchor = selection::anchor(list);
+        let caret = selection::caret(list);
+        let height = win32::client_rect(list).map_or(0, |r| r.bottom);
+        // 앱 이름이 뒤늦게 표시돼 행이 커지면, 온전히 보이던 선택 행이 잘리지 않도록 보정
+        // 사용자가 스크롤해서 화면 밖으로 보낸 행은 제외
+        let keep_visible = caret.is_some_and(|i| {
+            selection::selected(list, i)
+                && list_item_rect(list, i).is_some_and(|r| r.top >= 0 && r.bottom <= height)
+        });
         let top = top_row(list).max(0) as usize;
         let anchors = [
-            selection::caret(list).and_then(target_index),
+            caret.and_then(target_index),
             native_anchor.and_then(target_index),
             // 첫 행도 삭제됐다면 기존 표시 순서에서 다음으로 남은 앱을 찾음
             (top..self.rows.len()).find_map(target_index),
@@ -168,16 +176,19 @@ impl TargetList {
         if let Some(row) = anchor.or(caret).or(native_anchor) {
             selection::set_anchor(list, row);
         }
-        if let Some(row) = bottom
-            && let Some(client) = win32::client_rect(list)
+        let first = first_visible.unwrap_or(top.min(last));
+        if let Some(row) = bottom.or(caret.filter(|_| keep_visible))
+            && height > 0
         {
-            // 메모나 표시 순서가 바뀌어도 같은 앱이 맨 아래에 오도록 새 행 높이로 계산
-            let first = viewport::first_for_bottom(list, row, client.bottom);
-            set_top_row(list, first);
-            self.view.bottom.set(Some(row));
-        } else {
-            set_top_row(list, first_visible.unwrap_or(top.min(last)));
+            let start = viewport::first_for_bottom(list, row, height);
+            // 하단에 맞춰 둔 행은 메모나 순서가 바뀌어도 같은 위치에 유지
+            if bottom.is_some() || start > first {
+                set_top_row(list, start);
+                self.view.bottom.set(Some(row));
+                return;
+            }
         }
+        set_top_row(list, first);
     }
 }
 

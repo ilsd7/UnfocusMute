@@ -59,7 +59,6 @@ impl RowAlignment {
         {
             return offsets;
         }
-        // 글꼴과 언어에 따라 줄 높이 안에서 실제 글자가 차지하는 위치가 다름
         let Layout { width, height, .. } = layout;
         let Some(mut mask) = MemoryBitmap::new(dc, width, height) else {
             return [0; 3];
@@ -238,6 +237,7 @@ fn icon_identity_note_and_status_share_the_same_visible_center() {
     let mut app = fixture.state.app.borrow_mut();
     app.target_list.status_width = 100;
     let palette = app.theme.palette;
+    app.target_list.apps.supply_game_info();
     for lang in Language::ALL {
         app.config.language = lang;
         app.strings = lang.strings();
@@ -264,6 +264,12 @@ fn icon_identity_note_and_status_share_the_same_visible_center() {
                 };
                 assert!(measure(label_end, note).is_none());
                 if row == 0 {
+                    let label = start as usize..label_end as usize;
+                    for line in pixels.chunks(width * (height as usize).div_ceil(2)) {
+                        assert!(
+                            text_ink_center_twice(line, width, label.clone(), &visible).is_some()
+                        );
+                    }
                     assert!(measure(status - px(COLUMN_GAP), status).is_none());
                 }
                 for (a, b) in [
