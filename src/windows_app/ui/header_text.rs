@@ -107,7 +107,7 @@ impl Label {
         let rect = edges(0, 0, self.width, self.height);
         // 첫 글자가 대문자면 아이콘을 그 글자의 세로 중심에 맞추고, 그 밖에는 문구 전체를 기준으로 삼음
         let reference = match self.text.chars().next() {
-            Some(first) if first.is_uppercase() => &self.text[..first.len_utf8()],
+            Some(first) if win32::is_uppercase(first) => &self.text[..first.len_utf8()],
             _ => self.text,
         };
         TextPainter::new(mask.dc(), font.handle()).text(
@@ -147,6 +147,7 @@ mod tests {
 
     #[test]
     fn icon_anchor_matches_the_painted_capital_or_uncased_label() {
+        let _com = crate::windows_app::com::ComApartment::sta().unwrap();
         let font = HeaderFont::new(UiFont::new(10));
         let width = px(240);
         let height = px(28);

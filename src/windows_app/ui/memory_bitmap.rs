@@ -118,7 +118,8 @@ pub(super) struct MemoryBitmap {
     dc: DeviceContext,
     _bitmap: Owned<HBITMAP>,
     bits: std::ptr::NonNull<u32>,
-    len: usize,
+    width: i32,
+    height: i32,
 }
 
 impl MemoryBitmap {
@@ -156,9 +157,28 @@ impl MemoryBitmap {
                 dc,
                 _bitmap: bitmap,
                 bits,
-                len,
+                width,
+                height,
             })
         }
+    }
+
+    pub(super) fn scratch(
+        slot: &mut Option<Self>,
+        dc: HDC,
+        width: i32,
+        height: i32,
+    ) -> Option<&mut Self> {
+        if height <= 0 {
+            return None;
+        }
+        if slot
+            .as_ref()
+            .is_none_or(|b| b.width != width || b.height < height)
+        {
+            *slot = Self::new(dc, width, height);
+        }
+        slot.as_mut()
     }
 
     pub(super) fn dc(&self) -> HDC {
@@ -179,7 +199,10 @@ impl MemoryBitmap {
         unsafe {
             // 픽셀 버퍼를 직접 읽거나 쓰기 전에 GDI의 그리기 작업이 끝나야 함
             let _ = GdiFlush();
-            std::slice::from_raw_parts_mut(self.bits.as_ptr(), self.len)
+            std::slice::from_raw_parts_mut(
+                self.bits.as_ptr(),
+                self.width as usize * self.height as usize,
+            )
         }
     }
 }

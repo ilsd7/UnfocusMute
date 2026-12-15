@@ -48,27 +48,34 @@ impl Layout {
     }
 }
 
-// 앱 정보, 메모, 언어가 바뀌면 TargetRow도 교체됨
+// 앱 이름, 메모, 언어가 바뀌면 TargetRow도 교체됨
 #[derive(Default)]
 pub(super) struct RowAlignment(Cell<Option<(Layout, [i32; 3])>>);
 
 impl RowAlignment {
-    fn offsets(&self, dc: HDC, layout: Layout, draw: impl FnOnce(HDC)) -> [i32; 3] {
+    fn offsets(
+        &self,
+        mask: &mut Option<MemoryBitmap>,
+        dc: HDC,
+        layout: Layout,
+        draw: impl FnOnce(HDC),
+    ) -> [i32; 3] {
         if let Some((previous, offsets)) = self.0.get()
             && previous == layout
         {
             return offsets;
         }
         let Layout { width, height, .. } = layout;
-        let Some(mut mask) = MemoryBitmap::new(dc, width, height) else {
+        let Some(mask) = MemoryBitmap::scratch(mask, dc, width, height) else {
             return [0; 3];
         };
-        mask.pixels().fill(0);
+        let len = width as usize * height as usize;
+        mask.pixels()[..len].fill(0);
         draw(mask.dc());
         let note = layout.note_start as usize;
         let status = layout.status_start as usize;
         let width = width as usize;
-        let pixels = mask.pixels();
+        let pixels = &mask.pixels()[..len];
         let visible = visible_ink(COLORREF(0xffffff), COLORREF(0));
         let offsets = [0..note, note..status, status..width].map(|columns| {
             if columns.is_empty() {
@@ -103,7 +110,7 @@ fn draw_app_icon(dc: HDC, rect: RECT, icon: Option<HICON>, background: COLORREF,
     );
 }
 
-fn paint(app: &AppWindow, row: usize, rect: RECT, dc: HDC) {
+fn paint(app: &AppWindow, row: usize, rect: RECT, dc: HDC, mask: &mut Option<MemoryBitmap>) {
     let Some((entry, target)) = app.target_list.preview(row) else {
         return;
     };
@@ -177,7 +184,7 @@ fn paint(app: &AppWindow, row: usize, rect: RECT, dc: HDC) {
         let bounds = column(layout.status_start, layout.width, status_dy);
         body.text(status, bounds, state, DT_RIGHT | ELLIPSIZED_LINE, None);
     };
-    let offsets = entry.alignment.offsets(dc, layout, |dc| {
+    let offsets = entry.alignment.offsets(mask, dc, layout, |dc| {
         draw(dc, POINT::default(), [0; 3], [COLORREF(0xffffff); 3]);
     });
     let (title, detail) = match (target.enabled, name) {
@@ -210,6 +217,7 @@ impl AppWindow {
         let list = self.target_list.hwnd;
         paint_client(list, dc, |dc, client| {
             shapes::fill(dc, &client, self.theme.palette.panel);
+            let mut mask = None;
             let first = top_row.saturating_sub(usize::from(gap > 0));
             for row in first..self.target_list.rows.len() {
                 let Some(rect) = super::window::displayed_row_rect(list, row, gap)
@@ -218,7 +226,7 @@ impl AppWindow {
                     break;
                 };
                 if unsafe { RectVisible(dc, &rect).as_bool() } {
-                    paint(self, row, rect, dc);
+                    paint(self, row, rect, dc, &mut mask);
                 }
             }
         });
@@ -238,6 +246,7 @@ fn icon_identity_note_and_status_share_the_same_visible_center() {
     app.target_list.status_width = 100;
     let palette = app.theme.palette;
     app.target_list.apps.supply_game_info();
+    let mut mask = None;
     for lang in Language::ALL {
         app.config.language = lang;
         app.strings = lang.strings();
@@ -255,7 +264,7 @@ fn icon_identity_note_and_status_share_the_same_visible_center() {
             for muted in [false, true] {
                 app.target_list.rows[row].muted = muted;
                 shapes::fill(bitmap.dc(), &rect, palette.panel);
-                paint(&app, row, rect, bitmap.dc());
+                paint(&app, row, rect, bitmap.dc(), &mut mask);
                 let width = width as usize;
                 let pixels = bitmap.pixels();
                 let visible = visible_ink(palette.subtle_text, palette.panel);

@@ -2,16 +2,16 @@ use super::super::prelude::*;
 #[cfg(test)]
 use super::to_wide;
 use super::{invalidate_control, send};
+
+// Windows 10 1703부터 제공되는 icuuc.dll. 호출 스레드에서 먼저 COM을 초기화
 use windows::Win32::Globalization::{
     U_COMBINING_SPACING_MARK, U_ENCLOSING_MARK, U_LEFT_TO_RIGHT, U_NON_SPACING_MARK,
-    U_RIGHT_TO_LEFT, U_RIGHT_TO_LEFT_ARABIC, UCharCategory, UCharDirection,
+    U_RIGHT_TO_LEFT, U_RIGHT_TO_LEFT_ARABIC, UCharCategory, u_charDirection, u_charType,
+    u_isUUppercase,
 };
 
-// Windows 10 1703에서도 쓸 수 있도록 icuuc에 링크. 호출하는 스레드는 먼저 COM을 초기화해야 함
-#[link(name = "icuuc")]
-unsafe extern "C" {
-    fn u_charDirection(codepoint: i32) -> UCharDirection;
-    fn u_charType(codepoint: i32) -> i8;
+pub(in super::super) fn is_uppercase(ch: char) -> bool {
+    unsafe { u_isUUppercase(ch as i32) != 0 }
 }
 
 pub(in super::super) fn decode_lossy(units: &[u16]) -> impl Iterator<Item = char> {
