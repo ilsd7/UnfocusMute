@@ -131,6 +131,13 @@ impl Subclass for super::TargetList {
             return LRESULT(0);
         }
         match message {
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wparam.0 == HTVSCROLL as usize => {
+                // 기본 처리기가 손잡이 드래그를 마칠 때까지 자체 메시지 루프를 실행함
+                view.scrollbar.press(true);
+                let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+                view.scrollbar.press(false);
+                return result;
+            }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN => {
                 let Some(native) = target_click(state, hwnd, message, wparam, lparam) else {
                     return LRESULT(0);

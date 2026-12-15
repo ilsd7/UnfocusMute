@@ -239,9 +239,19 @@ pub fn process_name(pid: u32) -> Option<String> {
 }
 
 fn process_image_name(pid: u32) -> Option<String> {
+    with_process_image(pid, normalize_supported_process_name_utf16)
+}
+
+pub(super) fn with_process_image<T>(pid: u32, use_path: impl Fn(&[u16]) -> Option<T>) -> Option<T> {
+    let mut output = None;
+    visit_image_path(pid, &mut |path| output = use_path(path))?;
+    output
+}
+
+fn visit_image_path(pid: u32, visit: &mut dyn FnMut(&[u16])) -> Option<()> {
     let handle =
         unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?) };
-    let read = |buffer: &mut [u16]| -> windows::core::Result<_> {
+    let mut read = |buffer: &mut [u16]| -> windows::core::Result<_> {
         let mut len = u32::try_from(buffer.len()).expect("process image buffer length fits in u32");
         unsafe {
             QueryFullProcessImageNameW(
@@ -251,15 +261,14 @@ fn process_image_name(pid: u32) -> Option<String> {
                 &mut len,
             )
         }?;
-        Ok(normalize_supported_process_name_utf16(
-            &buffer[..len as usize],
-        ))
+        visit(&buffer[..len as usize]);
+        Ok(())
     };
     match read(&mut [0; PROCESS_IMAGE_BUFFER_LEN]) {
         Err(error) if error.code() == HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0) => {
-            read(&mut vec![0; MAX_PROCESS_IMAGE_BUFFER_LEN]).ok()?
+            read(&mut vec![0; MAX_PROCESS_IMAGE_BUFFER_LEN]).ok()
         }
-        result => result.ok()?,
+        result => result.ok(),
     }
 }
 

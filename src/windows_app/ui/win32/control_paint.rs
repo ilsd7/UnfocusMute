@@ -93,7 +93,7 @@ pub(in super::super) fn draw_flat_button_with_offset(
     let hdc = draw.hDC;
 
     let state = ButtonState::from_draw(draw);
-    let full_height = draw.CtlID == ID_ADD_SELECTED as u32;
+    let register = draw.CtlID == ID_ADD_SELECTED as u32;
 
     let (bg_color, text_color, border_color) = if let Some((bg, ink)) = state.contrast(palette) {
         (bg, ink, ink)
@@ -111,20 +111,24 @@ pub(in super::super) fn draw_flat_button_with_offset(
         } else {
             palette.button
         };
-        let border = if state.focused {
-            palette.link
-        } else {
-            palette.button_border
+        let border = match (state.focused, register) {
+            (false, _) => palette.button_border,
+            (true, true) => palette.subtle_text,
+            (true, false) => palette.link,
         };
         (background, palette.text, border)
     };
 
     shapes::fill(hdc, &draw.rcItem, palette.page);
-    let button_rect = inset(draw.rcItem, px(1), if full_height { 0 } else { px(1) });
+    let button_rect = if register {
+        draw.rcItem
+    } else {
+        inset(draw.rcItem, px(1), px(1))
+    };
     shapes::rounded(
         hdc,
         button_rect,
-        px(6) * 2,
+        px(12),
         bg_color,
         border_color,
         PS_INSIDEFRAME,
@@ -151,7 +155,7 @@ pub(in super::super) fn draw_input_frame(
     shapes::rounded(
         draw.hDC,
         draw.rcItem,
-        px(6).saturating_mul(2).max(1),
+        px(12).max(1),
         palette.input,
         border_color,
         PS_INSIDEFRAME,

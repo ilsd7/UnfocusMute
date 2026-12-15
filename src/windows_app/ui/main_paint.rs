@@ -101,6 +101,13 @@ impl AppWindow {
         if draw.CtlType == ODT_MENU {
             return Some(popup_menu::draw(&self.theme, body_font, draw));
         }
+        if draw.CtlID == ID_TARGET_SCROLLBAR as u32 {
+            self.target_list
+                .view
+                .scrollbar
+                .draw(self.target_list.hwnd, draw, &self.theme.palette);
+            return Some(true);
+        }
         if let Some(scope) = &self.search.scope
             && scope.draw(draw, body_font, &self.theme.palette)
         {
@@ -128,7 +135,14 @@ pub(super) fn paint_surface(hwnd: HWND, dc: HDC) {
         shapes::fill(dc, &client, colors.page);
         let panel = scale_edges(TARGET_PANEL, px);
         if unsafe { RectVisible(dc, &panel).as_bool() } {
-            shapes::rounded(dc, panel, px(10) * 2, colors.panel, colors.border, PS_SOLID);
+            shapes::rounded(
+                dc,
+                panel,
+                px(20),
+                colors.panel,
+                colors.panel_border,
+                PS_INSIDEFRAME,
+            );
         }
     });
 }
@@ -136,6 +150,46 @@ pub(super) fn paint_surface(hwnd: HWND, dc: HDC) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn register_button_keeps_neutral_colors_and_full_bounds_in_both_themes() {
+        use crate::windows_app::ui::{drawing::test_draw, theme::ResolvedTheme};
+        use windows::Win32::UI::Controls::{ODS_DISABLED, ODS_FLAGS, ODS_FOCUS, ODS_SELECTED};
+
+        let window = win32::TestWindow::hidden([0; 4]);
+        let button = window
+            .controls
+            .button(ID_ADD_SELECTED, "Register", [0, 0, 96, 32])
+            .unwrap();
+        let (bitmap, mut draw) = test_draw(button);
+        let rect = draw.rcItem;
+        let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
+        for theme in [ResolvedTheme::Light, ResolvedTheme::Dark] {
+            let p = theme.palette();
+            for (state, hover, border, fill) in [
+                (ODS_DISABLED, false, p.border, p.button_disabled),
+                (ODS_FLAGS(0), false, p.button_border, p.button),
+                (ODS_FLAGS(0), true, p.button_border, p.button_hover),
+                (ODS_SELECTED, true, p.button_border, p.button_pressed),
+                (ODS_FOCUS, false, p.subtle_text, p.button_hover),
+            ] {
+                win32::set_hover_feedback(button, button, hover);
+                draw.itemState = state;
+                assert!(win32::draw_flat_button(&draw, font, &p));
+                let ink = if state == ODS_DISABLED {
+                    p.disabled_text
+                } else {
+                    p.text
+                };
+                assert_eq!(unsafe { GetTextColor(bitmap.dc()) }, ink);
+                let (x, y) = (rect.right / 2, rect.bottom / 2);
+                assert_eq!(bitmap.pixel_at(px(8), y), fill);
+                for (x, y) in [(0, y), (rect.right - 1, y), (x, 0), (x, rect.bottom - 1)] {
+                    assert_eq!(bitmap.pixel_at(x, y), border);
+                }
+            }
+        }
+    }
 
     #[test]
     fn search_background_follows_native_text_changes() {

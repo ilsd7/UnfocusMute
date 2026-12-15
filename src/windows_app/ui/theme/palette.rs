@@ -52,6 +52,7 @@ palettes! {
     panel:               rgb(255, 255, 255),      rgb(30, 29, 30),     window;
     input:               rgb(255, 255, 255),      rgb(41, 41, 43),     window;
     border:              rgb(229, 229, 234),      rgb(64, 64, 64),     text;
+    panel_border:        rgb(235, 235, 239),      rgb(51, 51, 53),     text;
     text:                rgb(48, 50, 52),         rgb(202, 204, 202),     text;
     subtle_text:         rgb(94, 95, 98),         rgb(158, 158, 158),     text;
     input_placeholder:   rgb(82, 82, 86),         rgb(176, 176, 176),     text;
@@ -67,6 +68,9 @@ palettes! {
     button_pressed:      rgb(238, 238, 240),      rgb(59, 59, 62),     selected;
     button_border:       rgb(218, 220, 224),      rgb(64, 64, 64),     button_text;
     button_disabled:     rgb(250, 250, 252),      rgb(33, 33, 35),     window;
+    scrollbar_thumb:     rgb(144, 144, 144),      rgb(108, 108, 108),  text;
+    scrollbar_hover:     rgb(118, 118, 118),      rgb(134, 134, 134),  text;
+    scrollbar_pressed:   rgb(94, 94, 94),         rgb(158, 158, 158),  text;
     link:                COLORREF(0x00CC_6600),   rgb(127, 174, 249),     link;
     link_hover:          rgb(24, 82, 140),        rgb(150, 181, 225),     link;
     checkbox_checked:    COLORREF(0x00CC_6600),   rgb(111, 159, 234),     selected;

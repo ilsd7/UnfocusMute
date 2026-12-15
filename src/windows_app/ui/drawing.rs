@@ -36,7 +36,7 @@ pub(super) fn text_ink_center_twice(
 }
 
 pub(super) fn draw_target_selection(hdc: HDC, row: RECT, color: COLORREF) {
-    let mut selected = super::geometry::inset(row, px(4), px(3));
+    let mut selected = super::geometry::inset(row, px(2), px(3));
     // 테두리 펜이 없으면 GDI는 오른쪽과 아래쪽을 한 픽셀씩 덜 그림
     selected.right += 1;
     selected.bottom += 1;
@@ -236,6 +236,20 @@ fn round_half_down(value_twice: i32) -> i32 {
 }
 
 #[cfg(test)]
+pub(super) fn test_draw(hwnd: HWND) -> (super::memory_bitmap::MemoryBitmap, DRAWITEMSTRUCT) {
+    let rect = win32::client_rect(hwnd).unwrap();
+    let bitmap = super::memory_bitmap::MemoryBitmap::for_test(rect.right, rect.bottom);
+    let draw = DRAWITEMSTRUCT {
+        CtlID: unsafe { GetDlgCtrlID(hwnd) } as u32,
+        hwndItem: hwnd,
+        hDC: bitmap.dc(),
+        rcItem: rect,
+        ..Default::default()
+    };
+    (bitmap, draw)
+}
+
+#[cfg(test)]
 mod tests {
     use super::{centered_pixel_span, centered_pixel_span_exact};
 
@@ -244,19 +258,20 @@ mod tests {
         use super::{draw_target_selection, px};
         use crate::windows_app::ui::geometry::edges;
         use crate::windows_app::ui::memory_bitmap::MemoryBitmap;
+        use crate::windows_app::ui::targets::{TARGET_NOTE_ROW_HEIGHT, TARGET_PLAIN_ROW_HEIGHT};
         use crate::windows_app::ui::{shapes, theme::ThemeSurface};
 
         let width = px(160);
-        let bitmap = MemoryBitmap::for_test(width, px(48));
+        let bitmap = MemoryBitmap::for_test(width, px(TARGET_NOTE_ROW_HEIGHT));
         let theme = ThemeSurface::current();
         let palette = &theme.palette;
         let pixel = |x, y| bitmap.pixel_at(x, y);
-        for height in [px(36), px(48)] {
+        for height in [px(TARGET_PLAIN_ROW_HEIGHT), px(TARGET_NOTE_ROW_HEIGHT)] {
             let row = edges(0, 0, width, height);
             let middle = height / 2;
             shapes::fill(bitmap.dc(), &row, palette.panel);
             draw_target_selection(bitmap.dc(), row, palette.selected_row);
-            for x in [px(4), width - px(4) - 1] {
+            for x in [px(2), width - px(2) - 1] {
                 assert_eq!(pixel(x, px(3)), palette.panel);
                 assert_eq!(pixel(x, middle), palette.selected_row);
             }

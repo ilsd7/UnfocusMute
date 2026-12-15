@@ -11,6 +11,7 @@ static FLUENT_ICON_FONT_AVAILABLE: OnceLock<bool> = OnceLock::new();
 pub(in super::super) struct Fonts {
     pub(in super::super) body: HeaderFont,
     pub(in super::super) list: HeaderFont,
+    pub(in super::super) app_name: UiFont,
     pub(in super::super) icon: HeaderFont,
     heights: [i32; 2],
 }
@@ -21,6 +22,7 @@ impl Fonts {
         Self {
             body: HeaderFont::new(UiFont::new_with_face(body, "Segoe UI")),
             list: HeaderFont::new(UiFont::new_with_face(list, "Segoe UI")),
+            app_name: UiFont::with_weight(list, "Segoe UI", FW_SEMIBOLD),
             icon: HeaderFont::new(UiFont::icon(list)),
             heights,
         }
@@ -62,9 +64,13 @@ impl UiFont {
     }
 
     fn new_with_face(height: i32, face: &str) -> Self {
+        Self::with_weight(height, face, FW_NORMAL)
+    }
+
+    fn with_weight(height: i32, face: &str, weight: FONT_WEIGHT) -> Self {
         let descriptor = LOGFONTW {
             lfHeight: height,
-            lfWeight: FW_NORMAL.0 as i32,
+            lfWeight: weight.0 as i32,
             lfCharSet: DEFAULT_CHARSET,
             lfFaceName: win32::wide_fixed(face),
             ..Default::default()

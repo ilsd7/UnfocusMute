@@ -269,6 +269,7 @@ impl AppWindow {
                 }
             }
             WM_TIMER => self.timer_tick(wparam.0),
+            WM_REFRESH_TARGET_APPS => self.refresh_target_apps(),
             WM_MONITOR_CHANGED => self.process_monitor_changes(false),
             WM_PROCESS_SEARCH_RESULT_CHOSEN => self.search.choose_result(wparam.0),
             _ if super::theme::theme_changed(hwnd, message) => {
@@ -291,6 +292,7 @@ impl AppWindow {
                 let visible = wparam.0 != 0 && !self.minimized;
                 if visible {
                     self.prepare_first_display();
+                    let _ = win32::post(hwnd, WM_REFRESH_TARGET_APPS);
                 }
                 self.update_search_visibility(visible);
             }
@@ -337,6 +339,7 @@ impl AppWindow {
                 if std::mem::take(&mut self.minimized) && unsafe { IsWindowVisible(hwnd).as_bool() }
                 {
                     self.update_search_visibility(true);
+                    self.refresh_target_apps();
                 }
                 self.update_window_placement(true);
             }

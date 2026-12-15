@@ -9,7 +9,9 @@ impl TargetList {
     pub(in super::super) fn measure_height(&self, row: usize, fallback: i32) -> i32 {
         px(match self.preview(row) {
             None => fallback,
-            Some((_, t)) if t.note.as_deref().is_none_or(str::is_empty) => TARGET_PLAIN_ROW_HEIGHT,
+            Some((entry, t)) if entry.app_name().is_none() && t.note.is_none() => {
+                TARGET_PLAIN_ROW_HEIGHT
+            }
             Some(_) => TARGET_NOTE_ROW_HEIGHT,
         })
     }

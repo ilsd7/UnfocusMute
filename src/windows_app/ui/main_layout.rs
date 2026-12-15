@@ -7,19 +7,23 @@ use super::search_picker::SEARCH_PICKER_HEIGHT;
 use super::theme::{ResolvedTheme, apply_native_control_theme, resolve_theme};
 use super::win32::{measure_padded_text_width_px, move_logical, set_text};
 use super::window_position::update_user_scale_from_window;
-use super::{AppWindow, ProcessSource, choice_combo, theme};
+use super::{AppWindow, ProcessSource, theme};
 use crate::i18n::APP_TITLE;
 
-const HEADER_ROW: RECT = edges(20, 13, WINDOW_WIDTH - 36, 41);
+const HEADER_PADDING: i32 = 9;
+const HEADER_ROW: RECT = edges(20, HEADER_PADDING, WINDOW_WIDTH - 36, HEADER_PADDING + 28);
 const HEADER_ITEM_GAP: i32 = 14;
 const TOOLBAR_GAP: i32 = 8;
+const SECTION_GAP: i32 = 10;
+pub(super) const TARGET_TEXT_INSET: i32 = 14;
+pub(super) const TARGET_LIST_INSET: i32 = 4;
 const SEARCH_TOOLBAR: RECT = {
-    let top = HEADER_ROW.bottom + 6;
+    let top = HEADER_ROW.bottom + HEADER_PADDING;
     edges(
         HEADER_ROW.left - 6,
         top,
         HEADER_ROW.right + 6,
-        top + SEARCH_PICKER_HEIGHT + 10,
+        top + SEARCH_PICKER_HEIGHT + SECTION_GAP,
     )
 };
 pub(super) const TARGET_PANEL: RECT = edges(
@@ -35,7 +39,7 @@ pub(super) const HEADER_TEXT_OFFSET: i32 =
 pub(super) const SETTINGS_ICON_SIZE: i32 = 16;
 pub(super) const SETTINGS_TEXT_OFFSET: i32 = SETTINGS_ICON_SIZE + 6;
 const EMPTY_TITLE_BOUNDS: [i32; 4] = {
-    let title_column = inset(TARGET_PANEL, 26, 0);
+    let title_column = inset(TARGET_PANEL, TARGET_TEXT_INSET, 0);
     let (width, _) = rect_size(title_column);
     let center = (TARGET_PANEL.top + TARGET_PANEL.bottom) / 2;
     [title_column.left, center - 12, width, 24]
@@ -44,7 +48,7 @@ const EMPTY_TITLE_BOUNDS: [i32; 4] = {
 fn position_target_list(list: HWND) {
     move_pixels(
         list,
-        inset(scale_edges(TARGET_PANEL, px), px(10), px(6)),
+        inset(scale_edges(TARGET_PANEL, px), px(TARGET_LIST_INSET), px(6)),
         false,
     );
 }
@@ -81,6 +85,9 @@ impl AppWindow {
         if settle {
             self.refresh_target_status_width();
             self.settled_ui_scale = scale;
+            if !self.target_list.rows.is_empty() {
+                let _ = win32::post(self.hwnd, WM_REFRESH_TARGET_APPS);
+            }
         }
         if scale_changed || fonts_changed {
             self.layout_scaled_controls();
@@ -159,7 +166,7 @@ impl AppWindow {
     }
 
     fn refresh_target_status_width(&mut self) {
-        let measure = TextMeasure::new(self.hwnd, self.fonts.list.handle());
+        let measure = TextMeasure::new(self.hwnd, self.fonts.body.handle());
         self.target_list.status_width = measure
             .width(self.strings.target_ready())
             .max(measure.width(self.strings.target_muted()))
@@ -176,7 +183,7 @@ impl AppWindow {
             ProcessSource::AudioSessions => self.strings.show_audio_sessions(),
             ProcessSource::AllProcesses => self.strings.show_all_processes(),
         };
-        let scope_width = choice_combo::Surface::Toolbar.field_width(measure.width(label));
+        let scope_width = Surface::Toolbar.field_width(measure.width(label));
         let pid_width = measure.width("PID") + 24;
         let help_width = if self.search.by_pid { 20 } else { 0 };
         let pid_x = add_x - TOOLBAR_GAP - help_width - pid_width;
@@ -311,6 +318,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn toolbar_fits_the_selected_label_and_keeps_pid_and_add_in_place() {
+        use crate::i18n::Language;
+
+        let window = win32::TestWindow::hidden([0; 4]);
+        let mut app = AppWindow::for_test(Default::default(), Some(HWND::default()));
+        app.hwnd = window.controls.hwnd;
+        let original = theme::user_ui_scale();
+        for scale in [1000, 1125, 1250, 1500, 1750, 2000] {
+            theme::set_user_ui_scale(scale);
+            app.fonts = theme::Fonts::new();
+            let measure = TextMeasure::new(app.hwnd, app.fonts.body.handle());
+            for lang in Language::ALL {
+                app.strings = lang.strings();
+                for (by_pid, cue) in [
+                    (false, app.strings.process_search_placeholder()),
+                    (true, app.strings.pid_search_placeholder()),
+                ] {
+                    app.search.by_pid = by_pid;
+                    let [audio, all] = [ProcessSource::AudioSessions, ProcessSource::AllProcesses]
+                        .map(|source| {
+                            app.search.source = source;
+                            app.search_toolbar()
+                        });
+                    assert_eq!(audio.pid, all.pid);
+                    assert_eq!(audio.help, all.help);
+                    assert_eq!(audio.add, all.add);
+                    for (row, label) in [audio, all].iter().zip(app.strings.process_sources()) {
+                        assert_eq!(row.scope[2], measure.width(label) + 21);
+                        assert_eq!(row.search[0], TARGET_PANEL.left);
+                        assert_eq!(row.search[0] + row.search[2] + TOOLBAR_GAP, row.scope[0]);
+                        assert_eq!(row.scope[0] + row.scope[2] + TOOLBAR_GAP, row.pid[0]);
+                        assert_eq!(row.add[0] + row.add[2], TARGET_PANEL.right);
+                        assert!(row.add[2] >= measure.width(app.strings.add_selected()) + 16);
+                        assert!(
+                            row.search[2] >= measure.width(cue) + 41,
+                            "{lang:?}, {scale}, {by_pid}, {label}"
+                        );
+                        let mut end = row.search[0];
+                        for [x, y, width, height] in
+                            [row.search, row.scope, row.pid, row.help, row.add]
+                        {
+                            assert!(x >= end);
+                            assert_eq!((y, height), (SEARCH_TOOLBAR.top, SEARCH_PICKER_HEIGHT));
+                            end = x + width;
+                        }
+                    }
+                }
+            }
+        }
+        theme::set_user_ui_scale(original);
+    }
+
+    #[test]
     fn header_preserves_measured_text_width_up_to_the_settings_button() {
         for milli in [750, 1000, 1125, 1250, 1667, 2000] {
             let scale = |n| (n * milli + 500) / 1000;
@@ -318,6 +378,13 @@ mod tests {
             for text_width in [0, 74, 111] {
                 let normal = fit_header_row(text_width, 112, false, scale);
                 let error = fit_header_row(text_width, 112, true, scale);
+                let above = normal.status.top;
+                let below = scale(SEARCH_TOOLBAR.top) - normal.status.bottom;
+                assert!(above.abs_diff(below) <= 1);
+                assert!((normal.status.bottom - above).abs_diff(scale(28)) <= 1);
+                for button in [normal.settings, error.status, error.issue] {
+                    assert_eq!((button.top, button.bottom), (above, normal.status.bottom));
+                }
                 assert_eq!(error.status.right, error.issue.left);
                 assert_eq!(
                     error.issue.left + scale(HEADER_STATUS_HORIZONTAL_PADDING),

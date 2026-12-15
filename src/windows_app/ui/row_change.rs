@@ -1,4 +1,4 @@
-use std::{iter::Peekable, ops::Range};
+use std::ops::Range;
 
 // 양쪽 끝에서 연속으로 일치하는 행을 제외한 한 구간만 교체
 #[derive(Clone, Copy, Default)]
@@ -9,25 +9,20 @@ pub(super) struct RowChange {
 }
 
 impl RowChange {
-    pub(super) fn between<T: Clone + PartialEq, I: DoubleEndedIterator<Item = T> + Clone>(
-        old: impl ExactSizeIterator<Item = T> + DoubleEndedIterator,
-        new: &mut Peekable<I>,
-    ) -> Option<RowChange> {
-        let before = old.len();
-        let mut old = old.peekable();
-        while old.peek().is_some_and(|row| new.next_if_eq(row).is_some()) {
-            old.next();
-        }
-        if old.len() == 0 && new.peek().is_none() {
+    pub(super) fn between(
+        before: usize,
+        after: usize,
+        same: impl Fn(usize, usize) -> bool,
+    ) -> Option<Self> {
+        let shared = before.min(after);
+        let first = (0..shared).find(|&i| !same(i, i)).unwrap_or(shared);
+        if before == after && first == shared {
             return None;
         }
-        let first = before - old.len();
-        let suffix = old
-            .rev()
-            .zip(new.clone().rev())
-            .take_while(|(a, b)| a == b)
+        let suffix = (1..=shared - first)
+            .take_while(|&i| same(before - i, after - i))
             .count();
-        Some(RowChange {
+        Some(Self {
             before,
             first,
             suffix,

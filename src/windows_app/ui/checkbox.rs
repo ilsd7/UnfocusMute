@@ -90,12 +90,13 @@ fn draw_scaled_checkbox(
     let glyph_height = size.cy.clamp(1, control_height);
     let visual_center_twice = draw.rc.top + draw.rc.bottom - 1;
     let (glyph_top, glyph_bottom) = centered_pixel_span(visual_center_twice, glyph_height);
-    let glyph_rect = edges(
-        draw.rc.left,
-        glyph_top,
-        draw.rc.left + glyph_width,
-        glyph_bottom,
-    );
+    let (offset, gap) = if unsafe { GetDlgCtrlID(hwnd) } == ID_TOGGLE_PROCESS_DETAILS {
+        pid_spacing(draw, font, glyph_width, checked, &palette).unwrap_or((0, px(7)))
+    } else {
+        (0, px(7))
+    };
+    let left = draw.rc.left + offset;
+    let glyph_rect = edges(left, glyph_top, left + glyph_width, glyph_bottom);
 
     shapes::fill(dc, &draw.rc, host_background);
     if unsafe { DrawThemeBackground(*theme, dc, BP_CHECKBOX.0, state, &glyph_rect, None) }.is_err()
@@ -119,7 +120,7 @@ fn draw_scaled_checkbox(
     }
 
     let text_rect = RECT {
-        left: glyph_rect.right + px(7),
+        left: glyph_rect.right + gap,
         ..draw.rc
     };
     let text_color = if enabled {
@@ -149,6 +150,77 @@ fn draw_scaled_checkbox(
     true
 }
 
+fn pid_spacing(
+    draw: &NMCUSTOMDRAW,
+    font: HGDIOBJ,
+    glyph_width: i32,
+    checked: bool,
+    palette: &ThemePalette,
+) -> Option<(i32, i32)> {
+    use super::{choice_combo::toolbar_arrow_inset, drawing, memory_bitmap::MemoryBitmap};
+
+    let hwnd = draw.hdr.hwndFrom;
+    let parent = unsafe { GetParent(hwnd) }.ok()?;
+    let sibling = |id| {
+        let control = unsafe { GetDlgItem(Some(parent), id) }.ok()?;
+        win32::control_rect_in_parent(parent, control)
+    };
+    let area = win32::control_rect_in_parent(parent, hwnd)?;
+    let left_gap = area.left - sibling(ID_SCOPE_FRAME)?.right + toolbar_arrow_inset();
+    let (width, height) = rect_size(draw.rc);
+    let mut mask = MemoryBitmap::new(draw.hdc, width, height)?;
+    let bg = palette.page.0.swap_bytes() >> 8;
+    let bounds = edges(0, 0, width, height);
+
+    // 글꼴의 오른쪽 여백을 제외하고 PID의 마지막 획까지 측정
+    mask.pixels().fill(bg);
+    win32::with_window_text(hwnd, |label| {
+        TextPainter::new(mask.dc(), font).wide(
+            label,
+            bounds,
+            palette.text,
+            checkbox_text_format(false),
+            None,
+        );
+    });
+    let label_end = ink_columns(mask.pixels(), width, palette.text, palette.page).next_back()? + 1;
+
+    // PID를 켜면 등록 버튼 대신 물음표가 오른쪽 경계가 됨
+    let right = if checked {
+        let help = sibling(ID_PID_DETAILS_HELP)?;
+        let bounds = edges(0, 0, rect_size(help).0, height);
+        mask.pixels().fill(bg);
+        drawing::draw_centered_icon(mask.dc(), font, "?", bounds, palette.subtle_text);
+        help.left + ink_columns(mask.pixels(), width, palette.subtle_text, palette.page).next()?
+    } else {
+        sibling(ID_ADD_SELECTED)?.left
+    };
+    let room = right - area.left - left_gap - glyph_width - label_end;
+    Some(center_pid(room, px(7)))
+}
+
+fn ink_columns(
+    pixels: &[u32],
+    width: i32,
+    color: COLORREF,
+    background: COLORREF,
+) -> impl DoubleEndedIterator<Item = i32> + '_ {
+    let visible = super::drawing::visible_ink(color, background);
+    (0..width).filter(move |&x| {
+        pixels
+            .chunks_exact(width as usize)
+            .any(|row| visible(row[x as usize]))
+    })
+}
+
+fn center_pid(room: i32, preferred_gap: i32) -> (i32, i32) {
+    let room = room.max(0);
+    let gap = preferred_gap.min(room);
+    // 남는 픽셀이 홀수면 체크 표시와 글자 사이에서 1px을 빼 양쪽 여백을 맞춤
+    let spare = room - gap;
+    ((spare + 1) / 2, gap - spare % 2)
+}
+
 fn checkbox_text_format(multiline: bool) -> DRAW_TEXT_FORMAT {
     let layout = if multiline {
         DT_WORDBREAK
@@ -166,6 +238,19 @@ unsafe fn auto_checkbox_style(hwnd: HWND) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pid_spacing_balances_both_sides_even_with_odd_pixel_widths() {
+        for gap in 2..=28 {
+            for room in 0..=gap + 30 {
+                let (left, inner) = center_pid(room, gap);
+                assert_eq!(left, room - left - inner);
+                let available = gap.min(room);
+                assert!((available - 1..=available).contains(&inner));
+            }
+        }
+        assert_eq!(center_pid(11, 7), (2, 7));
+    }
 
     #[test]
     fn checkbox_text_wraps_only_when_multiline() {

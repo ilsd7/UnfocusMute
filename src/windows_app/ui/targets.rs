@@ -1,13 +1,17 @@
+mod apps;
 mod commands;
 mod drag;
 mod heights;
 mod model;
 mod paint;
+mod scrollbar;
 pub(super) mod selection;
 mod viewport;
 mod window;
 
 pub(super) use commands::TargetContextMenuRequest;
+#[cfg(test)]
+pub(super) use model::TARGET_PLAIN_ROW_HEIGHT;
 pub(super) use model::{TARGET_NOTE_ROW_HEIGHT, TargetList};
 pub(super) use viewport::Viewport;
 
@@ -56,6 +60,9 @@ impl AppWindow {
         let empty = self.config.targets.is_empty();
         win32::enable_control(list.hwnd, !empty);
         win32::show_control(list.empty_title, empty);
+        if !empty && list.apps.needs_refresh() && !self.hwnd.is_invalid() {
+            let _ = win32::post(self.hwnd, WM_REFRESH_TARGET_APPS);
+        }
     }
 
     pub(super) fn refresh_live_mute_display(&mut self) {
@@ -96,7 +103,26 @@ impl TargetList {
             .rows
             .iter()
             .position(|r| self.targets[r.index].identity() == identity);
-        selection::select_only(self.hwnd, row);
+        let list = self.hwnd;
+        // 가변 높이 목록은 선택 기준을 옮길 때 완전히 보이는 행도 스크롤할 수 있음
+        let viewport = row.and_then(|row| {
+            let rect = list_item_rect(list, row)?;
+            let height = win32::client_rect(list)?.bottom;
+            Some(if rect.top < 0 {
+                (row, None)
+            } else if rect.bottom > height {
+                (viewport::first_for_bottom(list, row, height), Some(row))
+            } else {
+                (top_row(list).max(0) as usize, self.view.bottom.get())
+            })
+        });
+        selection::select_only(list, row);
+        if let Some((top, bottom)) = viewport {
+            if top_row(list) != top as isize {
+                set_top_row(list, top);
+            }
+            self.view.bottom.set(bottom);
+        }
     }
 
     pub(super) fn clear_selection(&self) {
@@ -114,20 +140,20 @@ impl TargetList {
             selected[index] = true;
         }
         let native_anchor = selection::anchor(list);
+        let top = top_row(list).max(0) as usize;
         let anchors = [
-            selection::caret(list),
-            native_anchor,
-            usize::try_from(top_row(list)).ok(),
-            self.view.bottom.get(),
-        ]
-        .map(|row| row.and_then(target_index));
+            selection::caret(list).and_then(target_index),
+            native_anchor.and_then(target_index),
+            // 첫 행도 삭제됐다면 기존 표시 순서에서 다음으로 남은 앱을 찾음
+            (top..self.rows.len()).find_map(target_index),
+            self.view.bottom.get().and_then(target_index),
+        ];
         let changed = self.fill(config);
         self.view.bottom.set(None);
         selection::select_only(list, None);
-        if !self.rows.is_empty() {
-            unsafe { win32::send(list, LB_SETCARETINDEX, 0, 0) };
-            set_top_row(list, 0);
-        }
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            return;
+        };
         let [caret, anchor, first_visible, bottom] = anchors.map(|anchor| {
             anchor.and_then(|index| self.rows.iter().position(|row| row.index == index))
         });
@@ -138,12 +164,8 @@ impl TargetList {
             }
         }
         // LB_RESETCONTENT는 선택한 앱이 사라져도 Shift 선택의 기준 행 번호를 유지
-        if let Some(row) = caret {
-            selection::move_caret(list, row);
-        } else if let Some(row) = native_anchor {
-            selection::set_anchor(list, row);
-        }
-        if let Some(row) = anchor {
+        unsafe { win32::send(list, LB_SETCARETINDEX, caret.unwrap_or_default(), 0) };
+        if let Some(row) = anchor.or(caret).or(native_anchor) {
             selection::set_anchor(list, row);
         }
         if let Some(row) = bottom
@@ -153,8 +175,8 @@ impl TargetList {
             let first = viewport::first_for_bottom(list, row, client.bottom);
             set_top_row(list, first);
             self.view.bottom.set(Some(row));
-        } else if let Some(row) = first_visible {
-            set_top_row(list, row);
+        } else {
+            set_top_row(list, first_visible.unwrap_or(top.min(last)));
         }
     }
 }

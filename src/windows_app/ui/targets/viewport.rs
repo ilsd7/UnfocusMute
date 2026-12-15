@@ -1,6 +1,5 @@
 use super::super::prelude::*;
-use super::super::shapes;
-use super::super::theme::{active_palette, high_contrast_is_enabled_or_unknown};
+use super::scrollbar::Scrollbar;
 use std::cell::Cell;
 // 행과 선택이 바뀌는 중에도 목록 상자가 보낸 메시지에서 접근하는 화면 상태
 #[derive(Default)]
@@ -8,7 +7,7 @@ pub(in super::super) struct Viewport {
     pub(in super::super) bottom: Cell<Option<usize>>,
     pub(super) mouse_focus: Cell<bool>,
     wheel: Cell<i32>,
-    hovering: Cell<bool>,
+    pub(in super::super) scrollbar: Scrollbar,
 }
 
 pub(super) fn last_row_fits(list: HWND, last: usize, client: RECT) -> bool {
@@ -102,63 +101,6 @@ pub(super) fn refresh_frame(list: HWND) {
     let _ = win32::redraw(list, None, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE);
 }
 
-fn resting_geometry(hwnd: HWND) -> Option<(RECT, i32, i32)> {
-    unsafe {
-        if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_VSCROLL.0 == 0 {
-            return None;
-        }
-        let window = win32::window_rect(hwnd)?;
-        let client = win32::client_rect(hwnd)?;
-        let track = edges(client.right, 0, window.right - window.left, client.bottom);
-        let width = track.right - track.left;
-        if width <= 0 || track.bottom <= 0 {
-            return None;
-        }
-        let mut info = SCROLLBARINFO {
-            cbSize: size_of::<SCROLLBARINFO>() as u32,
-            ..Default::default()
-        };
-        if GetScrollBarInfo(hwnd, OBJID_VSCROLL, &mut info).is_ok()
-            && info.xyThumbBottom > info.xyThumbTop
-            && info.xyThumbTop >= 0
-            && info.xyThumbBottom <= track.bottom
-        {
-            return Some((track, info.xyThumbTop, info.xyThumbBottom));
-        }
-        // 처음 그릴 때는 스크롤 범위만 있고 손잡이 위치는 아직 없을 수 있음
-        let mut scroll = SCROLLINFO {
-            cbSize: size_of::<SCROLLINFO>() as u32,
-            fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
-            ..Default::default()
-        };
-        GetScrollInfo(hwnd, SB_VERT, &mut scroll).ok()?;
-        let range = i64::from(scroll.nMax) - i64::from(scroll.nMin) + 1;
-        let page = i64::from(scroll.nPage).max(1);
-        let usable = i64::from(track.bottom - 2 * width);
-        if range <= page || usable <= 0 {
-            return None;
-        }
-        let thumb = (usable * page / range).clamp(i64::from(px(8)).min(usable), usable);
-        let position = (i64::from(scroll.nPos) - i64::from(scroll.nMin)).clamp(0, range - page);
-        let start = width + (position * (usable - thumb) / (range - page)) as i32;
-        Some((track, start, start + thumb as i32))
-    }
-}
-
-fn paint_resting_bar(hwnd: HWND) {
-    if let Some((track, thumb_top, thumb_bottom)) = resting_geometry(hwnd)
-        && !high_contrast_is_enabled_or_unknown()
-        && let Some(dc) = win32::DeviceContext::window(hwnd)
-    {
-        let palette = active_palette();
-        shapes::fill(dc.handle(), &track, palette.panel);
-        let width = px(4).max(2).min(track.right - track.left);
-        let left = (track.left + track.right - width) / 2;
-        let thumb = edges(left, thumb_top, left + width + 1, thumb_bottom + 1);
-        shapes::fill_rounded(dc.handle(), thumb, width, palette.inline_completion);
-    }
-}
-
 impl Viewport {
     pub(super) fn scroll_wheel(&self, list: HWND, wparam: WPARAM) {
         let delta = i32::from(win32::hiword(wparam.0 as u32) as i16);
@@ -190,37 +132,20 @@ impl Viewport {
     }
 
     pub(super) fn after_message(&self, hwnd: HWND, message: u32, wparam: WPARAM) {
-        unsafe {
-            match message {
-                WM_NCMOUSEMOVE if wparam.0 == HTVSCROLL as usize => {
-                    if !self.hovering.get()
-                        && win32::track_mouse_leave(hwnd, TME_NONCLIENT | TME_LEAVE)
-                    {
-                        self.hovering.set(true);
-                        win32::send(hwnd, WM_NCPAINT, 1, 0);
-                    }
-                    return;
-                }
-                WM_NCMOUSELEAVE | WM_NCDESTROY => {
-                    self.hovering.set(false);
-                    if message == WM_NCDESTROY {
-                        return;
-                    }
-                }
-                WM_VSCROLL | WM_KEYDOWN | WM_CHAR | WM_SIZE | LB_SETSEL | LB_SETCARETINDEX
-                | LB_SETTOPINDEX => {
-                    if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
-                        win32::invalidate_control(hwnd);
-                    }
-                    return;
-                }
-                WM_NCPAINT | WM_PAINT | WM_NCLBUTTONUP => {}
-                _ => return,
-            }
-            if !self.hovering.get() {
-                paint_resting_bar(hwnd);
-            }
+        if matches!(
+            message,
+            WM_VSCROLL
+                | WM_KEYDOWN
+                | WM_CHAR
+                | WM_SIZE
+                | LB_SETSEL
+                | LB_SETCARETINDEX
+                | LB_SETTOPINDEX
+        ) && unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32 & WS_VISIBLE.0 != 0
+        {
+            win32::invalidate_control(hwnd);
         }
+        self.scrollbar.after_message(hwnd, message, wparam);
     }
 
     pub(super) fn focus_row(&self, list: HWND, row: Option<usize>) {

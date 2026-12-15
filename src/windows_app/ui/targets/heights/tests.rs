@@ -61,14 +61,11 @@ fn registering_more_apps_preserves_native_row_heights() {
     select(9);
     send(WM_PRINTCLIENT, bitmap.dc().0 as usize);
     let row = fixture.rect(9);
-    assert_eq!(
-        bitmap.pixel_at(px(10), (row.top + row.bottom) / 2),
-        selected
-    );
+    assert_eq!(bitmap.pixel_at(px(6), (row.top + row.bottom) / 2), selected);
     if palette.contrast_row(false, false).is_none() {
         assert_eq!(
             bitmap.pixel_at(last.right / 2, clipped.bottom - 1),
-            palette.border
+            palette.panel_border
         );
     }
     targets::set_top_row(list, 0);
@@ -193,7 +190,7 @@ fn wheel_bursts_move_mixed_height_rows_in_one_direction() {
                 |(bg, _)| bg,
             );
             assert_eq!(
-                bitmap.pixel_at(px(10), (rect.top + rect.bottom) / 2),
+                bitmap.pixel_at(px(6), (rect.top + rect.bottom) / 2),
                 expected
             );
         }

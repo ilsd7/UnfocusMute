@@ -1,18 +1,21 @@
 use super::super::RowChange;
-use super::super::win32::{AccessibleText, NativeItems, storage_bytes_hint, text_reads_rtl};
+use super::super::win32::{self, AccessibleText, NativeItems, storage_bytes_hint, text_reads_rtl};
+use super::apps::{AppCatalog, AppInfo};
 use crate::config::{AppConfig, TargetProcess};
 use crate::i18n::{Language, Strings};
 use crate::windows_app::audio::MuteRecovery;
 use std::cell::OnceCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::IAccPropServices;
 
-pub(in super::super) const TARGET_PLAIN_ROW_HEIGHT: i32 = 36;
-pub(in super::super) const TARGET_NOTE_ROW_HEIGHT: i32 = 48;
+pub(in super::super) const TARGET_PLAIN_ROW_HEIGHT: i32 = 44;
+pub(in super::super) const TARGET_NOTE_ROW_HEIGHT: i32 = 52;
 
 #[derive(Default)]
 pub(in super::super) struct TargetList {
+    pub(super) apps: AppCatalog,
     pub(in super::super) hwnd: HWND,
     pub(in super::super) empty_title: HWND,
     pub(in super::super) rows: Vec<TargetRow>,
@@ -29,7 +32,10 @@ pub(in super::super) struct TargetList {
 }
 
 pub(in super::super) struct TargetRow {
+    pub(super) app: Option<Arc<AppInfo>>,
+    pub(super) app_rtl: bool,
     pub(in super::super) index: usize,
+    pub(super) alignment: super::paint::RowAlignment,
     pid_label: Option<Box<str>>,
     pub(in super::super) requested_height: i32,
     pub(in super::super) muted: bool,
@@ -39,20 +45,28 @@ pub(in super::super) struct TargetRow {
 }
 
 impl TargetRow {
-    fn new(target: &TargetProcess, index: usize, rtl: bool) -> Self {
+    fn new(target: &TargetProcess, index: usize, rtl: bool, app: Option<&Arc<AppInfo>>) -> Self {
         let pid_label = target.pid.map(|_| {
             let mut label = String::with_capacity(target.name.len() + 17);
             target.push_identity_into(&mut label);
             label.into_boxed_str()
         });
-        TargetRow {
+        let rtl = |s: &str| text_reads_rtl(s, rtl);
+        Self {
+            app_rtl: app.and_then(|a| a.name.as_deref()).is_some_and(rtl),
+            app: app.cloned(),
             index,
+            alignment: Default::default(),
             pid_label,
             requested_height: 0,
             muted: false,
             described_mute: None,
-            note_rtl: text_reads_rtl(target.note.as_deref().unwrap_or_default(), rtl),
+            note_rtl: target.note.as_deref().is_some_and(rtl),
         }
+    }
+
+    pub(super) fn app_name(&self) -> Option<&str> {
+        self.app.as_ref()?.name.as_deref()
     }
 
     pub(super) fn status(&self, target: &TargetProcess, strings: &'static Strings) -> &'static str {
@@ -72,15 +86,27 @@ impl TargetRow {
 
 impl TargetList {
     fn rebuild(&mut self, config: &AppConfig) -> RowChange {
-        let count = config.targets.len();
+        if !Rc::ptr_eq(&self.targets, &config.targets) {
+            self.apps.sync_targets(&self.targets, &config.targets);
+        }
+        let targets = &config.targets;
+        let count = targets.len();
         let (order, _) = config.file_order();
         let index = |i: usize| order.get(i).copied().unwrap_or(i);
         let before = self.rows.len();
-        let old = self.rows.iter().map(|r| &self.targets[r.index]);
-        let new = (0..count).map(|i| &config.targets[index(i)]);
-        let old = old.map(|t| (self.language, t.identity(), t.enabled, &t.note));
-        let new = new.map(|t| (config.language, t.identity(), t.enabled, &t.note));
-        let change = RowChange::between(old, &mut new.peekable()).unwrap_or(RowChange {
+        // 복구용 상태가 변해도 표시되는 값이 같으면 기존 행을 유지
+        let change = RowChange::between(before, count, |old, new| {
+            let row = &self.rows[old];
+            let prev = &self.targets[row.index];
+            let j = index(new);
+            let next = &targets[j];
+            self.language == config.language
+                && prev.identity() == next.identity()
+                && prev.enabled == next.enabled
+                && prev.note == next.note
+                && row.app.as_ref().map(Arc::as_ptr) == self.apps.get(j).map(Arc::as_ptr)
+        })
+        .unwrap_or(RowChange {
             before,
             first: before,
             suffix: 0,
@@ -96,8 +122,7 @@ impl TargetList {
         let rtl = self.language.is_rtl();
         let added = change.inserted(count).map(|i| {
             let index = index(i);
-            let target = &config.targets[index];
-            TargetRow::new(target, index, rtl)
+            TargetRow::new(&targets[index], index, rtl, self.apps.get(index))
         });
         self.rows.splice(change.removed(), added);
         // 표시 순서가 같아도 정렬된 설정 목록에서의 위치는 달라질 수 있음
@@ -116,7 +141,7 @@ impl TargetList {
         let mut add = |row: &TargetRow, at| {
             let target = &targets[row.index];
             let identity = row.label(target);
-            if target.enabled && target.note.is_none() {
+            if target.enabled && target.note.is_none() && row.app_name().is_none() {
                 return items.insert(at, identity);
             }
             label.clear();
@@ -124,9 +149,9 @@ impl TargetList {
                 label.push_str(paused);
             }
             label.push_str(identity);
-            if let Some(note) = &target.note {
+            for part in row.app_name().into_iter().chain(target.note.as_deref()) {
                 label.push_str(" - ");
-                label.push_str(note);
+                label.push_str(part);
             }
             items.insert(at, &label)
         };
@@ -167,16 +192,11 @@ impl TargetList {
             }
             changed |= row_changed;
             if row.described_mute != Some(muted)
-                && let Some(service) = self
-                    .properties
-                    .get_or_init(super::super::win32::accessibility_properties)
+                && let Some(service) = self.properties.get_or_init(win32::accessibility_properties)
             {
                 let property = AccessibleText::row_description(index);
-                if property.set(
-                    service,
-                    self.hwnd,
-                    row.status(&self.targets[row.index], strings),
-                ) {
+                let status = row.status(&self.targets[row.index], strings);
+                if property.set(service, self.hwnd, status) {
                     row.described_mute = Some(muted);
                     property.notify(self.hwnd);
                 }
@@ -210,7 +230,7 @@ mod tests {
 
     #[test]
     fn native_labels_keep_the_identity_and_follow_display_order() {
-        use super::super::super::win32::{self, TestWindow};
+        use win32::TestWindow;
         let _com = crate::windows_app::com::ComApartment::sta().unwrap();
         let parent = TestWindow::new([0; 4]);
         let hwnd = parent.child(win32::LIST, Default::default(), [0; 4]);
@@ -273,7 +293,7 @@ mod tests {
             (false, true, strings.target_muted()),
         ] {
             target.enabled = enabled;
-            let mut row = TargetRow::new(&target, 0, false);
+            let mut row = TargetRow::new(&target, 0, false, None);
             row.muted = muted;
             assert_eq!(row.status(&target, strings), expected);
         }

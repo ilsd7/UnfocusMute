@@ -1,0 +1,175 @@
+use super::*;
+
+fn request(pid: Option<u32>) -> Request {
+    Request {
+        name: "game.exe".into(),
+        pid,
+        app: known(1),
+    }
+}
+
+fn known(id: u16) -> Option<Arc<AppInfo>> {
+    let source = Source {
+        path: vec![id],
+        size: ICON_SIZE,
+    };
+    info(source, None).map(Arc::new)
+}
+
+fn info(source: Source, _: Option<&AppInfo>) -> Option<AppInfo> {
+    Some(AppInfo {
+        source,
+        name: Some("Game".into()),
+        icon: None,
+    })
+}
+
+#[test]
+fn only_unknown_stopped_apps_need_installation_lookup() {
+    let mut requests = [None, Some(10), Some(30)].map(request);
+    requests[0].app = None;
+    requests[2].app = None;
+    let rows = running();
+    let mut stopped = stopped_apps(&mut requests, &rows);
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(stopped[0].pid, Some(30));
+    stopped[0].app = known(8);
+    let paths = |_, _: &str| Some(vec![9]);
+    resolve(&mut requests, &rows, ICON_SIZE, false, paths, info);
+    assert_eq!(requests.each_ref().map(|r| updated(r).path[0]), [9, 9, 8]);
+    assert!(stopped_apps(&mut requests, &[]).is_empty());
+}
+
+#[test]
+fn missing_resources_retry_without_replacing_unchanged_rows() {
+    let now = Instant::now();
+    let catalog = AppCatalog {
+        next: Some((now + REFRESH_INTERVAL, ICON_SIZE)),
+        retry_at: Some(now + RETRY_INTERVAL),
+        ..Default::default()
+    };
+    let mut pending = [request(None)];
+    let app = pending[0].app.as_mut().unwrap();
+    Arc::get_mut(app).unwrap().name = None;
+    let path = |_, _: &str| Some(vec![1]);
+    assert!(!catalog.retry_due(now + REFRESH_INTERVAL));
+    let retry = catalog.retry_due(now + RETRY_INTERVAL);
+    resolve(&mut pending, &[], ICON_SIZE, retry, path, info);
+    let old = pending[0].app.clone().unwrap();
+    assert_eq!(old.name.as_deref(), Some("Game"));
+    resolve(&mut pending, &running(), ICON_SIZE, true, path, info);
+    assert!(Arc::ptr_eq(pending[0].app.as_ref().unwrap(), &old));
+}
+
+fn updated(request: &Request) -> &Source {
+    &request.app.as_ref().unwrap().source
+}
+
+fn running() -> [ProcessInfo; 2] {
+    [10, 20].map(|pid| ProcessInfo {
+        name: "game.exe".into(),
+        pid,
+    })
+}
+
+#[test]
+fn exact_pid_and_distinct_paths_do_not_share_an_arbitrary_icon() {
+    let paths = |pid, _: &str| Some(vec![pid as u16]);
+    let mut pending = [None, Some(20), Some(30)].map(request);
+    assert!(stopped_apps(&mut pending, &running()).is_empty());
+    resolve(&mut pending, &running(), ICON_SIZE, false, paths, info);
+    assert!(pending[0].app.is_none());
+    assert_eq!(updated(&pending[1]).path, [20]);
+    assert_eq!(updated(&pending[2]).path, [1]);
+}
+
+#[test]
+fn matching_processes_read_one_icon_for_all_registrations() {
+    let mut pending = [None, Some(10), Some(20)].map(request);
+    let mut reads = 0;
+    let read = |source, old: Option<&AppInfo>| {
+        reads += 1;
+        info(source, old)
+    };
+    let path = |_, _: &str| Some(vec![9]);
+    resolve(&mut pending, &running(), ICON_SIZE, false, path, read);
+    assert_eq!(reads, 1);
+    assert_eq!(updated(&pending[0]).path, [9]);
+    for r in &pending[1..] {
+        assert!(std::ptr::eq(updated(r), updated(&pending[0])));
+    }
+}
+
+#[test]
+fn stopped_unreadable_and_unchanged_apps_keep_their_details() {
+    let rows = running();
+    let path = |_, _: &str| Some(vec![1]);
+    for rows in [&rows[..], &[]] {
+        let mut items = [request(None)];
+        let old = items[0].app.clone().unwrap();
+        let reject = |_, _: Option<&AppInfo>| panic!("unexpected resource read");
+        resolve(&mut items, rows, ICON_SIZE, false, path, reject);
+        resolve(&mut items, rows, ICON_SIZE, false, |_, _| None, reject);
+        resolve(&mut items, rows, 36, false, path, |_, _| None);
+        assert!(Arc::ptr_eq(items[0].app.as_ref().unwrap(), &old));
+        resolve(&mut items, rows, 36, false, path, info);
+        assert_eq!(updated(&items[0]).size, 36);
+    }
+}
+
+fn game_update(catalog: &mut AppCatalog) -> Vec<Request> {
+    catalog.next = Some((Instant::now(), ICON_SIZE));
+    let mut requests = catalog.entries.clone();
+    requests[0].app = known(1);
+    requests
+}
+
+#[test]
+fn replacing_a_registration_discards_pending_results_even_at_the_same_index() {
+    let mut catalog = AppCatalog::default();
+    let old = crate::fixtures::config(&["game.exe"]);
+    let new = crate::fixtures::config(&["other.exe"]);
+    catalog.sync_targets(&[], &old.targets);
+    let pending = game_update(&mut catalog);
+    catalog.sync_targets(&old.targets, &new.targets);
+    assert!(!catalog.apply(pending));
+    assert!(catalog.get(0).is_none());
+    let fresh = game_update(&mut catalog);
+    assert!(catalog.apply(fresh));
+    let inserted = crate::fixtures::config(&["a.exe", "other.exe"]);
+    catalog.sync_targets(&new.targets, &inserted.targets);
+    assert!(catalog.get(0).is_none());
+    assert_eq!(catalog.get(1).unwrap().source.path, [1]);
+}
+
+#[test]
+fn app_details_follow_the_registration_through_edits_and_reordering() {
+    use super::super::tests::TestList;
+    use super::super::{TARGET_NOTE_ROW_HEIGHT, TARGET_PLAIN_ROW_HEIGHT, selection};
+
+    let config = crate::fixtures::config(&["game.exe", "player.exe"]);
+    let fixture = TestList::hidden(config, [510, 160]);
+    let mut app = fixture.state.app.borrow_mut();
+    let items = NativeItems::List(fixture.list);
+    let label = |i| String::from_utf16(&items.label(i)).unwrap();
+    let height = |row| rect_size(fixture.rect(row)).1;
+    assert_eq!(height(0), px(TARGET_PLAIN_ROW_HEIGHT));
+    selection::select_only(fixture.list, Some(0));
+    let list = &mut app.target_list;
+    let update = game_update(&mut list.apps);
+    assert!(list.apps.apply(update));
+    app.rebuild_target_list();
+    assert_eq!(height(0), px(TARGET_NOTE_ROW_HEIGHT));
+    assert_eq!(label(0), "game.exe - Game");
+    assert!(selection::selected(fixture.list, 0));
+    assert!(app.config.set_target_note_at(0, "게임"));
+    app.config.move_target_row(0, 1).unwrap();
+    app.rebuild_target_list();
+    assert!(selection::selected(fixture.list, 1));
+    assert_eq!(label(0), "player.exe");
+    assert_eq!(label(1), "game.exe - Game - 게임");
+    app.config.remove_target_at(0);
+    app.rebuild_target_list();
+    assert!(app.target_list.apps.get(0).is_none());
+    assert_eq!(label(0), "player.exe");
+}

@@ -92,14 +92,12 @@ impl ProcessSearch {
         match update {
             SearchUpdate::ChangeMode => {
                 // PID 모드로 바꿔도 선택한 파일명은 유지. 앱이 종료됐다고 비슷한 이름의 다른 앱을 고르면 안 됨
-                self.request = self
-                    .selected_name()
-                    .map_or(RegistrationRequest::Input, |name| {
-                        RegistrationRequest::Filename(name.to_owned())
-                    });
-                if let RegistrationRequest::Filename(name) = &self.request {
-                    self.query.clone_from(name);
-                }
+                self.request = if let Some(name) = self.selected_name().map(str::to_owned) {
+                    self.query.clone_from(&name);
+                    RegistrationRequest::Filename(name)
+                } else {
+                    RegistrationRequest::Input
+                };
             }
             SearchUpdate::Query { .. } => self.request = RegistrationRequest::Input,
             SearchUpdate::RefreshChoices => {}

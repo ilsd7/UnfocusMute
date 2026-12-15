@@ -56,6 +56,10 @@ impl AppWindow {
         self.target_list.hwnd =
             unsafe { controls.target_list(win32::window_data(self.hwnd).cast(), [0; 4])? };
         position_target_list(self.target_list.hwnd);
+        self.target_list
+            .view
+            .scrollbar
+            .attach(controls, self.target_list.hwnd)?;
         apply_native_control_theme(self.target_list.hwnd);
         self.target_list.empty_title = controls.label(
             "",

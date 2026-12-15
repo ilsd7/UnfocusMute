@@ -209,6 +209,12 @@ mod tests {
 
     #[test]
     fn registering_an_existing_app_clears_input_and_reveals_its_row() {
+        for height in [86, 137, 271] {
+            check_selected_row(height);
+        }
+    }
+
+    fn check_selected_row(height: i32) {
         use super::super::super::{geometry::point, targets, targets::tests::TestList};
         use super::super::{SearchPicker, win32};
         use crate::config::AppConfig;
@@ -221,7 +227,7 @@ mod tests {
             }
         }
         let (parent, picker) = SearchPicker::message_only();
-        let fixture = TestList::new(parent, config, [180, 137]);
+        let fixture = TestList::new(parent, config, [180, height]);
         let list = fixture.list;
         let app = &mut *fixture.state.app.borrow_mut();
         app.search.register_button = fixture.window.child(win32::BUTTON, WINDOW_STYLE(0), [0; 4]);

@@ -11,6 +11,8 @@ pub(in super::super) struct ProcessRows {
     text: String,
     rows: Vec<Row>,
     visible: Vec<usize>,
+    // 앞뒤에서 일치하는 행을 비교할 때 검색 조건을 다시 계산하지 않도록 버퍼를 교대 사용
+    scratch: Vec<usize>,
     by_pid: bool,
 }
 
@@ -32,12 +34,8 @@ impl ProcessRows {
         let groups = processes.chunk_by(|a, b| !by_pid && a.name == b.name);
         let entries = groups.map(|group| {
             let first = &group[0];
-            let value = if by_pid {
-                first.pid as usize
-            } else {
-                group.len()
-            };
-            (first.name.as_str(), value)
+            let pid = first.pid as usize;
+            (first.name.as_str(), if by_pid { pid } else { group.len() })
         });
         Self::collect_rows(entries, (!by_pid).then_some(count_template))
     }
@@ -47,7 +45,28 @@ impl ProcessRows {
     }
 
     pub(in super::super) fn choice(&self, index: usize) -> ProcessChoice<'_> {
-        Row::choice(&self.rows, &self.text, self.by_pid, index)
+        let text = self.text.as_str();
+        let row = &self.rows[index];
+        let next = self.rows.get(index + 1);
+        let end = next.map_or(text.len(), |next| next.start);
+        let name = row.name(text);
+        let label_end = row.start + row.label_bytes as usize;
+        let label = &text[row.start..label_end];
+        // 파일명 뒤의 개수 문구가 소문자로 바뀌는 경우에만 행 끝에 검색용 사본을 보관
+        let searchable = if self.by_pid {
+            name
+        } else if label_end == end {
+            label
+        } else {
+            &text[label_end..end]
+        };
+        ProcessChoice {
+            name,
+            label,
+            searchable,
+            pid: self.by_pid.then_some(row.pid_or_count as u32),
+            count: if self.by_pid { 1 } else { row.pid_or_count },
+        }
     }
 
     pub(in super::super) fn name_range(&self, name: &str) -> Range<usize> {
@@ -108,7 +127,8 @@ impl ProcessRows {
         }
         Self {
             text,
-            visible: Vec::with_capacity(rows.len()),
+            visible: Vec::new(),
+            scratch: Vec::with_capacity(rows.len()),
             rows,
             by_pid,
         }
@@ -121,9 +141,7 @@ impl ProcessRows {
         self.visible.is_empty()
     }
 
-    pub(in super::super) fn matching(
-        &self,
-    ) -> impl ExactSizeIterator<Item = ProcessChoice<'_>> + DoubleEndedIterator + Clone {
+    pub(in super::super) fn matching(&self) -> impl Iterator<Item = ProcessChoice<'_>> {
         self.visible.iter().map(|&i| self.choice(i))
     }
 
@@ -140,7 +158,7 @@ impl ProcessRows {
     }
 
     pub(in super::super) fn changed_from(&self, old: &Self) -> Option<RowChange> {
-        RowChange::between(old.matching(), &mut self.matching().peekable())
+        RowChange::between(old.len(), self.len(), |i, j| old.at(i) == self.at(j))
     }
 
     pub(in super::super) fn filter(&mut self, query: &str, exact_name: bool) -> Option<RowChange> {
@@ -152,45 +170,23 @@ impl ProcessRows {
         if !exact_name && terms.is_empty() && self.visible.len() == self.total() {
             return None;
         }
-        let mut matches = candidates
-            .filter(|&i| {
-                terms.is_empty()
-                    || Row::choice(&self.rows, &self.text, self.by_pid, i).matches_search(&terms)
-            })
-            .peekable();
-        let change = RowChange::between(self.visible.iter().copied(), &mut matches)?;
-        self.visible.truncate(change.first);
-        self.visible.extend(matches);
-        Some(change)
+        let mut next = std::mem::take(&mut self.scratch);
+        next.clear();
+        if terms.is_empty() {
+            next.extend(candidates);
+        } else {
+            next.extend(candidates.filter(|&i| self.choice(i).matches_search(&terms)));
+        }
+        self.scratch = std::mem::replace(&mut self.visible, next);
+        RowChange::between(self.scratch.len(), self.visible.len(), |i, j| {
+            self.scratch[i] == self.visible[j]
+        })
     }
 }
 
 impl Row {
     fn name<'a>(&self, text: &'a str) -> &'a str {
         &text[self.start..self.start + self.name_bytes as usize]
-    }
-
-    fn choice<'a>(rows: &[Self], text: &'a str, by_pid: bool, index: usize) -> ProcessChoice<'a> {
-        let row = &rows[index];
-        let end = rows.get(index + 1).map_or(text.len(), |next| next.start);
-        let name = row.name(text);
-        let label_end = row.start + row.label_bytes as usize;
-        let label = &text[row.start..label_end];
-        // 파일명 뒤의 개수 문구가 소문자로 바뀌는 경우에만 행 끝에 검색용 사본을 보관
-        let searchable = if by_pid {
-            name
-        } else if label_end == end {
-            label
-        } else {
-            &text[label_end..end]
-        };
-        ProcessChoice {
-            name,
-            label,
-            searchable,
-            pid: by_pid.then_some(row.pid_or_count as u32),
-            count: if by_pid { 1 } else { row.pid_or_count },
-        }
     }
 }
 

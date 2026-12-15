@@ -19,6 +19,11 @@ impl AppWindow {
     }
 
     pub(super) fn timer_tick(&mut self, timer_id: usize) {
+        if timer_id == TARGET_APPS_TIMER_ID {
+            self.clear_timer(timer_id);
+            self.refresh_target_apps();
+            return;
+        }
         if !self.runtime.is_running() {
             return;
         }
@@ -36,6 +41,7 @@ impl AppWindow {
                     self.update_status();
                 }
                 self.retry_audio_search();
+                self.refresh_target_apps();
                 self.process_monitor_changes(
                     config_requires_audio_update
                         || (waiting && !self.config_store.awaiting_initial_load),
@@ -81,6 +87,7 @@ impl AppWindow {
     }
 
     pub(super) fn clear_timers(&mut self) {
+        self.clear_timer(TARGET_APPS_TIMER_ID);
         self.clear_timer(CONFIG_RELOAD_TIMER_ID);
         self.runtime.reload_timer_active = false;
         self.clear_audio_fallback_timer();

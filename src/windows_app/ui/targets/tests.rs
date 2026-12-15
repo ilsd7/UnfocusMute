@@ -71,6 +71,25 @@ impl TestList {
 }
 
 #[test]
+fn removing_the_top_rows_keeps_the_next_app_in_display_order() {
+    let mut config = AppConfig::default();
+    for i in 0..16 {
+        config.add_target(format!("app{i:02}.exe"));
+    }
+    config.move_target_row(15, 8).unwrap();
+    let fixture = TestList::hidden(config, [280, 150]);
+    let mut app = fixture.state.app.borrow_mut();
+    set_top_row(fixture.list, 6);
+    for index in [7, 6, 1] {
+        assert!(app.config.remove_target_at(index));
+    }
+    app.rebuild_target_list();
+    assert_eq!(top_row(fixture.list), 5);
+    let first = &app.target_list.rows[5];
+    assert_eq!(app.config.targets[first.index].name.as_ref(), "app15.exe");
+}
+
+#[test]
 fn first_display_uses_the_latest_registrations_and_preserves_selection_afterwards() {
     let fixture = TestList::hidden(AppConfig::default(), [240, 160]);
     let mut app = fixture.state.app.borrow_mut();
