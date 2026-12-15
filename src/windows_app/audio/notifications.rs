@@ -7,7 +7,7 @@ use super::wake::{AudioEvents, AudioWake};
 use crate::windows_app::com::ComApartment;
 use std::cell::{RefCell, RefMut};
 use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::thread;
+use std::{thread, time::Duration};
 use windows::Win32::Media::Audio::{
     IAudioSessionControl, IAudioSessionManager2, IAudioSessionNotification,
     IAudioSessionNotification_Impl, IMMDeviceEnumerator,
@@ -78,11 +78,7 @@ impl SessionNotifications {
         let wake = Arc::downgrade(wake);
         thread::Builder::new()
             .name("audio-session-events".into())
-            .spawn(move || {
-                if let Ok(_com) = ComApartment::initialize(COINIT_MULTITHREADED) {
-                    listen(wake, updates);
-                }
-            })
+            .spawn(move || listen(wake, &updates, Duration::from_secs(3), connect))
             .ok()?;
         Some(events)
     }
@@ -147,25 +143,37 @@ impl SessionNotifications {
     }
 }
 
-fn listen(wake: Weak<AudioWake>, updates: Arc<SubscriptionUpdates>) {
-    let mut enumerator = None;
+// 구독과 장치 열거자를 모두 해제한 뒤 COM이 종료되도록 선언 순서 유지
+fn connect() -> Option<(IMMDeviceEnumerator, ComApartment)> {
+    let apartment = ComApartment::initialize(COINIT_MULTITHREADED).ok()?;
+    Some((unsafe { device_enumerator() }.ok()?, apartment))
+}
+
+fn listen(
+    wake: Weak<AudioWake>,
+    updates: &SubscriptionUpdates,
+    retry: Duration,
+    mut connect: impl FnMut() -> Option<(IMMDeviceEnumerator, ComApartment)>,
+) {
+    let mut connection = None;
     let mut subscriptions: Vec<SessionSubscription> = Vec::new();
     let mut pending = Vec::new();
-    while updates.receive(&mut pending, std::time::Duration::from_secs(3), |id| {
+    while updates.receive(&mut pending, retry, |id| {
         subscriptions.iter().any(|sub| sub.client.source.ptr_eq(id))
     }) {
         subscriptions.retain(|sub| sub.client.source.strong_count() > 0);
-        if enumerator.is_none() {
-            enumerator = unsafe { device_enumerator() }.ok();
+        // COM 초기화에 실패해도 첫 구독 요청을 잃지 않도록 재시도
+        if connection.is_none() && !pending.is_empty() {
+            connection = connect();
         }
         let previously_subscribed = subscriptions.len();
         pending.retain(|source| {
             if source.strong_count() == 0 {
                 return false;
             }
-            let Some(sub) = enumerator
+            let Some(sub) = connection
                 .as_ref()
-                .and_then(|devices| SessionSubscription::open(devices, &wake, source))
+                .and_then(|(devices, _)| SessionSubscription::open(devices, &wake, source))
             else {
                 return true;
             };
@@ -205,7 +213,7 @@ impl SubscriptionUpdates {
     fn receive(
         &self,
         pending: &mut EndpointSubscriptions,
-        retry: std::time::Duration,
+        retry: Duration,
         subscribed: impl Fn(&Weak<str>) -> bool,
     ) -> bool {
         let idle = |state: &mut Update| matches!(state, Update::Idle);
@@ -276,6 +284,23 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use windows::core::Interface;
+
+    #[test]
+    fn failed_worker_startup_retries_the_first_batch_and_honors_shutdown() {
+        let updates = Arc::default();
+        let events = SessionNotifications::new(&updates);
+        let output = Arc::<str>::from("speakers");
+        assert!(events.subscribe(vec![Arc::downgrade(&output)]));
+        let mut attempts = 0;
+        listen(Weak::new(), &updates, Duration::ZERO, || {
+            attempts += 1;
+            if attempts == 2 {
+                updates.send(Update::Stop);
+            }
+            None
+        });
+        assert_eq!(attempts, 2);
+    }
 
     #[test]
     fn subscription_updates_retry_pending_outputs_and_wake_on_removal_or_shutdown() {
