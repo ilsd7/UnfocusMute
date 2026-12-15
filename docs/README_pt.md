@@ -79,11 +79,13 @@ Pronto!
 
 ### Dicas
 
-- Se for difícil distinguir os apps só pelo nome do arquivo, adicione sua própria nota! Na lista de apps registrados, você pode clicar duas vezes no app desejado ou clicar nele com o botão direito e escolher `Editar nota`.
-- Você pode navegar pelo app sem o mouse com `Tab`, as teclas de seta e `Enter`.
-- Você pode arrastar os apps registrados para mudar a ordem da lista. Pelo teclado, é possível mover o app selecionado uma posição para cima ou para baixo com `Ctrl+↑` ou `Ctrl+↓`.
+- Se o restante do nome do arquivo aparecer em cinza no campo de pesquisa, pressione `Tab` ou `Enter` para completar o nome automaticamente.
+- Na lista de apps registrados, clique com o botão direito para pausar ou retomar o monitoramento apenas dos apps selecionados.
+- Você pode usar o UnfocusMute sem mouse com `Tab`, as teclas de seta (`←` `↑` `↓` `→`) e `Enter`.
+- Arraste os apps registrados para reorganizar a lista. Use `Ctrl+↑` ou `Ctrl+↓` para mover o app selecionado uma posição para cima ou para baixo.
 - Segure `Ctrl` e clique nos apps para selecioná-los um a um. Para selecionar vários em sequência, clique no primeiro e depois no último enquanto segura `Shift`.
-- Se você silenciar um app manualmente, o UnfocusMute o manterá silenciado. Quando o `Mixer de volume` do Windows mostrar as sessões de áudio de um app separadamente, você pode pausar o monitoramento, silenciar as sessões que não quer ouvir e retomar o monitoramento.
+- Na lista de apps registrados, clique duas vezes no app para adicionar uma nota ou clique nele com o botão direito e escolha `Editar nota`.
+- Se você silenciar um app manualmente, o UnfocusMute o manterá silenciado. Assim, se o app tiver várias sessões de áudio, você pode ouvir só a que quiser. Pause o monitoramento, silencie as outras sessões no `Mixer de volume` do Windows e retome o monitoramento.
 
 <br>
 

@@ -79,11 +79,13 @@ That’s it!
 
 ### Tips
 
-- If it’s hard to tell apps apart by file name alone, add a note of your own! In the list of registered apps, you can double-click the app or right-click it and choose `Edit note`.
-- You can navigate the app without a mouse using `Tab`, the arrow keys, and `Enter`.
-- You can drag registered apps to reorder them, or select an app in the list and press `Ctrl+↑` or `Ctrl+↓` to move it one place at a time.
+- When you see a suggested file name in the search box, press `Tab` or `Enter` to autocomplete it.
+- In the list of registered apps, use the right-click menu to pause or resume monitoring for just the selected apps.
+- Use `Tab`, the arrow keys (`←` `↑` `↓` `→`), and `Enter` to navigate UnfocusMute without a mouse.
+- Drag registered apps to reorder them. Use `Ctrl+↑` or `Ctrl+↓` to move the selected app one place at a time.
 - Hold `Ctrl` and click to select individual apps, or hold `Shift` and click to select a range.
-- If you mute an app manually, UnfocusMute leaves it muted. When the Windows `Volume mixer` lists an app’s audio sessions separately, you can pause monitoring, mute the sessions you don’t want to hear, then resume monitoring.
+- In the list of registered apps, double-click an app to add a note, or right-click it and choose `Edit note`.
+- If you mute an app manually, UnfocusMute leaves it muted. This also lets you listen to just one of an app’s audio sessions. Pause monitoring, mute the other sessions in the Windows `Volume mixer`, then resume monitoring.
 
 <br>
 

@@ -79,11 +79,13 @@ Luego ejecuta el archivo `.exe` que contiene (por ejemplo, `UnfocusMute-v2.0.0.e
 
 ### Consejos
 
-- Si te cuesta distinguir las aplicaciones solo por el nombre del archivo, ¡añade tu propia nota! En la lista de aplicaciones registradas, puedes hacer doble clic en la que te interesa o hacer clic en ella con el botón derecho y elegir `Editar nota`.
-- Puedes usar la aplicación sin ratón con `Tab`, las flechas del teclado e `Intro`.
-- Puedes cambiar el orden de las aplicaciones registradas arrastrándolas. Con `Ctrl+↑` o `Ctrl+↓` puedes mover la aplicación seleccionada una posición hacia arriba o hacia abajo.
+- Si el resto del nombre del archivo aparece en gris en el cuadro de búsqueda, pulsa `Tab` o `Intro` para completarlo automáticamente.
+- En la lista de aplicaciones registradas, haz clic con el botón derecho en la selección para pausar o reanudar la supervisión solo de esas aplicaciones.
+- Puedes usar UnfocusMute sin ratón con `Tab`, las teclas de dirección (`←` `↑` `↓` `→`) e `Intro`.
+- Arrastra las aplicaciones registradas para cambiar el orden de la lista. Con `Ctrl+↑` o `Ctrl+↓` puedes mover la aplicación seleccionada una posición hacia arriba o hacia abajo.
 - Mantén pulsada la tecla `Ctrl` y haz clic en las aplicaciones para seleccionarlas una a una. Para seleccionar varias consecutivas, haz clic en la primera y, con `Mayús` pulsada, en la última.
-- Si silencias una aplicación manualmente, UnfocusMute la deja en silencio. Cuando el `Mezclador de volumen` de Windows muestra por separado las sesiones de audio de una aplicación, puedes pausar la supervisión, silenciar las que no quieras oír y reanudar la supervisión.
+- En la lista de aplicaciones registradas, haz doble clic en la que te interese para añadir una nota. También puedes hacer clic con el botón derecho y elegir `Editar nota`.
+- Si silencias una aplicación manualmente, UnfocusMute la deja en silencio. Si la aplicación tiene varias sesiones de audio, puedes aprovechar esta función para escuchar solo la que te interese. Pausa la supervisión, silencia las demás sesiones en el `Mezclador de volumen` de Windows y reanuda la supervisión.
 
 <br>
 

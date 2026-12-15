@@ -79,11 +79,13 @@ Et voilà !
 
 ### Astuces
 
-- Si les noms de fichiers ne suffisent pas à distinguer les applications, ajoutez une note personnelle ! Dans la liste des applications ajoutées, vous pouvez double-cliquer sur l’application de votre choix ou faire un clic droit dessus et choisir `Modifier la note`.
-- Vous pouvez utiliser l’application sans souris avec `Tab`, les touches fléchées et `Entrée`.
-- Vous pouvez réorganiser les applications ajoutées en les faisant glisser dans la liste. Au clavier, les raccourcis `Ctrl+↑` et `Ctrl+↓` permettent de déplacer l’application sélectionnée d’un rang vers le haut ou vers le bas.
+- Si la fin du nom de fichier apparaît en grisé dans le champ de recherche, appuyez sur `Tab` ou `Entrée` pour compléter le nom automatiquement.
+- Dans la liste des applications ajoutées, un clic droit permet de suspendre ou de reprendre la surveillance uniquement pour les applications sélectionnées.
+- Vous pouvez utiliser UnfocusMute sans souris avec `Tab`, les touches fléchées (`←` `↑` `↓` `→`) et `Entrée`.
+- Faites glisser les applications pour les réorganiser dans la liste. Au clavier, `Ctrl+↑` et `Ctrl+↓` permettent de déplacer l’application sélectionnée d’un rang vers le haut ou vers le bas.
 - Cliquez sur les applications en maintenant la touche `Ctrl` enfoncée pour les sélectionner une à une. Pour sélectionner plusieurs applications consécutives, cliquez sur la première, puis sur la dernière en maintenant la touche `Maj` enfoncée.
-- Si vous coupez vous-même le son d’une application, UnfocusMute conserve ce réglage. Lorsque le `Mélangeur de volume` de Windows affiche séparément les sessions audio d’une application, vous pouvez suspendre la surveillance, couper le son des sessions que vous ne souhaitez pas entendre, puis reprendre la surveillance.
+- Dans la liste des applications ajoutées, double-cliquez sur celle de votre choix pour ajouter une note. Vous pouvez aussi faire un clic droit dessus et choisir `Modifier la note`.
+- Si vous coupez vous-même le son d’une application, UnfocusMute conserve ce réglage. Lorsqu’une application utilise plusieurs sessions audio, vous pouvez ainsi n’en écouter qu’une. Suspendez la surveillance, coupez le son des autres sessions dans le `Mélangeur de volume` de Windows, puis reprenez la surveillance.
 
 <br>
 
