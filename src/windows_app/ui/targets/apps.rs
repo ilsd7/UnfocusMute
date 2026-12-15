@@ -1,11 +1,9 @@
 mod installed;
 mod resources;
+mod running;
 
-use super::super::{AppWindow, prelude::*};
-use crate::config::{TargetProcess, normalize_supported_process_name_utf16};
-use crate::windows_app::process::{
-    ProcessInfo, ProcessList, collect_process_snapshot, with_process_image,
-};
+use super::super::{AppWindow, RowChange, prelude::*};
+use crate::config::TargetProcess;
 use std::sync::Arc;
 use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
@@ -28,6 +26,12 @@ pub(super) struct AppInfo {
     source: Source,
     pub(super) name: Option<String>,
     icon: Option<AppIcon>,
+}
+
+// 갱신할 내용이 없는 항목은 이전 조회 결과를 그대로 공유
+#[inline(always)]
+pub(super) fn same_info(a: Option<&Arc<AppInfo>>, b: Option<&Arc<AppInfo>>) -> bool {
+    a.map(Arc::as_ptr) == b.map(Arc::as_ptr)
 }
 
 struct AppIcon(Owned<HICON>);
@@ -72,24 +76,26 @@ impl AppCatalog {
     }
 
     pub(super) fn sync_targets(&mut self, old: &[TargetProcess], new: &[TargetProcess]) {
-        let same = |(a, b): (&TargetProcess, &TargetProcess)| a.identity() == b.identity();
-        if old.len() == new.len() && old.iter().zip(new).all(same) {
+        let Some(change) = RowChange::between(old.len(), new.len(), |i, j| {
+            old[i].identity() == new[j].identity()
+        }) else {
             return;
-        }
-        self.entries = new
-            .iter()
-            .enumerate()
-            .map(|(index, target)| {
-                if let Some(i) = super::locate(old, target.identity(), index) {
-                    return self.entries[i].clone();
-                }
-                Request {
-                    name: target.name.as_ref().into(),
-                    pid: target.pid,
-                    app: None,
+        };
+        let added = change
+            .inserted(new.len())
+            .map(|index| {
+                let target = &new[index];
+                match super::locate(old, target.identity(), index) {
+                    Some(i) => self.entries[i].clone(),
+                    None => Request {
+                        name: target.name.as_ref().into(),
+                        pid: target.pid,
+                        app: None,
+                    },
                 }
             })
-            .collect();
+            .collect::<Vec<_>>();
+        self.entries.splice(change.removed(), added);
         self.next = None;
     }
 
@@ -106,8 +112,15 @@ impl AppCatalog {
 
     fn apply(&mut self, requests: Vec<Request>) -> bool {
         // 조회 중 등록이 바뀌면 이전 인덱스로 들어온 결과를 버림
-        let key = |r: &Request| r.app.as_ref().map(Arc::as_ptr);
-        if self.needs_refresh() || self.entries.iter().map(key).eq(requests.iter().map(key)) {
+        if self.needs_refresh() {
+            return false;
+        }
+        if self
+            .entries
+            .iter()
+            .zip(&requests)
+            .all(|(a, b)| same_info(a.app.as_ref(), b.app.as_ref()))
+        {
             return false;
         }
         self.entries = requests;
@@ -130,15 +143,7 @@ impl AppCatalog {
         let retry = self.retry_due(now);
         let mut batch = self.entries.clone();
         let worker = Builder::new().spawn(move || {
-            let mut processes = ProcessList::default();
-            let (_, error) = processes.refresh(collect_process_snapshot);
-            if error.is_some() {
-                return batch;
-            }
-            let _com = crate::windows_app::com::ComApartment::sta().ok();
-            let rows = &processes.rows;
-            let mut stopped = resolve(&mut batch, rows, size, retry, image_path, resources::read);
-            installed::find(&mut stopped, size);
+            running::refresh(&mut batch, size, retry);
             batch
         });
         if let Ok(worker) = worker {
@@ -165,118 +170,35 @@ impl AppWindow {
         {
             return;
         }
-        let changed = list.apps.receive();
+        let received = list.apps.receive();
         list.apps.request(self.hwnd);
-        if changed {
+        if received {
+            self.display_target_apps();
+        }
+    }
+
+    fn display_target_apps(&mut self) {
+        let list = &mut self.target_list;
+        // 목록 상자에서 행 추가에 실패했다면 누락된 행도 다시 시도
+        let mut rebuild = list.rows.len() != self.config.targets.len();
+        for row in &mut list.rows {
+            let app = list.apps.get(row.index);
+            if same_info(row.app.as_ref(), app) {
+                continue;
+            }
+            // 이름이 바뀔 때만 목록 상자의 접근성 텍스트와 행 높이를 다시 설정
+            if row.app_name() != app.and_then(|a| a.name.as_deref()) {
+                rebuild = true;
+            } else {
+                row.app = app.cloned();
+            }
+        }
+        if rebuild {
             self.rebuild_target_list();
+        } else {
+            list.redraw();
         }
     }
-}
-
-fn image_path(pid: u32, name: &str) -> Option<Vec<u16>> {
-    with_process_image(pid, |path| {
-        // 스냅샷을 읽고 나서 PID가 다른 앱에 재사용될 수 있음
-        (normalize_supported_process_name_utf16(path)?.as_str() == name)
-            .then(|| path.iter().copied().chain([0]).collect())
-    })
-}
-
-impl Request {
-    fn source(
-        &mut self,
-        paths: impl Iterator<Item = Option<Vec<u16>>>,
-        size: i32,
-        retry: bool,
-    ) -> Option<Source> {
-        let mut path: Option<Vec<u16>> = None;
-        let mut incomplete = false;
-        for found in paths {
-            let Some(found) = found else {
-                incomplete = true;
-                continue;
-            };
-            // 경로가 달라졌다고 확인된 경우에만 기존 정보를 버림
-            self.app.take_if(|app| !same_path(&app.source.path, &found));
-            if path.as_ref().is_some_and(|p| !same_path(p, &found)) {
-                return None;
-            }
-            path = Some(found);
-        }
-        if incomplete {
-            return None;
-        }
-        if let Some(app) = &self.app {
-            if app.source.size == size && !(retry && (app.name.is_none() || app.icon.is_none())) {
-                return None;
-            }
-            path.get_or_insert_with(|| app.source.path.clone());
-        }
-        Some(Source { path: path?, size })
-    }
-}
-
-fn resolve<'a>(
-    requests: &'a mut [Request],
-    processes: &[ProcessInfo],
-    size: i32,
-    retry: bool,
-    mut path_for: impl FnMut(u32, &str) -> Option<Vec<u16>>,
-    mut read: impl FnMut(Source, Option<&AppInfo>) -> Option<AppInfo>,
-) -> Vec<&'a mut Request> {
-    let mut stopped = Vec::new();
-    let mut shared = Vec::<&Arc<AppInfo>>::new();
-    let mut paths = Vec::new();
-    for group in requests.chunk_by_mut(|a, b| a.name == b.name) {
-        let multiple = group.len() > 1;
-        let name = group[0].name.as_ref();
-        let start = processes.partition_point(|p| p.name.as_str() < name);
-        let rest = &processes[start..];
-        let rows = &rest[..rest.partition_point(|p| p.name == name)];
-
-        // 등록 목록은 파일명과 PID 순이라 같은 이름끼리는 PID 없는 등록이 맨 앞에 옴
-        // 파일명으로 조회한 실행 경로를 PID별로 다시 읽지 않도록 이번 조회에서만 공유
-        paths.clear();
-        if multiple && group[0].pid.is_none() {
-            paths.extend(rows.iter().map(|p| path_for(p.pid, name)));
-        }
-        shared.clear();
-        for request in group {
-            let range = match request.pid {
-                None => 0..rows.len(),
-                Some(pid) => rows
-                    .binary_search_by_key(&pid, |p| p.pid)
-                    .map_or(0..0, |i| i..i + 1),
-            };
-            if range.is_empty() && request.app.is_none() {
-                if retry {
-                    stopped.push(request);
-                }
-                continue;
-            }
-            let exact = request.pid.is_some();
-            let images = range.map(|i| match paths.get_mut(i) {
-                None => path_for(rows[i].pid, &rows[i].name),
-                Some(path) if exact => path.take(),
-                Some(path) => path.clone(),
-            });
-            if let Some(source) = request.source(images, size, retry) {
-                let old = request.app.as_deref();
-                let same = |app: &&Arc<AppInfo>| same_path(&app.source.path, &source.path);
-                let cached = shared.iter().copied().find(same);
-                let updated = cached.cloned().or_else(|| read(source, old).map(Arc::new));
-                if let Some(app) = updated.filter(|app| old.is_none_or(|old| app.improves(old))) {
-                    request.app = Some(app);
-                }
-            }
-            if multiple
-                && let Some(app) = &request.app
-                && app.source.size == size
-            {
-                shared.push(app);
-            }
-        }
-    }
-    stopped
 }
 
 #[cfg(test)]

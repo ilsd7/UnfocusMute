@@ -164,9 +164,11 @@ pub(crate) fn normalize_supported_process_name_utf16(input: &[u16]) -> Option<St
     if !has_valid_filename_chars(&name) {
         return None;
     }
-    if name.is_ascii() {
-        name.make_ascii_lowercase();
-    } else if let Cow::Owned(lower) = lowercase_if_needed(&name) {
+    // 한글 파일명에 붙은 .EXE처럼 ASCII만 바뀌면 UTF-8 버퍼를 그대로 사용
+    name.make_ascii_lowercase();
+    if !name.is_ascii()
+        && let Cow::Owned(lower) = lowercase_if_needed(&name)
+    {
         name = lower;
     }
     is_supported_normalized_target_process_name(&name).then_some(name)

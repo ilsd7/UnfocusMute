@@ -1,4 +1,39 @@
+use super::running::{registered_name, resolve};
 use super::*;
+use crate::config::normalize_supported_process_name_utf16;
+use crate::windows_app::process::ProcessInfo;
+
+#[test]
+fn snapshot_filter_uses_the_same_filename_rules_as_registration() {
+    let registered = crate::fixtures::config(&["game.exe", "게임.exe", "οσ.exe", "🎧.bin"]);
+    let mut catalog = AppCatalog::default();
+    catalog.sync_targets(&[], &registered.targets);
+    let mut scratch = Vec::new();
+    for input in [
+        "OTHER.EXE",
+        "GAME.EXE",
+        r"C:\A\Game.EXE",
+        "게임.exe",
+        "ΟΣ.EXE",
+        "🎧.BIN",
+        " Game.exe",
+        "Game.exe.bak",
+        "game.exe\0unused",
+    ] {
+        let wide: Vec<_> = input.encode_utf16().collect();
+        let expected = normalize_supported_process_name_utf16(&wide)
+            .filter(|name| registered.contains_normalized_target((name, None)));
+        assert_eq!(
+            registered_name(&catalog.entries, &wide, &mut scratch),
+            expected,
+            "{input}"
+        );
+    }
+    assert_eq!(
+        registered_name(&catalog.entries, &[0xd800], &mut scratch),
+        None
+    );
+}
 
 fn request(pid: Option<u32>) -> Request {
     Request {
@@ -135,6 +170,7 @@ fn replacing_a_registration_discards_pending_results_even_at_the_same_index() {
     assert!(!catalog.apply(pending));
     assert!(catalog.get(0).is_none());
     catalog.supply_game_info();
+    assert!(!catalog.apply(catalog.entries.clone()));
     let inserted = crate::fixtures::config(&["a.exe", "other.exe"]);
     catalog.sync_targets(&new.targets, &inserted.targets);
     assert!(catalog.get(0).is_none());
@@ -155,7 +191,7 @@ fn app_details_follow_the_registration_through_edits_and_reordering() {
     assert_eq!(height(0), px(TARGET_PLAIN_ROW_HEIGHT));
     app.target_list.select(("player.exe", None));
     app.target_list.apps.supply_game_info();
-    app.rebuild_target_list();
+    app.display_target_apps();
     assert_eq!(height(0), px(TARGET_NOTE_ROW_HEIGHT));
     assert_eq!(label(0), "game.exe - Game");
     assert!(selection::selected(fixture.list, 1));
@@ -163,12 +199,39 @@ fn app_details_follow_the_registration_through_edits_and_reordering() {
         fixture.rect(1).bottom,
         win32::client_rect(fixture.list).unwrap().bottom
     );
+    // 아이콘 크기만 바뀔 때 행을 새로 만들지 않는지 확인하려고 행에 값을 남겨 둠
+    let mut resized = app.target_list.apps.game_update();
+    Arc::get_mut(resized[0].app.as_mut().unwrap())
+        .unwrap()
+        .source
+        .size = 36;
+    fixture.send(LB_SETITEMDATA, 0, 17);
+    let anchor = selection::anchor(fixture.list);
+    let before = fixture.rect(1);
+    assert!(app.target_list.apps.apply(resized));
+    app.display_target_apps();
+    assert_eq!(fixture.send(LB_GETITEMDATA, 0, 0).0, 17);
+    assert_eq!(
+        app.target_list.rows[0].app.as_ref().unwrap().source.size,
+        36
+    );
+    assert_eq!(fixture.rect(1), before);
+    assert_eq!(selection::anchor(fixture.list), anchor);
+    assert!(selection::selected(fixture.list, 1));
+
     app.target_list.select(("game.exe", None));
     assert!(app.config.set_target_note_at(0, "게임"));
     app.config.move_target_row(0, 1).unwrap();
     app.rebuild_target_list();
     assert!(selection::selected(fixture.list, 1));
     assert_eq!(label(0), "player.exe");
+    assert_eq!(label(1), "game.exe - Game - 게임");
+
+    // 목록에 추가하지 못한 행은 앱 정보를 갱신할 때 다시 추가
+    fixture.send(LB_DELETESTRING, 1, 0);
+    app.target_list.rows.pop();
+    app.target_list.apps.supply_game_info();
+    app.display_target_apps();
     assert_eq!(label(1), "game.exe - Game - 게임");
     app.config.remove_target_at(0);
     app.rebuild_target_list();

@@ -1,6 +1,6 @@
 use super::super::RowChange;
 use super::super::win32::{self, AccessibleText, NativeItems, storage_bytes_hint, text_reads_rtl};
-use super::apps::{AppCatalog, AppInfo};
+use super::apps::{AppCatalog, AppInfo, same_info};
 use crate::config::{AppConfig, TargetProcess};
 use crate::i18n::{Language, Strings};
 use crate::windows_app::audio::MuteRecovery;
@@ -104,7 +104,7 @@ impl TargetList {
                 && prev.identity() == next.identity()
                 && prev.enabled == next.enabled
                 && prev.note == next.note
-                && row.app.as_ref().map(Arc::as_ptr) == self.apps.get(j).map(Arc::as_ptr)
+                && same_info(row.app.as_ref(), self.apps.get(j))
         })
         .unwrap_or(RowChange {
             before,

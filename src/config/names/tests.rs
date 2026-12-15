@@ -88,6 +88,7 @@ fn accepts_only_supported_utf16_process_names() {
 fn utf16_names_lowercase_letters_independently() {
     for (name, expected) in [
         ("게임.EXE", "게임.exe"),
+        ("Game-테스트-ÉDITION.EXE", "game-테스트-édition.exe"),
         ("東京🎧.EXE", "東京🎧.exe"),
         ("ΟΣ.EXE", "οσ.exe"),
         ("ΟΣΑ.BIN", "οσα.bin"),
