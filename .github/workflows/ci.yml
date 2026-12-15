@@ -6,10 +6,6 @@ on:
   pull_request:
   workflow_call:
     inputs:
-      linux_only:
-        description: Run only the Linux core checks
-        type: boolean
-        default: false
       release_build:
         description: Run the Windows audit and package checks for a tagged release
         type: boolean
@@ -23,7 +19,7 @@ permissions:
 
 jobs:
   audit:
-    if: ${{ !inputs.linux_only && !inputs.release_build }}
+    if: ${{ !inputs.release_build }}
     name: Cargo audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -50,14 +46,13 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   windows:
-    if: ${{ !inputs.linux_only }}
     name: ${{ inputs.release_build && 'Build Windows release package' || 'Windows app checks' }}
     runs-on: windows-latest
     timeout-minutes: 30
     env:
       VSCMD_SKIP_SENDTELEMETRY: "1"
     outputs:
-      artifact-id: ${{ steps.upload-release.outputs.artifact-id }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -75,20 +70,11 @@ jobs:
       - name: Build and validate Windows package
         shell: pwsh
         run: ./scripts/package-windows.ps1
-      - if: ${{ !inputs.release_build }}
+      - name: Upload Windows package
+        id: upload
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: UnfocusMute-windows-x64
-          path: |
-            dist/UnfocusMute-windows-x64.zip
-            dist/UnfocusMute-windows-x64.zip.sha256
-          if-no-files-found: error
-      - if: ${{ inputs.release_build }}
-        name: Pass release files to the signing job
-        id: upload-release
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: windows-release-${{ github.run_attempt }}
+          name: ${{ inputs.release_build && format('windows-release-{0}', github.run_attempt) || 'UnfocusMute-windows-x64' }}
           path: |
             dist/UnfocusMute-windows-x64.zip
             dist/UnfocusMute-windows-x64.zip.sha256
