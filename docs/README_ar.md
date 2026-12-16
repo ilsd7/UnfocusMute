@@ -1,16 +1,6 @@
-<img align="right" src="../assets/app-icon.svg" width="160" height="160" alt="">
-
-<ul type="none" dir="rtl">
-  <li>
-    <summary><h1>UnfocusMute</h1></summary>
-    يكتم صوت الألعاب والتطبيقات التي تختارها تلقائيًا عند الانتقال إلى نافذة أخرى،<br>
-    ويعيد الصوت عندما تعود إلى اللعبة أو التطبيق.
-  </li>
-</ul>
-
-<br clear="right">
-
 <div align="center" dir="rtl">
+  <img src="images/app-icon.png" width="128" height="128" alt="">
+  <h1>UnfocusMute</h1>
   <p dir="ltr">
     <a href="../README.md"><img src="https://img.shields.io/badge/English-485665?style=flat" alt="English"></a>
     <a href="README_ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-485665?style=flat" alt="한국어"></a>
@@ -21,17 +11,19 @@
     <a href="README_pt.md"><img src="https://img.shields.io/badge/Portugu%C3%AAs-485665?style=flat" alt="Português"></a>
     <a href="README_hi.md"><img src="https://img.shields.io/badge/Hindi-485665?style=flat" alt="Hindi"></a>
     <a href="README_ar.md"><img src="https://img.shields.io/badge/Arabic-2563a1?style=flat" alt="Arabic"></a>
-  </p>
-  <p dir="ltr">
+    <br><br>
     <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="تنزيل UnfocusMute-windows-x64.zip"><img src="https://img.shields.io/github/downloads/ilsd7/UnfocusMute/UnfocusMute-windows-x64.zip?style=flat&amp;color=238636&amp;label=Downloads&amp;displayAssetName=false" alt="تنزيل أحدث ملف ZIP لنظام Windows x64"></a>
     <a href="https://github.com/ilsd7/UnfocusMute/releases/latest"><img src="https://img.shields.io/github/v/release/ilsd7/UnfocusMute?style=flat&amp;label=Release&amp;color=0078D4" alt="أحدث إصدار"></a>
     <a href="../LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-7851a9?style=flat" alt="ترخيص Apache-2.0"></a>
   </p>
 
   <br>
+  <p>يكتم صوت الألعاب والتطبيقات التي تختارها تلقائيًا عند الانتقال إلى نافذة أخرى، ويعيد الصوت عندما تعود إلى اللعبة أو التطبيق.</p>
+
+  <br>
   <p dir="ltr"><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_ar.png" width="800" alt="نافذة UnfocusMute الرئيسية">
+    <img src="images/screenshot_ar.png" width="700" alt="نافذة UnfocusMute الرئيسية">
   </p>
 </div>
 
@@ -41,7 +33,7 @@
 
 <br>
 
-## ما هو UnfocusMute؟
+### ما هو UnfocusMute؟
 
 UnfocusMute تطبيق خفيف يعمل من علبة النظام في Windows. يكتم صوت الألعاب والتطبيقات التي تختارها تلقائيًا عندما تنتقل إلى الخلفية، ويعيد الصوت عندما تعود إلى المقدمة.
 

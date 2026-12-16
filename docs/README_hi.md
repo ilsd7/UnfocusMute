@@ -1,16 +1,6 @@
-<img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
-
-<ul type="none">
-  <li>
-    <summary><h1>UnfocusMute</h1></summary>
-    चुने हुए गेम और ऐप से दूसरी विंडो में जाते ही उनकी आवाज़ अपने-आप बंद हो जाती है।<br>
-    वापस आने पर आवाज़ फिर चालू हो जाती है।
-  </li>
-</ul>
-
-<br clear="left">
-
 <div align="center">
+  <img src="images/app-icon.png" width="128" height="128" alt="">
+  <h1>UnfocusMute</h1>
   <p>
     <a href="../README.md"><img src="https://img.shields.io/badge/English-485665?style=flat" alt="English"></a>
     <a href="README_ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-485665?style=flat" alt="한국어"></a>
@@ -21,17 +11,19 @@
     <a href="README_pt.md"><img src="https://img.shields.io/badge/Portugu%C3%AAs-485665?style=flat" alt="Português"></a>
     <a href="README_hi.md"><img src="https://img.shields.io/badge/Hindi-2563a1?style=flat" alt="Hindi"></a>
     <a href="README_ar.md"><img src="https://img.shields.io/badge/Arabic-485665?style=flat" alt="Arabic"></a>
-  </p>
-  <p>
+    <br><br>
     <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="UnfocusMute-windows-x64.zip डाउनलोड करें"><img src="https://img.shields.io/github/downloads/ilsd7/UnfocusMute/UnfocusMute-windows-x64.zip?style=flat&amp;color=238636&amp;label=Downloads&amp;displayAssetName=false" alt="Windows x64 के लिए नवीनतम ZIP फ़ाइल डाउनलोड करें"></a>
     <a href="https://github.com/ilsd7/UnfocusMute/releases/latest"><img src="https://img.shields.io/github/v/release/ilsd7/UnfocusMute?style=flat&amp;label=Release&amp;color=0078D4" alt="नवीनतम रिलीज़"></a>
     <a href="../LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-7851a9?style=flat" alt="Apache-2.0 लाइसेंस"></a>
   </p>
 
   <br>
+  <p>चुने हुए गेम और ऐप से दूसरी विंडो में जाते ही उनकी आवाज़ अपने-आप बंद हो जाती है। वापस आने पर आवाज़ फिर चालू हो जाती है।</p>
+
+  <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_hi.png" width="800" alt="UnfocusMute मुख्य विंडो">
+    <img src="images/screenshot_hi.png" width="700" alt="UnfocusMute मुख्य विंडो">
   </p>
 </div>
 
@@ -39,7 +31,7 @@
 
 <br>
 
-## UnfocusMute क्या है?
+### UnfocusMute क्या है?
 
 UnfocusMute एक हल्का Windows ट्रे ऐप है। चुने हुए गेम या ऐप के बैकग्राउंड में जाते ही यह उसकी आवाज़ अपने-आप बंद कर देता है और आपके लौटने पर आवाज़ फिर चालू कर देता है।
 

@@ -1,16 +1,6 @@
-<img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
-
-<ul type="none">
-  <li>
-    <summary><h1>UnfocusMute</h1></summary>
-    切换到其他窗口时，所选游戏或应用会自动静音，<br>
-    切换回来时恢复声音。
-  </li>
-</ul>
-
-<br clear="left">
-
 <div align="center">
+  <img src="images/app-icon.png" width="128" height="128" alt="">
+  <h1>UnfocusMute</h1>
   <p>
     <a href="../README.md"><img src="https://img.shields.io/badge/English-485665?style=flat" alt="English"></a>
     <a href="README_ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-485665?style=flat" alt="한국어"></a>
@@ -21,17 +11,19 @@
     <a href="README_pt.md"><img src="https://img.shields.io/badge/Portugu%C3%AAs-485665?style=flat" alt="Português"></a>
     <a href="README_hi.md"><img src="https://img.shields.io/badge/Hindi-485665?style=flat" alt="Hindi"></a>
     <a href="README_ar.md"><img src="https://img.shields.io/badge/Arabic-485665?style=flat" alt="Arabic"></a>
-  </p>
-  <p>
+    <br><br>
     <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="下载 UnfocusMute-windows-x64.zip"><img src="https://img.shields.io/github/downloads/ilsd7/UnfocusMute/UnfocusMute-windows-x64.zip?style=flat&amp;color=238636&amp;label=Downloads&amp;displayAssetName=false" alt="下载适用于 Windows x64 的最新 ZIP 压缩包"></a>
     <a href="https://github.com/ilsd7/UnfocusMute/releases/latest"><img src="https://img.shields.io/github/v/release/ilsd7/UnfocusMute?style=flat&amp;label=Release&amp;color=0078D4" alt="最新版本"></a>
     <a href="../LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-7851a9?style=flat" alt="Apache-2.0 许可证"></a>
   </p>
 
   <br>
+  <p>切换到其他窗口时，所选游戏或应用会自动静音，切换回来时恢复声音。</p>
+
+  <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_zh-CN.png" width="800" alt="UnfocusMute 主窗口">
+    <img src="images/screenshot_zh-CN.png" width="700" alt="UnfocusMute 主窗口">
   </p>
 </div>
 
@@ -39,7 +31,7 @@
 
 <br>
 
-## UnfocusMute 是什么？
+### UnfocusMute 是什么？
 
 UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应用转入后台时自动静音，并在回到前台时恢复声音。
 

@@ -1,16 +1,6 @@
-<img align="left" src="../assets/app-icon.svg" width="160" height="160" alt="">
-
-<ul type="none">
-  <li>
-    <summary><h1>UnfocusMute</h1></summary>
-    Silencia automáticamente los juegos y las aplicaciones seleccionados cuando cambias de ventana<br>
-    y restablece el sonido cuando vuelves a ellos.
-  </li>
-</ul>
-
-<br clear="left">
-
 <div align="center">
+  <img src="images/app-icon.png" width="128" height="128" alt="">
+  <h1>UnfocusMute</h1>
   <p>
     <a href="../README.md"><img src="https://img.shields.io/badge/English-485665?style=flat" alt="English"></a>
     <a href="README_ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-485665?style=flat" alt="한국어"></a>
@@ -21,17 +11,19 @@
     <a href="README_pt.md"><img src="https://img.shields.io/badge/Portugu%C3%AAs-485665?style=flat" alt="Português"></a>
     <a href="README_hi.md"><img src="https://img.shields.io/badge/Hindi-485665?style=flat" alt="Hindi"></a>
     <a href="README_ar.md"><img src="https://img.shields.io/badge/Arabic-485665?style=flat" alt="Arabic"></a>
-  </p>
-  <p>
+    <br><br>
     <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="Descargar UnfocusMute-windows-x64.zip"><img src="https://img.shields.io/github/downloads/ilsd7/UnfocusMute/UnfocusMute-windows-x64.zip?style=flat&amp;color=238636&amp;label=Downloads&amp;displayAssetName=false" alt="Descargar el ZIP más reciente para Windows x64"></a>
     <a href="https://github.com/ilsd7/UnfocusMute/releases/latest"><img src="https://img.shields.io/github/v/release/ilsd7/UnfocusMute?style=flat&amp;label=Release&amp;color=0078D4" alt="Última versión"></a>
     <a href="../LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-7851a9?style=flat" alt="Licencia Apache-2.0"></a>
   </p>
 
   <br>
+  <p>Silencia automáticamente los juegos y las aplicaciones seleccionados cuando cambias de ventana y restablece el sonido cuando vuelves a ellos.</p>
+
+  <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
   <p>
-    <img src="images/screenshot_es.png" width="800" alt="Ventana principal de UnfocusMute">
+    <img src="images/screenshot_es.png" width="700" alt="Ventana principal de UnfocusMute">
   </p>
 </div>
 
@@ -39,7 +31,7 @@
 
 <br>
 
-## ¿Qué es UnfocusMute?
+### ¿Qué es UnfocusMute?
 
 UnfocusMute es una aplicación ligera para la bandeja del sistema de Windows. Silencia automáticamente los juegos y las aplicaciones que elijas cuando pasan a segundo plano y reactiva el sonido cuando vuelven al primer plano.
 
