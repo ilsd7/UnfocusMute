@@ -54,7 +54,7 @@ translation! {
     startup_error_explanation: "如需报告此问题，请将下方的详细信息复制到问题描述中。",
     close_older_version: "如果旧版的初始设置窗口已打开，请先完成设置。然后从托盘菜单退出旧版，再重新打开此版本。",
     close_older_dialog: "请关闭旧版本中打开的对话框或菜单，然后重新打开此版本。",
-    first_run_startup_tray_notice: "开机或重启电脑后，UnfocusMute 会自动在系统托盘中运行。\n\n要退出应用，请右键点击托盘图标并选择“退出”。",
+    first_run_startup_tray_notice: "今后，UnfocusMute 会随 Windows 自动启动，并在系统托盘中运行。\n\n要退出应用，请右键点击托盘图标并选择“退出”。",
     status_issue: "需要注意",
     issue_ignored_explanation: "这条错误消息会一直隐藏，直到你退出 UnfocusMute。忽略消息不会解决问题，也不会改变应用的运行方式。",
     action_failed: "无法完成请求的操作",

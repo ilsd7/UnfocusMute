@@ -54,7 +54,7 @@ source_translation! {
     startup_error_explanation: "If you report this problem, include a copy of the details below.",
     close_older_version: "If the older version’s setup window is open, finish setup first. Quit the older version from its tray menu, then open this version again.",
     close_older_dialog: "Close any open dialog or menu in the older version, then open this version again.",
-    first_run_startup_tray_notice: "UnfocusMute starts automatically in the system tray when you turn on or restart your PC.\n\nTo exit, right-click the tray icon and choose Quit.",
+    first_run_startup_tray_notice: "UnfocusMute will now launch automatically in the system tray when Windows starts.\n\nTo exit, right-click the tray icon and choose Quit.",
     status_issue: "Needs attention",
     issue_ignored_explanation: "This error message stays hidden until you quit UnfocusMute. Ignoring it does not fix the problem or change how the app works.",
     action_failed: "Could not complete the requested action",

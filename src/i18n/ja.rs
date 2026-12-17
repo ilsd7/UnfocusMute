@@ -54,7 +54,7 @@ translation! {
     startup_error_explanation: "問題を報告する際は、以下の詳細をコピーしてお知らせください。",
     close_older_version: "旧バージョンの初期設定画面が開いている場合は、先に設定を完了してください。トレイメニューから旧バージョンを終了し、このバージョンをもう一度起動してください。",
     close_older_dialog: "旧バージョンで開いているダイアログやメニューを閉じてから、このバージョンをもう一度起動してください。",
-    first_run_startup_tray_notice: "パソコンを起動または再起動すると、UnfocusMute がタスクトレイで自動起動します。\n\n終了するには、タスクトレイのアイコンを右クリックして「終了」を選んでください。",
+    first_run_startup_tray_notice: "次回からは、Windows の起動時に UnfocusMute もタスクトレイで自動的に起動します。\n\n終了するには、タスクトレイのアイコンを右クリックして「終了」を選んでください。",
     status_issue: "要確認",
     issue_ignored_explanation: "このエラーはアプリを終了するまで表示されません。無視しても問題は解決されず、アプリの動作も変わりません。",
     action_failed: "操作を完了できませんでした",

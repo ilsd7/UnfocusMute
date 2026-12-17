@@ -54,7 +54,7 @@ translation! {
     startup_error_explanation: "Se for relatar o problema, inclua uma cópia dos detalhes abaixo.",
     close_older_version: "Se a janela de configuração inicial da versão anterior estiver aberta, conclua a configuração. Feche a versão anterior pelo menu do ícone na bandeja do sistema e abra esta versão novamente.",
     close_older_dialog: "Feche as caixas de diálogo ou os menus abertos na versão anterior e abra esta versão novamente.",
-    first_run_startup_tray_notice: "O UnfocusMute inicia automaticamente na bandeja do sistema quando você liga ou reinicia o computador.\n\nPara sair, clique com o botão direito no ícone da bandeja e selecione “Sair”.",
+    first_run_startup_tray_notice: "A partir de agora, o UnfocusMute será iniciado automaticamente na bandeja do sistema junto com o Windows.\n\nPara sair, clique com o botão direito no ícone da bandeja e selecione “Sair”.",
     status_issue: "Atenção",
     issue_ignored_explanation: "Esta mensagem de erro ficará oculta até você sair do UnfocusMute. Ignorá-la não resolve o problema nem altera o funcionamento do app.",
     action_failed: "Não foi possível concluir a ação solicitada",
