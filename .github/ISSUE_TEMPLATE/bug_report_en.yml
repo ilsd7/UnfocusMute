@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a problem with UnfocusMute.
+description: Report something that isn't working as expected.
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -7,7 +7,7 @@ body:
     id: summary
     attributes:
       label: What happened?
-      description: Include what you expected and any steps that help reproduce the problem.
+      description: Describe what you expected and what happened instead. If possible, include the steps to reproduce the problem.
     validations:
       required: true
 
@@ -21,7 +21,7 @@ body:
     id: app_status
     attributes:
       label: Diagnostic details (optional)
-      description: Select the error message at the top of the main window, choose `Copy` in the dialog, and paste the diagnostic information here.
+      description: If you see an error message at the top of the main window, click it. Select `Copy` in the dialog and paste the details here.
 
   - type: markdown
     attributes:

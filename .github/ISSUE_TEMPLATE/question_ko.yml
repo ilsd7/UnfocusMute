@@ -1,5 +1,5 @@
-name: 사용 질문
-description: UnfocusMute 사용법, 빌드 방법, 배포 파일에 대해 물어보세요.
+name: 질문
+description: 궁금한 점이 있으면 물어보세요.
 title: "[Question]: "
 labels: ["question"]
 body:

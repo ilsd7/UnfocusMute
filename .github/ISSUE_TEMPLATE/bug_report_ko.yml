@@ -1,13 +1,13 @@
 name: 버그 제보
-description: UnfocusMute를 사용하다 발견한 문제를 알려 주세요.
+description: 앱이 예상대로 작동하지 않으면 알려 주세요.
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: textarea
     id: summary
     attributes:
-      label: 문제 설명
-      description: 실제로 일어난 일과 기대한 동작을 알려 주세요. 재현 방법을 알고 있다면 함께 적어 주세요.
+      label: 어떤 문제가 발생했나요?
+      description: 기대한 동작과 실제 동작을 알려 주세요. 가능하면 문제를 재현하는 방법도 적어 주세요.
     validations:
       required: true
 
@@ -21,7 +21,7 @@ body:
     id: app_status
     attributes:
       label: 진단 정보 (선택)
-      description: 메인 창 상단의 오류 메시지를 누른 다음, 열린 창에서 `복사`를 눌러 진단 정보를 여기에 붙여 넣어 주세요.
+      description: 메인 창 상단에 오류 메시지가 있다면 클릭하세요. 열린 창에서 `복사`를 누른 뒤 여기에 붙여 넣어 주세요.
 
   - type: markdown
     attributes:
