@@ -18,7 +18,7 @@
   </p>
 
   <br>
-  <p>Coupe automatiquement le son des jeux et applications de votre choix lorsqu’ils passent en arrière-plan et le rétablit quand vous y revenez.</p>
+  <p>Coupe automatiquement le son des jeux et applications de votre choix quand vous passez à une autre fenêtre et le rétablit à votre retour.</p>
 
   <br>
   <p><sub>Fully local &nbsp;·&nbsp; Privacy-first &nbsp;·&nbsp; No installation required</sub></p>
@@ -35,7 +35,7 @@
 
 UnfocusMute est une application légère qui s’exécute dans la zone de notification de Windows. Elle coupe automatiquement le son des jeux et applications de votre choix lorsqu’ils passent en arrière-plan et le rétablit à leur retour au premier plan.
 
-C’est particulièrement pratique si un jeu ne propose pas de couper le son en arrière-plan et que vous le laissez tourner pendant que vous passez à autre chose avec `Alt`+`Tab`. Vous pouvez aussi l’utiliser avec n’importe quelle autre application, y compris votre navigateur.
+C’est particulièrement pratique quand vous changez de fenêtre avec `Alt`+`Tab` et que le jeu ne propose pas de couper le son en arrière-plan. Cela fonctionne aussi avec d’autres applications, comme votre navigateur.
 
 UnfocusMute est une application Windows native écrite en Rust. Son exécutable pèse environ 500 ko et se lance sans installation. Aucun environnement d’exécution supplémentaire n’est nécessaire.
 
@@ -57,7 +57,7 @@ Lancez ensuite le fichier `.exe` qui s’y trouve (par exemple `UnfocusMute-v2.0
 ## Utilisation
 
 1. Lancez UnfocusMute.
-2. Ouvrez le jeu ou l’application à ajouter. Son nom apparaîtra dans la liste `Audio détecté` dès les premiers sons.
+2. Ouvrez le jeu ou l’application à ajouter, puis lancez la lecture d’un son. Le nom du fichier exécutable s’affiche alors dans la liste `Audio détecté`.
 3. Revenez dans UnfocusMute, sélectionnez l’application dans la liste ou saisissez son nom de fichier, puis cliquez sur `Ajouter`.
 
 Et voilà !
@@ -73,8 +73,8 @@ Et voilà !
 
 ### Astuces
 
-- Si la fin du nom de fichier apparaît en grisé dans le champ de recherche, appuyez sur `Tab` ou `Entrée` pour compléter le nom automatiquement.
-- Dans la liste des applications ajoutées, un clic droit permet de suspendre ou de reprendre la surveillance uniquement pour les applications sélectionnées.
+- Si le champ de recherche vous propose un nom de fichier, appuyez sur `Tab` ou `Entrée` pour le compléter automatiquement.
+- Dans la liste des applications ajoutées, utilisez le menu contextuel (clic droit) pour suspendre ou reprendre la surveillance des seules applications sélectionnées.
 - Vous pouvez utiliser UnfocusMute sans souris avec `Tab`, les touches fléchées (`←` `↑` `↓` `→`) et `Entrée`.
 - Faites glisser les applications pour les réorganiser dans la liste. Au clavier, `Ctrl+↑` et `Ctrl+↓` permettent de déplacer l’application sélectionnée d’un rang vers le haut ou vers le bas.
 - Cliquez sur les applications en maintenant la touche `Ctrl` enfoncée pour les sélectionner une à une. Pour sélectionner plusieurs applications consécutives, cliquez sur la première, puis sur la dernière en maintenant la touche `Maj` enfoncée.
@@ -97,11 +97,18 @@ Si vous soupçonnez une faille de sécurité, ne publiez pas les détails dans u
 
 ## Bon à savoir
 
-**Compatibilité anti-triche :** UnfocusMute interroge Windows pour identifier la fenêtre au premier plan et contrôle le son via Core Audio. Comme il fonctionne en dehors du jeu, nous nous attendons à ce qu’il soit compatible avec la plupart des systèmes anti-triche, sans pouvoir le garantir pour tous les jeux.
+**Compatibilité anti-triche :** UnfocusMute interroge Windows pour identifier la fenêtre au premier plan et contrôle le son via Core Audio. Comme il fonctionne en dehors du processus du jeu, il devrait être compatible avec la plupart des systèmes anti-triche. La compatibilité avec tous les jeux ne peut toutefois pas être garantie.
 
-**Ajout par PID :** Par défaut, l’ajout d’une application concerne tous les processus portant le même nom de fichier. Pour couper le son d’un seul d’entre eux, cochez `PID` et sélectionnez-le dans la liste. Si le PID change au redémarrage de l’application, vous devrez ajouter le nouveau PID.
+<details>
+<summary><strong>Ajout par PID</strong></summary>
 
-Sous Windows, la session audio et la fenêtre au premier plan peuvent avoir des PID différents. Le PID seul ne permet donc pas toujours d’identifier la fenêtre à laquelle le son est associé. Si vous passez à la fenêtre d’un autre processus portant le même nom de fichier, UnfocusMute considère que vous êtes de retour dans l’application que vous avez ajoutée et rétablit le son. Vous ne pouvez pas garder une instance en sourdine pendant que vous utilisez une autre fenêtre du même exécutable. Lorsque vous travaillez dans une autre application, vous pouvez ne couper le son que du processus ajouté par PID et continuer à entendre les autres.
+Par défaut, l’ajout d’une application concerne tous les processus portant le même nom de fichier. Pour couper le son d’un seul d’entre eux, cochez `PID` et sélectionnez-le dans la liste. Si le PID change au redémarrage de l’application, vous devrez ajouter le nouveau PID.
+
+Sous Windows, la session audio et la fenêtre au premier plan peuvent avoir des PID différents. Le PID seul ne permet donc pas toujours de savoir de quelle fenêtre provient le son. Si vous passez à la fenêtre d’un autre processus portant le même nom de fichier, UnfocusMute considère que vous êtes de retour dans l’application que vous avez ajoutée et rétablit le son.
+
+Vous ne pouvez donc pas laisser un seul processus en sourdine pendant que vous utilisez une autre fenêtre ouverte à partir du même exécutable. En revanche, si vous passez à une autre application, vous pouvez couper le son uniquement pour le processus que vous avez ajouté par PID et continuer à entendre les autres.
+
+</details>
 
 <br>
 
@@ -124,14 +131,15 @@ La détection des sessions audio et le contrôle du son utilisent uniquement les
 
 UnfocusMute stocke uniquement les réglages nécessaires à son fonctionnement dans `%APPDATA%\UnfocusMute\config.json`.
 
-- Noms des processus ajoutés et ordre d’affichage dans la liste
+- Noms de fichier des processus ajoutés et ordre d’affichage dans la liste
 - PID ajoutés directement
-- Les applications qu’UnfocusMute a mises en sourdine parmi celles que vous avez ajoutées
+- État de la surveillance pour chaque application ajoutée
+- Applications ajoutées dont UnfocusMute a coupé le son
 - Notes saisies
-- Langue et paramètres choisis
+- Langue, thème, options de démarrage et autres paramètres de l’application
 - Position et taille de la fenêtre
 
-Si vous activez le démarrage automatique à l’ouverture de session Windows, le chemin de l’exécutable actuel est aussi enregistré dans la valeur `UnfocusMute` sous `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
+Si vous activez `Lancer à l’ouverture de session Windows`, le chemin de l’exécutable est enregistré dans la valeur `UnfocusMute` de la clé `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Si vous activez aussi `Démarrer dans la zone de notification`, la commande de démarrage inclut l’argument `--minimized`.
 
 UnfocusMute enregistre uniquement les informations ci-dessus. Elles restent sur votre appareil.
 
@@ -152,54 +160,150 @@ Si vous avez déjà supprimé l’exécutable et ne pouvez plus désactiver le d
 
 ## Transparence et vérification des fichiers publiés
 
-UnfocusMute est conçu pour être utilisé en toute sécurité dans les environnements courants. La plupart des utilisateurs n’ont donc pas besoin de suivre les étapes de vérification ci-dessous.
+Je tiens à la transparence et au respect de la vie privée. C’est pourquoi je publie la marche à suivre pour que chacun puisse vérifier l’origine et l’intégrité des fichiers que je distribue.
 
-Cependant, si vous préférez ne pas vous fier uniquement au développeur ou si vous accordez une importance particulière à la sécurité de la chaîne d’approvisionnement logicielle, vous pouvez suivre cette procédure publique pour vérifier l’origine et l’intégrité des fichiers téléchargés.
+Cette vérification est facultative, mais comprendre son intérêt vous sera aussi utile lorsque vous téléchargerez d’autres logiciels open source.
 
-### Pourquoi une vérification distincte est nécessaire
+### Pourquoi vérifier les fichiers publiés ?
 
-Même après avoir examiné le code source du dépôt et l’avoir jugé sûr, vous ne pouvez pas conclure que les fichiers d’une version publiée sur GitHub ont effectivement été produits à partir de ce code. Si le compte du développeur est compromis ou si les droits de publication sont détournés, des fichiers sans rapport avec le code source publié pourraient être distribués.
+La sécurité du code source public ne garantit pas celle des fichiers joints à une version publiée sur GitHub. Un attaquant pourrait prendre le contrôle du compte d’un développeur et publier un logiciel malveillant. Un développeur malintentionné pourrait aussi intégrer du code malveillant aux fichiers distribués sans le faire apparaître dans le code source public.
 
-La comparaison des hachages SHA-256 permet de confirmer qu’un fichier téléchargé correspond à la somme de contrôle publiée, mais elle ne prouve pas à partir de quel code source ni dans quel environnement de compilation il a été produit.
+La comparaison des empreintes SHA-256 permet de vérifier que le fichier téléchargé est identique au fichier publié. La mention [Immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) vous assure aussi que personne ne l’a remplacé depuis sa publication. Ces deux éléments ne suffisent toutefois pas à établir que le fichier d’origine a bien été produit à partir du code source public.
 
-Afin de traiter ces risques de chaîne d’approvisionnement de façon transparente, UnfocusMute publie une méthode permettant de vérifier directement qu’un fichier joint à une version publiée sur GitHub est un artefact officiel généré par GitHub Actions à partir du commit référencé par le tag de cette version.
+Pour vous permettre de retracer l’origine des fichiers, UnfocusMute fournit une **attestation de provenance**. Vous pouvez comparer l’empreinte du fichier téléchargé à celle qui figure dans l’attestation signée. Celle-ci indique aussi quel workflow GitHub Actions a été exécuté et à quel commit correspond cette exécution.
+
+Même si `github-actions` apparaît comme auteur de la version et que l’attestation est valide, vérifiez dans le workflow quel code est réellement compilé et quels fichiers sont publiés. Un workflow peut en effet télécharger un fichier compilé ailleurs, signer une attestation pour ce fichier et le publier tel quel.
+
+Dans le cas d’UnfocusMute, le [workflow de compilation](../.github/workflows/ci.yml) exécute sous Windows le [script de compilation et de création de l’archive](../scripts/package-windows.ps1) pour produire le fichier ZIP à partir du code source public. Le [workflow de publication](../.github/workflows/release.yml) génère et signe ensuite l’attestation de provenance de cette archive.
 
 <details>
-<summary><strong>Afficher la procédure de vérification</strong></summary>
+<summary><strong>Vérifier la provenance de la compilation avec GitHub CLI</strong></summary>
 
-### Vérifier l’origine de la compilation
+Le script PowerShell ci-dessous demande à GitHub vers quel commit pointe actuellement le tag de la version, puis vérifie l’attestation de provenance SLSA de l’archive ZIP.
 
-Utilisez `UnfocusMute-windows-x64.zip` tel que vous l’avez téléchargé depuis la page de la version. [Installez GitHub CLI](https://cli.github.com/), puis ouvrez PowerShell dans le dossier où vous avez enregistré le fichier. Si GitHub CLI vous demande de vous connecter, exécutez `gh auth login`.
+[Installez GitHub CLI](https://cli.github.com/), puis ouvrez PowerShell dans le dossier où vous avez enregistré le fichier. Si GitHub CLI vous demande de vous connecter, exécutez `gh auth login`.
 
-Remplacez `vX.Y.Z` par le tag indiqué sur la page de la version, puis exécutez les commandes ci-dessous. GitHub CLI récupère sur GitHub le relevé de compilation signé de l’archive (attestation de provenance SLSA).
+Exécutez le script en entier. Lorsque PowerShell vous le demande, saisissez le tag indiqué sur la page de la version.
 
 ```powershell
-$version = "vX.Y.Z"
-$sourceRef = "refs/tags/$version"
-$workflow = "ilsd7/UnfocusMute/.github/workflows/release.yml"
+try {
+    & {
+        $ErrorActionPreference = "Stop"
 
-gh attestation verify .\UnfocusMute-windows-x64.zip `
-  -R ilsd7/UnfocusMute `
-  --source-ref $sourceRef `
-  --signer-workflow $workflow `
-  --deny-self-hosted-runners
+        $files = @(Get-ChildItem -Path '*UnfocusMute*.zip' -File -Force | Sort-Object Name)
+        if ($files.Count -eq 0) {
+            throw "Aucun fichier ZIP de ce dossier ne contient UnfocusMute dans son nom."
+        }
+
+        $number = 1
+        if ($files.Count -gt 1) {
+            for ($i = 0; $i -lt $files.Count; $i++) {
+                Write-Host "$($i + 1). $($files[$i].Name)"
+            }
+            $choice = Read-Host "Saisissez le numéro de l’archive ZIP à vérifier"
+            if (-not [int]::TryParse($choice, [ref]$number) -or
+                $number -lt 1 -or $number -gt $files.Count) {
+                throw "Choisissez un numéro dans la liste."
+            }
+        }
+        $zip = $files[$number - 1]
+
+        $version = (Read-Host "Saisissez le tag de la version (par exemple, v2.0.0)").Trim()
+        Write-Host
+        if (-not $version) { throw "Le tag de la version est obligatoire." }
+
+        # Le v initial est facultatif.
+        if ($version -match '^[0-9]') { $version = "v$version" }
+
+        $repo = "ilsd7/UnfocusMute"
+        $tagRef = "refs/tags/$version"
+        $workflow = "$repo/.github/workflows/release.yml"
+
+        $commitSha = gh api "repos/$repo/commits/$tagRef" --jq '.sha'  # SHA du commit uniquement
+        if ($LASTEXITCODE -ne 0 -or
+            $commitSha -isnot [string] -or
+            $commitSha -notmatch '^[0-9a-f]{40}$') {
+            throw "Impossible de récupérer le SHA du commit associé au tag."
+        }
+
+        $verifyArgs = @(
+            '-R', $repo                           # Limite la vérification à ce dépôt
+            '--source-ref', $tagRef               # Vérifie le tag de la version
+            '--source-digest', $commitSha         # Compare le SHA à celui obtenu sur GitHub
+            '--signer-workflow', $workflow        # Exige la signature de ce workflow
+            '--deny-self-hosted-runners'          # Exclut les attestations des exécuteurs auto-hébergés
+        )
+
+        # gh utilise aussi stderr pour afficher la progression. On vérifie donc le code de sortie.
+        $details = & {
+            $ErrorActionPreference = "Continue"
+            gh attestation verify $zip.FullName @verifyArgs 2>&1
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Impossible de vérifier la provenance de l’archive ZIP. $details"
+        }
+
+        "Provenance de l’archive vérifiée : $($zip.Name) ($version)"
+        "SHA du commit vérifié : $commitSha"
+        "https://github.com/$repo/commit/$commitSha"
+    }
+} catch { Write-Error -Message $_.Exception.Message }
 ```
 
-GitHub CLI compare l’empreinte SHA-256 de l’archive à la valeur enregistrée et vérifie que le workflow de publication du tag choisi a signé l’attestation sur un exécuteur hébergé par GitHub. Une vérification réussie confirme que vous avez téléchargé le paquet officiel produit par GitHub Actions à partir du code source public de cette version. Si vous faites confiance à ce code et au processus de compilation, vous pouvez utiliser le paquet en toute tranquillité.
+Si la vérification réussit, le script affiche le SHA du commit et un lien vers les modifications sur GitHub. Sur la page du commit, sélectionnez `Browse files` pour consulter l’intégralité du code source, les deux workflows et le script de compilation tels qu’ils étaient à ce moment-là.
 
-### Comparer la somme de contrôle (facultatif)
+Si vous faites confiance à ce code et au processus de compilation, vous pouvez utiliser le programme en toute tranquillité.
 
-Téléchargez aussi `UnfocusMute-windows-x64.zip.sha256` depuis la même page et placez-le dans le même dossier que l’archive. Les commandes suivantes comparent l’empreinte SHA-256 de l’archive à la valeur indiquée dans le fichier de contrôle.
+</details>
+
+<details>
+<summary><strong>Comparer les sommes de contrôle sans GitHub CLI</strong></summary>
+
+La vérification de la provenance inclut déjà le contrôle de l’empreinte de l’archive ZIP. Si elle a réussi, vous pouvez ignorer cette comparaison.
+
+Pour vérifier uniquement l’intégrité du fichier sans utiliser GitHub CLI, téléchargez l’archive ZIP et `UnfocusMute-windows-x64.zip.sha256` depuis la page de la même version. Enregistrez les deux fichiers dans un même dossier, ouvrez PowerShell dans ce dossier et exécutez le script ci-dessous en entier.
 
 ```powershell
-$expectedHash = ((Get-Content .\UnfocusMute-windows-x64.zip.sha256 -TotalCount 1) -split '\s+')[0]
-$actualHash = (Get-FileHash .\UnfocusMute-windows-x64.zip -Algorithm SHA256).Hash
+try {
+    & {
+        $ErrorActionPreference = "Stop"
 
-if ($actualHash -ne $expectedHash) {
-  throw "La vérification SHA-256 a échoué."
-}
+        function Select-ReleaseFile($extension) {
+            $files = @(Get-ChildItem -Path "*UnfocusMute*.$extension" -File -Force | Sort-Object Name)
+            if ($files.Count -eq 0) {
+                throw "Aucun fichier .$extension de ce dossier ne contient UnfocusMute dans son nom."
+            }
+            if ($files.Count -eq 1) { return $files[0] }
 
-"SHA-256 vérifié : $actualHash"
+            for ($i = 0; $i -lt $files.Count; $i++) {
+                Write-Host "$($i + 1). $($files[$i].Name)"
+            }
+            $choice = Read-Host "Saisissez le numéro du fichier .$extension à utiliser"
+            $number = 0
+            if (-not [int]::TryParse($choice, [ref]$number) -or
+                $number -lt 1 -or $number -gt $files.Count) {
+                throw "Choisissez un numéro dans la liste."
+            }
+            return $files[$number - 1]
+        }
+
+        $zip = Select-ReleaseFile "zip"
+        $checksumFile = Select-ReleaseFile "sha256"
+
+        $checksum = Get-Content -LiteralPath $checksumFile.FullName -Raw
+        $actualHash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
+
+        # Deux espaces séparent l’empreinte du nom d’origine de l’archive ZIP.
+        $expected = "$actualHash  UnfocusMute-windows-x64.zip"
+        if (-not $actualHash -or -not $checksum -or
+            -not $checksum.TrimEnd().Equals($expected, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "La vérification SHA-256 a échoué."
+        }
+
+        "SHA-256 vérifié : $($zip.Name)"
+        $actualHash
+    }
+} catch { Write-Error -Message $_.Exception.Message }
 ```
 
 </details>

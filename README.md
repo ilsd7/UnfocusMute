@@ -35,9 +35,9 @@
 
 UnfocusMute is a lightweight Windows tray app that automatically mutes selected games and apps when they go into the background, then unmutes them when they return to the foreground.
 
-When you use `Alt`+`Tab` to leave a game that has no background mute option, UnfocusMute keeps it quiet until you switch back. You can also use it with any other app, including your browser.
+It’s especially handy when you `Alt`+`Tab` out of a game that has no background mute option. You can use it with browsers and other apps, too.
 
-UnfocusMute is a native Windows app written in Rust. The executable is about 500 KB. You can run it directly without installing the app or a separate runtime.
+UnfocusMute is a native Windows app written in Rust. The executable is about 500 KB and runs without installation or a separate runtime.
 
 <br>
 
@@ -97,11 +97,18 @@ If you suspect a security vulnerability, do not post details in a public issue. 
 
 ## Good to know
 
-**Anti-cheat compatibility:** UnfocusMute checks the foreground window through Windows and controls audio through Core Audio. Because it operates outside the game, we expect it to work with most anti-cheat systems, but we can’t guarantee compatibility with every game.
+**Anti-cheat compatibility:** UnfocusMute uses the Windows API to identify the foreground window and Core Audio to mute and unmute apps. It runs outside the game process, so it should work with most anti-cheat systems, but there’s no guarantee it will work with every game.
 
-**PID registration:** When you register an app, all processes with the same file name are included by default. To mute just one of them, turn on `PID` and select that process from the list. If the PID changes when you restart the app, you’ll need to register the new PID.
+<details>
+<summary><strong>PID registration</strong></summary>
 
-On Windows, an audio session and the foreground window can have different PIDs, so the PID alone doesn’t always tell you which window the sound comes from. If you switch to a window belonging to another process with the same file name, UnfocusMute treats that as returning to the registered app and restores its sound. This means you can’t keep one instance muted while using another window from that executable. While working in a different app, you can still mute just the registered PID and hear the other instances.
+When you register an app, all processes with the same file name are included by default. To mute just one of them, turn on `PID` and select that process from the list. If the PID changes when you restart the app, you’ll need to register the new PID.
+
+On Windows, an audio session and the foreground window can have different PIDs, so the PID alone doesn’t always tell you which window the sound comes from. If you switch to a window belonging to another process with the same file name, UnfocusMute assumes you’ve returned to the registered app and restores its sound.
+
+This means you can’t keep a single process muted while using another window opened from the same executable. If you switch to a different app, you can mute just the process you registered by PID and still hear the others.
+
+</details>
 
 <br>
 
@@ -115,7 +122,7 @@ You can also edit `config.json` directly. When UnfocusMute automatically recover
 
 ## Security and Privacy
 
-UnfocusMute runs entirely locally. It works normally without an internet connection and does not require administrator rights. It also does not make automatic network requests, send telemetry, send crash reports, perform remote logging, or collect data.
+UnfocusMute runs entirely on your PC. It works normally without an internet connection and doesn’t require administrator rights. It doesn’t make automatic network requests, send telemetry or crash reports, log anything remotely, or collect data.
 
 Audio session detection and mute control use only Windows Core Audio APIs. UnfocusMute does not inject code into target apps, read their memory, or intercept input sent to them.
 
@@ -124,14 +131,15 @@ Audio session detection and mute control use only Windows Core Audio APIs. Unfoc
 
 UnfocusMute stores only the settings it needs to operate in `%APPDATA%\UnfocusMute\config.json`.
 
-- Registered process names and their display order in the list
+- File names of registered processes and their order in the list
 - PIDs you registered directly
+- Whether monitoring is enabled for each registered app
 - Whether UnfocusMute muted each registered app
 - Notes you write
-- Selected language and settings
+- Language, theme, startup preferences, and other app settings
 - Window position and size
 
-If you enable auto-start at Windows sign-in, the current executable path is also stored in the `UnfocusMute` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
+If you enable `Auto-start at Windows sign-in`, the `UnfocusMute` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` stores the path to the executable. If you also enable `Start in the system tray`, the startup command includes `--minimized`.
 
 UnfocusMute stores only the information listed above and never sends it off your device.
 
@@ -141,7 +149,7 @@ UnfocusMute stores only the information listed above and never sends it off your
 <summary><strong>Remove UnfocusMute Completely</strong></summary>
 
 1. If you enabled `Auto-start at Windows sign-in`, turn it off in `Settings` first.
-2. Right-click the tray icon and choose `Quit` to close UnfocusMute.
+2. Right-click the tray icon and choose `Quit`.
 3. Delete the `UnfocusMute-windows-x64` folder and `%APPDATA%\UnfocusMute`.
 
 If you deleted the executable before disabling auto-start, delete the `UnfocusMute` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
@@ -152,54 +160,150 @@ If you deleted the executable before disabling auto-start, delete the `UnfocusMu
 
 ## Transparency and Release File Verification
 
-UnfocusMute is designed to be safe to use in typical environments, so most users do not need to perform the verification steps below.
+I value transparency and privacy, so I’ve put together these instructions to help anyone verify the origin and integrity of the files I release.
 
-However, if you’d rather not rely on the developer’s word alone, or if software supply chain security is important to you, you can use the steps below to verify the origin and integrity of the files you download.
+Verification is optional, but understanding why it matters can help you decide what to check when you download other open-source software.
 
-### Why Separate Verification Matters
+### Why verify release files?
 
-Even if you review the repository's source code and determine that it is safe, you cannot assume that files published in a GitHub release were actually built from that source. If a developer account is compromised or release permissions are abused, files unrelated to the published source code could be distributed.
+You can’t assume the files attached to a GitHub release are safe just because the public source code is. An attacker could take over a developer’s account and upload a malicious file. A developer could also deliberately add malicious code to the release files while leaving it out of the public source.
 
-Comparing SHA-256 hashes can confirm that a downloaded file matches the published checksum, but it does not prove which source code and build environment produced the file.
+You can compare SHA-256 hashes to check whether the file you downloaded matches the published file. The [Immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) label tells you the file hasn’t been replaced since publication. Neither tells you whether the original file was built from the public source code.
 
-To address these supply chain risks transparently, UnfocusMute publishes a method for verifying that a file in a GitHub release is an official build artifact generated by GitHub Actions from the commit referenced by that release tag.
+UnfocusMute provides a **build provenance attestation** so you can trace how the release files were produced. This signed record includes the file’s hash and identifies the GitHub Actions workflow and the commit associated with its run.
+
+Even if `github-actions` is listed as the release author and the attestation is valid, you should still review the workflow to see what code it actually builds and which files it publishes. That’s because a workflow can download a file built elsewhere, generate a signed attestation for it, and publish the file unchanged.
+
+For UnfocusMute, the [build workflow](.github/workflows/ci.yml) runs the [build and packaging script](scripts/package-windows.ps1) on Windows to create the ZIP archive from the public source code. The [release workflow](.github/workflows/release.yml) then signs a build provenance attestation for that archive.
 
 <details>
-<summary><strong>Show the release file verification steps</strong></summary>
+<summary><strong>Verify build provenance with GitHub CLI</strong></summary>
 
-### Verify the build’s origin
+The PowerShell script below checks which commit the release tag currently points to on GitHub, then verifies the SLSA build provenance attestation for the ZIP archive.
 
-Use `UnfocusMute-windows-x64.zip` as downloaded from the release page. [Install GitHub CLI](https://cli.github.com/) and open PowerShell in the folder where you saved the file. If prompted to sign in, run `gh auth login`.
+[Install GitHub CLI](https://cli.github.com/) and open PowerShell in the folder where you saved the ZIP archive. If you need to sign in, run `gh auth login`.
 
-Replace `vX.Y.Z` with the tag shown on the release page, then run the commands below. GitHub CLI retrieves the signed build record for the archive (SLSA provenance attestation) from GitHub.
+Run the entire script. When prompted, enter the tag shown on the release page.
 
 ```powershell
-$version = "vX.Y.Z"
-$sourceRef = "refs/tags/$version"
-$workflow = "ilsd7/UnfocusMute/.github/workflows/release.yml"
+try {
+    & {
+        $ErrorActionPreference = "Stop"
 
-gh attestation verify .\UnfocusMute-windows-x64.zip `
-  -R ilsd7/UnfocusMute `
-  --source-ref $sourceRef `
-  --signer-workflow $workflow `
-  --deny-self-hosted-runners
+        $files = @(Get-ChildItem -Path '*UnfocusMute*.zip' -File -Force | Sort-Object Name)
+        if ($files.Count -eq 0) {
+            throw "No ZIP file with UnfocusMute in its name was found in this folder."
+        }
+
+        $number = 1
+        if ($files.Count -gt 1) {
+            for ($i = 0; $i -lt $files.Count; $i++) {
+                Write-Host "$($i + 1). $($files[$i].Name)"
+            }
+            $choice = Read-Host "Enter the number of the ZIP file to verify"
+            if (-not [int]::TryParse($choice, [ref]$number) -or
+                $number -lt 1 -or $number -gt $files.Count) {
+                throw "Choose a number from the list."
+            }
+        }
+        $zip = $files[$number - 1]
+
+        $version = (Read-Host "Enter the release tag (e.g. v2.0.0)").Trim()
+        Write-Host
+        if (-not $version) { throw "A release tag is required." }
+
+        # The leading v is optional.
+        if ($version -match '^[0-9]') { $version = "v$version" }
+
+        $repo = "ilsd7/UnfocusMute"
+        $tagRef = "refs/tags/$version"
+        $workflow = "$repo/.github/workflows/release.yml"
+
+        $commitSha = gh api "repos/$repo/commits/$tagRef" --jq '.sha'  # Commit SHA only
+        if ($LASTEXITCODE -ne 0 -or
+            $commitSha -isnot [string] -or
+            $commitSha -notmatch '^[0-9a-f]{40}$') {
+            throw "Could not resolve the release tag to a commit SHA."
+        }
+
+        $verifyArgs = @(
+            '-R', $repo                           # Limit verification to this repository
+            '--source-ref', $tagRef               # Match the release tag
+            '--source-digest', $commitSha         # Match the commit SHA from GitHub
+            '--signer-workflow', $workflow        # Require this workflow to sign the attestation
+            '--deny-self-hosted-runners'          # Reject attestations from self-hosted runners
+        )
+
+        # gh sends progress to stderr, so check the exit code for success.
+        $details = & {
+            $ErrorActionPreference = "Continue"
+            gh attestation verify $zip.FullName @verifyArgs 2>&1
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not verify the build provenance. $details"
+        }
+
+        "Build provenance verified: $($zip.Name) ($version)"
+        "Verified commit SHA: $commitSha"
+        "https://github.com/$repo/commit/$commitSha"
+    }
+} catch { Write-Error -Message $_.Exception.Message }
 ```
 
-GitHub CLI compares the archive’s SHA-256 hash with the recorded value and verifies that the release workflow for the selected tag signed the attestation on a GitHub-hosted runner. Successful verification confirms that you have the official package that GitHub Actions built from the public source for that version. If you trust that source and its build process, you can use the package with confidence.
+On success, the script prints the verified commit SHA and a link to the changes on GitHub. Select `Browse files` on the commit page to review the full source code, both workflows, and the build script as they were at that commit.
 
-### Compare the checksum (optional)
+If you trust that source and its build process, you can use the package with confidence.
 
-Download `UnfocusMute-windows-x64.zip.sha256` from the same release page and save it alongside the ZIP file. The commands below compare the archive’s SHA-256 hash with the value in the checksum file.
+</details>
+
+<details>
+<summary><strong>Compare checksums without GitHub CLI</strong></summary>
+
+Verifying the build provenance also checks the ZIP archive’s hash. If verification succeeded, you can skip this comparison.
+
+To check file integrity without GitHub CLI, download the ZIP archive and `UnfocusMute-windows-x64.zip.sha256` from the same release. Save both files in one folder, open PowerShell there, and run the entire script below.
 
 ```powershell
-$expectedHash = ((Get-Content .\UnfocusMute-windows-x64.zip.sha256 -TotalCount 1) -split '\s+')[0]
-$actualHash = (Get-FileHash .\UnfocusMute-windows-x64.zip -Algorithm SHA256).Hash
+try {
+    & {
+        $ErrorActionPreference = "Stop"
 
-if ($actualHash -ne $expectedHash) {
-  throw "SHA-256 verification failed."
-}
+        function Select-ReleaseFile($extension) {
+            $files = @(Get-ChildItem -Path "*UnfocusMute*.$extension" -File -Force | Sort-Object Name)
+            if ($files.Count -eq 0) {
+                throw "No .$extension file with UnfocusMute in its name was found in this folder."
+            }
+            if ($files.Count -eq 1) { return $files[0] }
 
-"SHA-256 verified: $actualHash"
+            for ($i = 0; $i -lt $files.Count; $i++) {
+                Write-Host "$($i + 1). $($files[$i].Name)"
+            }
+            $choice = Read-Host "Enter the number of the .$extension file to use"
+            $number = 0
+            if (-not [int]::TryParse($choice, [ref]$number) -or
+                $number -lt 1 -or $number -gt $files.Count) {
+                throw "Choose a number from the list."
+            }
+            return $files[$number - 1]
+        }
+
+        $zip = Select-ReleaseFile "zip"
+        $checksumFile = Select-ReleaseFile "sha256"
+
+        $checksum = Get-Content -LiteralPath $checksumFile.FullName -Raw
+        $actualHash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
+
+        # Two spaces separate the hash from the original ZIP file name.
+        $expected = "$actualHash  UnfocusMute-windows-x64.zip"
+        if (-not $actualHash -or -not $checksum -or
+            -not $checksum.TrimEnd().Equals($expected, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "SHA-256 verification failed."
+        }
+
+        "SHA-256 verified: $($zip.Name)"
+        $actualHash
+    }
+} catch { Write-Error -Message $_.Exception.Message }
 ```
 
 </details>
