@@ -1,15 +1,25 @@
 use super::{AppIcon, AppInfo, Source, win32};
 use crate::config::normalize_target_note;
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, GetDriveTypeW, GetFileAttributesW,
     GetFileVersionInfoSizeW, GetFileVersionInfoW, INVALID_FILE_ATTRIBUTES, VerQueryValueW,
 };
-use windows::Win32::UI::{
-    Shell::SHDefExtractIconW,
-    WindowsAndMessaging::{CopyIcon, HICON},
+use windows::Win32::System::LibraryLoader::{
+    EnumResourceNamesExW, FindResourceW, LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+    LoadLibraryExW, LoadResource, LockResource, RESOURCE_ENUM_LN, RESOURCE_ENUM_VALIDATE,
+    SizeofResource,
 };
-use windows::core::{Owned, PCWSTR, w};
+use windows::Win32::UI::{
+    Controls::{
+        ILC_COLOR32, ILC_MASK, ILD_TRANSPARENT, ImageList_Create, ImageList_GetIcon,
+        ImageList_ReplaceIcon,
+    },
+    Shell::SHDefExtractIconW,
+    WindowsAndMessaging::{CopyIcon, HICON, RT_GROUP_ICON},
+};
+use windows::core::{BOOL, Owned, PCWSTR, w};
 
 pub(super) fn read(mut source: Source, old: Option<&AppInfo>) -> Option<AppInfo> {
     if !local_file(&mut source.path) {
@@ -34,10 +44,96 @@ pub(super) fn read(mut source: Source, old: Option<&AppInfo>) -> Option<AppInfo>
 }
 
 fn extract_icon(path: PCWSTR, size: i32) -> Option<AppIcon> {
+    // 작은 크기 전용 도안을 우선하고, 축소할 때만 이미지 목록으로 가는 획을 보존
+    if size < 256
+        && let Some(source_size) = larger_icon_size(path, size)
+        && let Some(source) = shell_icon(path, source_size)
+        && let Some(icon) = scale_down(*source, size)
+    {
+        return Some(AppIcon(icon));
+    }
+    shell_icon(path, size).map(AppIcon)
+}
+
+fn scale_down(source: HICON, size: i32) -> Option<Owned<HICON>> {
+    let list = unsafe { Owned::new(ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, 1, 1)) };
+    if list.is_invalid() || unsafe { ImageList_ReplaceIcon(*list, -1, source) } != 0 {
+        return None;
+    }
+    let icon = unsafe { Owned::new(ImageList_GetIcon(*list, 0, ILD_TRANSPARENT)) };
+    (!icon.is_invalid()).then_some(icon)
+}
+
+const GROUP_HEADER_SIZE: usize = 6;
+const GROUP_ENTRY_SIZE: usize = 14;
+
+fn larger_icon_size(path: PCWSTR, requested: i32) -> Option<i32> {
+    // SHDefExtractIconW의 인덱스 0과 같은 첫 번째 아이콘 그룹만 읽음
+    unsafe extern "system" fn first(module: HMODULE, _: PCWSTR, name: PCWSTR, data: isize) -> BOOL {
+        let size = unsafe { &mut *(data as *mut i32) };
+        *size = unsafe { group_icon_size(module, name, *size) }.unwrap_or(*size);
+        BOOL(0)
+    }
+
+    let flags = LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE;
+    let module = unsafe { Owned::new(LoadLibraryExW(path, None, flags).ok()?) };
+    let mut size = requested;
+    unsafe {
+        let _ = EnumResourceNamesExW(
+            Some(*module),
+            RT_GROUP_ICON,
+            Some(first),
+            (&raw mut size) as isize,
+            RESOURCE_ENUM_LN | RESOURCE_ENUM_VALIDATE,
+            0,
+        );
+    }
+    (size > requested).then_some(size)
+}
+
+// 모듈과 리소스 이름이 유효한 열거 콜백 안에서만 호출
+unsafe fn group_icon_size(module: HMODULE, name: PCWSTR, requested: i32) -> Option<i32> {
+    const MAX_SIZE: usize = GROUP_HEADER_SIZE + GROUP_ENTRY_SIZE * u16::MAX as usize;
+    let group = unsafe { FindResourceW(Some(module), name, RT_GROUP_ICON) };
+    if group.is_invalid() {
+        return None;
+    }
+    let len = unsafe { SizeofResource(Some(module), group) } as usize;
+    if !(GROUP_HEADER_SIZE..=MAX_SIZE).contains(&len) {
+        return None;
+    }
+    let handle = unsafe { LoadResource(Some(module), group) }.ok()?;
+    let ptr = unsafe { LockResource(handle) }.cast::<u8>();
+    if ptr.is_null() {
+        return None;
+    }
+    preferred_size(unsafe { std::slice::from_raw_parts(ptr, len) }, requested)
+}
+
+fn preferred_size(group: &[u8], requested: i32) -> Option<i32> {
+    // GRPICONDIR의 크기 필드는 한 바이트로 256px을 0으로 기록
+    let [0, 0, 1, 0, lo, hi, entries @ ..] = group else {
+        return None;
+    };
+    let count = usize::from(u16::from_le_bytes([*lo, *hi]));
+    let (entries, _) = entries.as_chunks::<GROUP_ENTRY_SIZE>();
+    entries
+        .get(..count)?
+        .iter()
+        .filter(|entry| entry[0] == entry[1])
+        .map(|entry| match entry[0] {
+            0 => 256,
+            size => i32::from(size),
+        })
+        .filter(|&size| size >= requested)
+        .min()
+}
+
+fn shell_icon(path: PCWSTR, size: i32) -> Option<Owned<HICON>> {
     let mut icon = HICON::default();
     let result = unsafe { SHDefExtractIconW(path, 0, 0, Some(&mut icon), None, size as u32) };
     let icon = unsafe { Owned::new(icon) };
-    (result.is_ok() && !icon.is_invalid()).then_some(AppIcon(icon))
+    (result.is_ok() && !icon.is_invalid()).then_some(icon)
 }
 
 pub(super) fn local_file(path: &mut [u16]) -> bool {
@@ -136,6 +232,22 @@ fn display_name(value: &[u16]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::wide::to_wide;
+
+    #[test]
+    fn icon_group_prefers_exact_artwork_then_the_smallest_larger_size() {
+        let mut group = vec![0, 0, 1, 0, 4, 0];
+        for size in [0, 48, 16, 24] {
+            let mut entry = [0; GROUP_ENTRY_SIZE];
+            entry[..2].fill(size);
+            group.extend(entry);
+        }
+        for (target, expected) in [(16, 16), (20, 24), (24, 24), (26, 48), (72, 256)] {
+            assert_eq!(preferred_size(&group, target), Some(expected));
+        }
+        assert_eq!(preferred_size(&group[..group.len() - 1], 24), None);
+        group[GROUP_HEADER_SIZE..GROUP_HEADER_SIZE + 2].fill(32);
+        assert_eq!(preferred_size(&group, 72), None);
+    }
 
     #[test]
     fn description_is_a_single_bounded_line() {
