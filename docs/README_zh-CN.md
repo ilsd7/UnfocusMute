@@ -48,7 +48,7 @@ UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应�
 <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="下载 UnfocusMute-windows-x64.zip"><img src="images/download-windows-x64-zh-CN.svg" alt="下载 Windows 版（x64）"></a>
 
 解压下载的 ZIP 文件，将 `UnfocusMute-windows-x64` 文件夹移到你想存放的位置。<br>
-然后运行该文件夹中的 `.exe` 文件（例如 `UnfocusMute-v2.0.0.exe`）。
+然后运行该文件夹中的 `.exe` 文件（例如 `UnfocusMute-v2.0.1.exe`）。
 
 > **提示：** 由于代码签名费用较高，Windows 可执行文件未签名。因此，首次运行时可能会出现 SmartScreen 或“未知发布者”警告。如需验证文件的来源和完整性，请参阅[透明度与发布文件验证](#透明度与发布文件验证)。
 
@@ -75,7 +75,7 @@ UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应�
 
 - 搜索框中出现文件名建议时，按 `Tab` 或 `Enter` 即可自动补全。
 - 在已添加的应用列表中，可以通过右键菜单暂停或恢复对所选应用的监控。
-- 使用 `Tab` 键、方向键（`←` `↑` `↓` `→`）和 `Enter` 键，无需鼠标也能操作 UnfocusMute。
+- 使用 `Tab` 键、方向键（`←` `↑` `↓` `→`）、`Enter` 键和 `Esc` 键，无需鼠标也能操作 UnfocusMute。
 - 拖动已添加的应用即可调整列表顺序。按 `Ctrl+↑` 或 `Ctrl+↓` 可将选中的应用向上或向下移动一行。
 - 按住 `Ctrl` 键单击可逐个选择应用。要选择连续的多个应用，先单击第一个，再按住 `Shift` 键单击最后一个。
 - 在已添加的应用列表中，双击应用或从右键菜单中选择 `编辑备注`，即可添加备注。
@@ -208,7 +208,7 @@ try {
         }
         $zip = $files[$number - 1]
 
-        $version = (Read-Host "请输入发布标签（例如 v2.0.0）").Trim()
+        $version = (Read-Host "请输入发布标签（例如 v2.0.1）").Trim()
         Write-Host
         if (-not $version) { throw "发布标签不能为空。" }
 

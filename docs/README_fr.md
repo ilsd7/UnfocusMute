@@ -48,7 +48,7 @@ Compatible avec Windows 10 (version 1703 ou ultérieure) et Windows 11.
 <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="Télécharger UnfocusMute-windows-x64.zip"><img src="images/download-windows-x64-fr.svg" alt="Télécharger pour Windows (x64)"></a>
 
 Extrayez l’archive ZIP et déplacez le dossier `UnfocusMute-windows-x64` à l’emplacement de votre choix.<br>
-Lancez ensuite le fichier `.exe` qui s’y trouve (par exemple `UnfocusMute-v2.0.0.exe`).
+Lancez ensuite le fichier `.exe` qui s’y trouve (par exemple `UnfocusMute-v2.0.1.exe`).
 
 > **Remarque :** La signature de code étant coûteuse, l’exécutable Windows est distribué sans signature. Un avertissement SmartScreen ou « éditeur inconnu » peut donc s’afficher au premier lancement. Pour vérifier l’origine et l’intégrité du fichier, consultez [Transparence et vérification des fichiers publiés](#transparence-et-vérification-des-fichiers-publiés).
 
@@ -75,7 +75,7 @@ Et voilà !
 
 - Si le champ de recherche vous propose un nom de fichier, appuyez sur `Tab` ou `Entrée` pour le compléter automatiquement.
 - Dans la liste des applications ajoutées, utilisez le menu contextuel (clic droit) pour suspendre ou reprendre la surveillance des seules applications sélectionnées.
-- Vous pouvez utiliser UnfocusMute sans souris avec `Tab`, les touches fléchées (`←` `↑` `↓` `→`) et `Entrée`.
+- Vous pouvez utiliser UnfocusMute sans souris avec `Tab`, les touches fléchées (`←` `↑` `↓` `→`), `Entrée` et `Échap`.
 - Faites glisser les applications pour les réorganiser dans la liste. Au clavier, `Ctrl+↑` et `Ctrl+↓` permettent de déplacer l’application sélectionnée d’un rang vers le haut ou vers le bas.
 - Cliquez sur les applications en maintenant la touche `Ctrl` enfoncée pour les sélectionner une à une. Pour sélectionner plusieurs applications consécutives, cliquez sur la première, puis sur la dernière en maintenant la touche `Maj` enfoncée.
 - Dans la liste des applications ajoutées, double-cliquez sur celle de votre choix pour ajouter une note. Vous pouvez aussi faire un clic droit dessus et choisir `Modifier la note`.
@@ -208,7 +208,7 @@ try {
         }
         $zip = $files[$number - 1]
 
-        $version = (Read-Host "Saisissez le tag de la version (par exemple, v2.0.0)").Trim()
+        $version = (Read-Host "Saisissez le tag de la version (par exemple, v2.0.1)").Trim()
         Write-Host
         if (-not $version) { throw "Le tag de la version est obligatoire." }
 

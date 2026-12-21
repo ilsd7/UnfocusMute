@@ -48,7 +48,7 @@ Compatível com Windows 10 (versão 1703 ou posterior) e Windows 11.
 <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="Baixar UnfocusMute-windows-x64.zip"><img src="images/download-windows-x64-pt.svg" alt="Baixar para Windows (x64)"></a>
 
 Descompacte o arquivo ZIP que você baixou e mova a pasta `UnfocusMute-windows-x64` para onde quiser guardá-la.<br>
-Depois, execute o arquivo `.exe` dessa pasta (por exemplo, `UnfocusMute-v2.0.0.exe`).
+Depois, execute o arquivo `.exe` dessa pasta (por exemplo, `UnfocusMute-v2.0.1.exe`).
 
 > **Observação:** Como a assinatura de código tem um custo alto, o executável do Windows é distribuído sem assinatura. Por isso, na primeira execução, pode aparecer um aviso do SmartScreen ou de “editor desconhecido”. Para verificar a origem e a integridade do arquivo, consulte [Transparência e verificação dos arquivos de distribuição](#transparência-e-verificação-dos-arquivos-de-distribuição).
 
@@ -75,7 +75,7 @@ Pronto!
 
 - Quando aparecer uma sugestão de nome de arquivo no campo de pesquisa, pressione `Tab` ou `Enter` para completar o nome.
 - Na lista de apps registrados, abra o menu com o botão direito do mouse para pausar ou retomar o monitoramento apenas dos apps selecionados.
-- Você pode usar o UnfocusMute sem mouse com `Tab`, as teclas de seta (`←` `↑` `↓` `→`) e `Enter`.
+- Você pode usar o UnfocusMute sem mouse com `Tab`, as teclas de seta (`←` `↑` `↓` `→`), `Enter` e `Esc`.
 - Arraste os apps registrados para reorganizar a lista. Use `Ctrl+↑` ou `Ctrl+↓` para mover o app selecionado uma posição para cima ou para baixo.
 - Segure `Ctrl` e clique nos apps para selecioná-los um a um. Para selecionar vários em sequência, clique no primeiro e depois no último enquanto segura `Shift`.
 - Na lista de apps registrados, clique duas vezes no app para adicionar uma nota ou clique nele com o botão direito e escolha `Editar nota`.
@@ -208,7 +208,7 @@ try {
         }
         $zip = $files[$number - 1]
 
-        $version = (Read-Host "Digite a tag da versão (por exemplo, v2.0.0)").Trim()
+        $version = (Read-Host "Digite a tag da versão (por exemplo, v2.0.1)").Trim()
         Write-Host
         if (-not $version) { throw "É preciso informar a tag da versão." }
 

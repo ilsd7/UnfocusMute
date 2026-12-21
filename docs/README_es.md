@@ -48,7 +48,7 @@ Compatible con Windows 10 (versión 1703 o posterior) y Windows 11.
 <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="Descargar UnfocusMute-windows-x64.zip"><img src="images/download-windows-x64-es.svg" alt="Descargar para Windows (x64)"></a>
 
 Descomprime el archivo ZIP que has descargado y mueve la carpeta `UnfocusMute-windows-x64` al lugar que prefieras.<br>
-Luego ejecuta el archivo `.exe` que contiene (por ejemplo, `UnfocusMute-v2.0.0.exe`).
+Luego ejecuta el archivo `.exe` que contiene (por ejemplo, `UnfocusMute-v2.0.1.exe`).
 
 > **Nota:** Como la firma de código es costosa, el ejecutable de Windows se distribuye sin firmar. Por eso, la primera vez que lo ejecutes puede aparecer una advertencia de SmartScreen o de «editor desconocido». Para comprobar el origen y la integridad del archivo, consulta [Transparencia y verificación de archivos de la versión](#transparencia-y-verificación-de-archivos-de-la-versión).
 
@@ -75,7 +75,7 @@ Luego ejecuta el archivo `.exe` que contiene (por ejemplo, `UnfocusMute-v2.0.0.e
 
 - Si el cuadro de búsqueda te sugiere un nombre de archivo, presiona `Tab` o `Enter` (`Intro`) para completarlo automáticamente.
 - En la lista de aplicaciones registradas, abre el menú con un clic derecho para pausar o reanudar la supervisión solo de las aplicaciones seleccionadas.
-- Para moverte por UnfocusMute solo con el teclado, usa `Tab`, las teclas de dirección (`←` `↑` `↓` `→`) y `Enter`.
+- Para moverte por UnfocusMute solo con el teclado, usa `Tab`, las teclas de dirección (`←` `↑` `↓` `→`), `Enter` y `Esc`.
 - Arrastra las aplicaciones registradas para cambiar el orden de la lista. Con `Ctrl+↑` o `Ctrl+↓` puedes mover la aplicación seleccionada una posición hacia arriba o hacia abajo.
 - Mantén presionada la tecla `Ctrl` y haz clic en las aplicaciones para seleccionarlas una a una. Para seleccionar varias consecutivas, haz clic en la primera y luego en la última con `Shift` (`Mayús`) presionada.
 - En la lista de aplicaciones registradas, haz doble clic en la que te interese para añadir una nota. También puedes hacer clic con el botón derecho y elegir `Editar nota`.
@@ -208,7 +208,7 @@ try {
         }
         $zip = $files[$number - 1]
 
-        $version = (Read-Host "Introduce la etiqueta de la versión (por ejemplo, v2.0.0)").Trim()
+        $version = (Read-Host "Introduce la etiqueta de la versión (por ejemplo, v2.0.1)").Trim()
         Write-Host
         if (-not $version) { throw "Debes introducir la etiqueta de la versión." }
 

@@ -48,7 +48,7 @@ Supports Windows 10 (version 1703 or later) and Windows 11.
 <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="Download UnfocusMute-windows-x64.zip"><img src="docs/images/download-windows-x64.svg" alt="Download for Windows (x64)"></a>
 
 Extract the downloaded ZIP file and move the `UnfocusMute-windows-x64` folder wherever you want to keep it.<br>
-Then run the `.exe` file from that folder (for example, `UnfocusMute-v2.0.0.exe`).
+Then run the `.exe` file from that folder (for example, `UnfocusMute-v2.0.1.exe`).
 
 > **Note:** Because code signing is costly, the Windows executable is unsigned. This means you may see a SmartScreen or “Unknown publisher” warning the first time you run it. To verify the file’s origin and integrity, see [Transparency and Release File Verification](#transparency-and-release-file-verification).
 
@@ -75,7 +75,7 @@ That’s it!
 
 - When you see a suggested file name in the search box, press `Tab` or `Enter` to autocomplete it.
 - In the list of registered apps, use the right-click menu to pause or resume monitoring for just the selected apps.
-- Use `Tab`, the arrow keys (`←` `↑` `↓` `→`), and `Enter` to navigate UnfocusMute without a mouse.
+- Use `Tab`, the arrow keys (`←` `↑` `↓` `→`), `Enter`, and `Esc` to navigate UnfocusMute without a mouse.
 - Drag registered apps to reorder them. Use `Ctrl+↑` or `Ctrl+↓` to move the selected app one place at a time.
 - Hold `Ctrl` and click to select individual apps, or hold `Shift` and click to select a range.
 - In the list of registered apps, double-click an app to add a note, or right-click it and choose `Edit note`.
@@ -208,7 +208,7 @@ try {
         }
         $zip = $files[$number - 1]
 
-        $version = (Read-Host "Enter the release tag (e.g. v2.0.0)").Trim()
+        $version = (Read-Host "Enter the release tag (e.g. v2.0.1)").Trim()
         Write-Host
         if (-not $version) { throw "A release tag is required." }
 

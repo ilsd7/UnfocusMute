@@ -48,7 +48,7 @@ Windows 10(버전 1703 이상)과 Windows 11을 지원합니다.
 <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="UnfocusMute-windows-x64.zip 다운로드"><img src="images/download-windows-x64-ko.svg" alt="Windows용 다운로드 (x64)"></a>
 
 내려받은 ZIP 파일의 압축을 풀고 `UnfocusMute-windows-x64` 폴더를 원하는 위치로 옮기세요.<br>
-그 폴더에서 `.exe` 파일(예를 들어 `UnfocusMute-v2.0.0.exe`)을 실행하세요.
+그 폴더에서 `.exe` 파일(예를 들어 `UnfocusMute-v2.0.1.exe`)을 실행하세요.
 
 > **참고:** 코드 서명 비용이 높아 Windows 실행 파일은 서명 없이 배포합니다. 따라서 처음 실행할 때 SmartScreen 또는 “알 수 없는 게시자” 경고가 표시될 수 있습니다. 파일의 출처와 무결성을 확인하려면 [투명성 및 배포 파일 검증](#투명성-및-배포-파일-검증)을 참고하세요.
 
@@ -75,7 +75,7 @@ Windows 10(버전 1703 이상)과 Windows 11을 지원합니다.
 
 - 검색란에 파일명 제안이 보이면 `Tab`이나 `Enter`를 눌러 자동 완성할 수 있습니다.
 - 등록 목록의 우클릭 메뉴에서 선택한 앱의 모니터링만 일시 중지하거나 재개할 수 있습니다.
-- 마우스 없이도 `Tab`, `←` `↑` `↓` `→`, `Enter`로 앱을 조작할 수 있습니다.
+- 마우스 없이도 `Tab`, 방향키(`←` `↑` `↓` `→`), `Enter`, `Esc`로 앱을 조작할 수 있습니다.
 - 등록한 앱을 드래그해 원하는 순서로 정리할 수 있습니다. 키보드로는 `Ctrl+↑` 또는 `Ctrl+↓`를 눌러 한 칸씩 옮길 수 있습니다.
 - `Ctrl`을 누른 채 클릭하면 원하는 앱을 하나씩, `Shift`를 누른 채 클릭하면 연속된 앱을 선택할 수 있습니다.
 - 등록된 앱 목록에서 원하는 앱을 더블 클릭하거나 우클릭 메뉴에서 `메모 편집`을 선택하면 메모를 남길 수 있습니다.
@@ -208,7 +208,7 @@ try {
         }
         $zip = $files[$number - 1]
 
-        $version = (Read-Host "릴리스 태그를 입력하세요 (예: v2.0.0)").Trim()
+        $version = (Read-Host "릴리스 태그를 입력하세요 (예: v2.0.1)").Trim()
         Write-Host
         if (-not $version) { throw "릴리스 태그를 입력하지 않았습니다." }
 
