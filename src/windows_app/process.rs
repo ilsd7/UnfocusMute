@@ -179,15 +179,8 @@ impl ProcessList {
 
 pub(crate) fn collect_process_snapshot(processes: &mut Vec<ProcessInfo>) -> Result<bool, AppError> {
     processes.reserve(EXPECTED_PROCESS_COUNT);
-    collect_processes(processes, normalize_supported_process_name_utf16)
-}
-
-pub(super) fn collect_processes(
-    processes: &mut Vec<ProcessInfo>,
-    mut filename: impl FnMut(&[u16]) -> Option<String>,
-) -> Result<bool, AppError> {
     visit_process_snapshot(None, &mut |pid, wide| {
-        if let Some(name) = filename(wide) {
+        if let Some(name) = normalize_supported_process_name_utf16(wide) {
             processes.push(ProcessInfo { pid, name })
         }
     })?;
@@ -199,7 +192,7 @@ fn sort_dedup_processes(processes: &mut Vec<ProcessInfo>) {
     processes.dedup();
 }
 
-fn visit_process_snapshot(
+pub(super) fn visit_process_snapshot(
     only_pid: Option<u32>,
     visit: &mut dyn FnMut(u32, &[u16]),
 ) -> Result<(), AppError> {

@@ -1,14 +1,14 @@
-use super::running::{registered_name, resolve};
+use super::running::{registered_index, resolve};
 use super::*;
 use crate::config::normalize_supported_process_name_utf16;
-use crate::windows_app::process::ProcessInfo;
 
 #[test]
 fn snapshot_filter_uses_the_same_filename_rules_as_registration() {
-    let registered = crate::fixtures::config(&["game.exe", "게임.exe", "οσ.exe", "🎧.bin"]);
+    let mut registered = crate::fixtures::config(&["game.exe", "게임.exe", "οσ.exe", "🎧.bin"]);
+    registered.add_pid_target("game.exe", 7);
     let mut catalog = AppCatalog::default();
     catalog.sync_targets(&[], &registered.targets);
-    let mut scratch = Vec::new();
+    let mut scratch = [0; 32];
     for input in [
         "OTHER.EXE",
         "GAME.EXE",
@@ -21,16 +21,20 @@ fn snapshot_filter_uses_the_same_filename_rules_as_registration() {
         "game.exe\0unused",
     ] {
         let wide: Vec<_> = input.encode_utf16().collect();
-        let expected = normalize_supported_process_name_utf16(&wide)
-            .filter(|name| registered.contains_normalized_target((name, None)));
+        let expected = normalize_supported_process_name_utf16(&wide).and_then(|name| {
+            registered
+                .targets
+                .iter()
+                .position(|t| t.name.as_ref() == name)
+        });
         assert_eq!(
-            registered_name(&catalog.entries, &wide, &mut scratch),
+            registered_index(&catalog.entries, &wide, &mut scratch),
             expected,
             "{input}"
         );
     }
     assert_eq!(
-        registered_name(&catalog.entries, &[0xd800], &mut scratch),
+        registered_index(&catalog.entries, &[0xd800], &mut scratch),
         None
     );
 }
@@ -64,9 +68,8 @@ fn only_unknown_stopped_apps_need_installation_lookup() {
     let mut requests = [None, Some(10), Some(30)].map(request);
     requests[0].app = None;
     requests[2].app = None;
-    let rows = running();
     let paths = |_, _: &str| Some(vec![9]);
-    let mut stopped = resolve(&mut requests, &rows, ICON_SIZE, true, paths, info);
+    let mut stopped = resolve(&mut requests, &RUNNING, ICON_SIZE, true, paths, info);
     assert_eq!(stopped.len(), 1);
     assert_eq!(stopped[0].pid, Some(30));
     stopped[0].app = known(8);
@@ -78,21 +81,19 @@ fn updated(request: &Request) -> &Source {
     &request.app.as_ref().unwrap().source
 }
 
-fn running() -> [ProcessInfo; 2] {
-    [10, 20].map(|pid| ProcessInfo {
-        name: "game.exe".into(),
-        pid,
-    })
-}
+const RUNNING: [(usize, u32); 2] = [(0, 10), (0, 20)];
 
 #[test]
 fn exact_pid_and_distinct_paths_do_not_share_an_arbitrary_icon() {
     let paths = |pid, _: &str| Some(vec![pid as u16]);
-    let mut pending = [None, Some(20), Some(30)].map(request);
-    resolve(&mut pending, &running(), ICON_SIZE, false, paths, info);
+    let mut pending = [None, Some(20), Some(30), Some(40)].map(request);
+    pending[3].name = "other.exe".into();
+    let running = [(0, 10), (0, 20), (3, 40)];
+    resolve(&mut pending, &running, ICON_SIZE, false, paths, info);
     assert!(pending[0].app.is_none());
     assert_eq!(updated(&pending[1]).path, [20]);
     assert_eq!(updated(&pending[2]).path, [1]);
+    assert_eq!(updated(&pending[3]).path, [40]);
 }
 
 #[test]
@@ -105,7 +106,7 @@ fn overlapping_registrations_share_paths_and_icons() {
         reads += 1;
         info(src, old)
     };
-    resolve(&mut pending, &running(), ICON_SIZE, false, lookup, read);
+    resolve(&mut pending, &RUNNING, ICON_SIZE, false, lookup, read);
     assert_eq!((paths.len(), reads), (0, 1));
     for r in &pending[1..] {
         assert!(std::ptr::eq(updated(r), updated(&pending[0])));
@@ -123,17 +124,16 @@ fn app_details_survive_retries_and_failed_icon_resizes() {
     let mut pending = [request(None)];
     let app = pending[0].app.as_mut().unwrap();
     Arc::get_mut(app).unwrap().name = None;
-    let rows = running();
     let path = |_, _: &str| Some(vec![1]);
     assert!(!catalog.retry_due(now + REFRESH_INTERVAL));
     let retry = catalog.retry_due(now + RETRY_INTERVAL);
     resolve(&mut pending, &[], ICON_SIZE, retry, path, info);
     let old = pending[0].app.clone().unwrap();
     assert_eq!(old.name.as_deref(), Some("Game"));
-    resolve(&mut pending, &rows, ICON_SIZE, true, path, info);
+    resolve(&mut pending, &RUNNING, ICON_SIZE, true, path, info);
     assert!(Arc::ptr_eq(pending[0].app.as_ref().unwrap(), &old));
 
-    for rows in [&rows[..], &[]] {
+    for rows in [&RUNNING[..], &[]] {
         let mut items = pending.clone();
         let reject = |_, _: Option<&AppInfo>| panic!("unexpected resource read");
         resolve(&mut items, rows, ICON_SIZE, false, path, reject);
