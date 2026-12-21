@@ -135,10 +135,16 @@ fn windows_reserved_device_name(name: &str) -> bool {
 }
 
 fn note_chars(text: &str) -> impl Iterator<Item = char> + '_ {
-    text.split(|ch: char| ch.is_whitespace() || ch.is_control())
-        .filter(|word| !word.is_empty())
-        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
-        .skip(1)
+    let mut was_space = true;
+    text.chars()
+        .filter_map(move |ch| {
+            let space = ch.is_whitespace() || ch.is_control();
+            if space && was_space {
+                return None;
+            }
+            was_space = space;
+            Some(if space { ' ' } else { ch })
+        })
         .take(MAX_TARGET_NOTE_CHARS)
 }
 
