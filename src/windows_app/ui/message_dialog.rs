@@ -217,12 +217,7 @@ impl DialogOwner {
                 win32::set_font(item, font, true);
             }
         }
-        let [_, _, ok] = buttons.create(
-            controls,
-            &mut surface,
-            layout.actions,
-            self.language.is_rtl(),
-        )?;
+        let [_, _, ok] = buttons.create(controls, font, layout.actions)?;
         win32::focus(if surface.edit.is_invalid() {
             ok
         } else {

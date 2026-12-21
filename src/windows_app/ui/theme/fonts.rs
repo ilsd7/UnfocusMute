@@ -1,29 +1,27 @@
 use super::super::prelude::*;
 use super::scale::font_pixel_height;
-use crate::windows_app::ui::{
-    header_text::HeaderFont,
-    win32::{DeviceContext, SelectedGdiObject},
-};
+use crate::windows_app::ui::win32::{DeviceContext, SelectedGdiObject};
 use std::sync::OnceLock;
 
+const ACTION_ICON_POINTS: i32 = UI_FONT_POINTS + 3;
 static FLUENT_ICON_FONT_AVAILABLE: OnceLock<bool> = OnceLock::new();
 
 pub(in super::super) struct Fonts {
-    pub(in super::super) body: HeaderFont,
-    pub(in super::super) list: HeaderFont,
+    pub(in super::super) body: UiFont,
+    pub(in super::super) list: UiFont,
     pub(in super::super) app_name: UiFont,
-    pub(in super::super) icon: HeaderFont,
-    heights: [i32; 2],
+    pub(in super::super) icon: UiFont,
+    heights: [i32; 3],
 }
 
 impl Fonts {
     pub(in super::super) fn new() -> Self {
-        let heights @ [body, list] = Self::heights();
+        let heights @ [body, list, icon] = Self::heights();
         Self {
-            body: HeaderFont::new(UiFont::new_with_face(body, "Segoe UI")),
-            list: HeaderFont::new(UiFont::new_with_face(list, "Segoe UI")),
+            body: UiFont::new_with_face(body, "Segoe UI"),
+            list: UiFont::new_with_face(list, "Segoe UI"),
             app_name: UiFont::with_weight(list, "Segoe UI", FW_SEMIBOLD),
-            icon: HeaderFont::new(UiFont::icon(list)),
+            icon: UiFont::icon(icon),
             heights,
         }
     }
@@ -32,24 +30,34 @@ impl Fonts {
         self.heights == Self::heights()
     }
 
-    fn heights() -> [i32; 2] {
-        [UI_FONT_POINTS, UI_FONT_POINTS + 1].map(font_pixel_height)
+    fn heights() -> [i32; 3] {
+        [UI_FONT_POINTS, UI_FONT_POINTS + 1, ACTION_ICON_POINTS]
+            .map(|size| font_pixel_height(size, px))
     }
 }
 
 pub(in super::super) struct UiFont(Owned<HFONT>);
 
+impl Drop for UiFont {
+    fn drop(&mut self) {
+        TextPainter::forget_font(self.handle());
+    }
+}
+
 impl UiFont {
     pub(in super::super) fn new(point_size: i32) -> Self {
-        Self::new_with_face(font_pixel_height(point_size), "Segoe UI")
+        Self::new_with_face(font_pixel_height(point_size, px), "Segoe UI")
+    }
+
+    pub(in super::super) fn tray_menu() -> Self {
+        Self::new_with_face(
+            font_pixel_height(UI_FONT_POINTS, super::system_px),
+            "Segoe UI",
+        )
     }
 
     pub(in super::super) fn action_icon() -> Self {
-        if FLUENT_ICON_FONT_AVAILABLE.get().is_none() {
-            // 목록 아이콘과 같은 크기에서 대체 글꼴이 쓰이는지 먼저 확인
-            Self::icon(font_pixel_height(UI_FONT_POINTS + 1));
-        }
-        Self::icon(font_pixel_height(UI_FONT_POINTS + 3))
+        Self::icon(font_pixel_height(ACTION_ICON_POINTS, px))
     }
 
     fn icon(height: i32) -> Self {

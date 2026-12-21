@@ -1,10 +1,10 @@
 use super::choice_combo::ChoiceComboIds;
 use super::dialog::{Dialog, DialogClass, DialogCommand, DialogIcons, window_size};
+#[cfg(test)]
+use super::preferences::centered_top;
 use super::preferences::{
     BehaviorChecks, CHECK_HEIGHT, COMBO_HEIGHT, PreferenceForm, PreferenceFormSpec,
 };
-#[cfg(test)]
-use super::preferences::{THEME_BUTTON_SIZE, centered_top};
 use super::prelude::*;
 use super::theme::{resolve_theme, set_active_theme};
 use super::win32::{move_logical, set_text};
@@ -68,11 +68,8 @@ impl LanguagePrompt {
     fn create(controls: ControlParent, values: Preferences) -> Result<Self> {
         let form = PreferenceForm::create(controls, values, &FORM)?;
         let strings = values.language.strings();
-        let start_button = controls.button(
-            ID_LANGUAGE_PROMPT_OK,
-            strings.first_run_start(),
-            [490, 282, 96, 34],
-        )?;
+        let start_button =
+            controls.button(ID_LANGUAGE_PROMPT_OK, strings.first_run_start(), [0; 4])?;
         form.finish_controls(controls.hwnd, [start_button]);
         let prompt = Self {
             form,
@@ -240,14 +237,16 @@ impl Dialog for LanguagePrompt {
 
     fn erase(&mut self, hwnd: HWND, dc: HDC) -> bool {
         super::memory_bitmap::paint_client(hwnd, dc, |dc, client| {
-            super::shapes::fill(dc, &client, self.form.theme.palette.page);
-            let divider = edges(
-                px(MARGIN),
-                px(DIVIDER_Y),
-                client.right - px(MARGIN),
-                px(DIVIDER_Y) + px(1).max(1),
+            let palette = &self.form.theme.palette;
+            super::shapes::fill(dc, &client, palette.page);
+            let y = px(DIVIDER_Y + 1);
+            super::shapes::divider(
+                dc,
+                point(px(MARGIN), y),
+                point(client.right - px(MARGIN), y),
+                palette.page,
+                palette.border,
             );
-            super::shapes::fill(dc, &divider, self.form.theme.palette.border);
         })
     }
 
@@ -265,7 +264,7 @@ mod tests {
     fn language_and_theme_controls_share_vertical_center() {
         assert_eq!(
             centered_top(FORM.language_row, COMBO_HEIGHT) * 2 + COMBO_HEIGHT,
-            centered_top(FORM.theme_row, THEME_BUTTON_SIZE) * 2 + THEME_BUTTON_SIZE
+            centered_top(FORM.theme_row, ICON_BUTTON_SIZE) * 2 + ICON_BUTTON_SIZE
         );
     }
 

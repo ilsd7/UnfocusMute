@@ -13,27 +13,10 @@ pub(super) use field::SearchFieldPart;
 use results::ResultsList;
 use std::cell::Cell;
 use std::rc::Rc;
-pub(super) use subclass::row_images;
 use win32::ime_handles_key;
 use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
 
 pub(super) const SEARCH_PICKER_HEIGHT: i32 = 32;
-
-pub(super) const MAX_POPUP_ROWS: usize = 12;
-
-fn animation_setting_enabled(action: SYSTEM_PARAMETERS_INFO_ACTION) -> bool {
-    let mut enabled = BOOL(0);
-    unsafe {
-        SystemParametersInfoW(
-            action,
-            0,
-            Some((&raw mut enabled).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok()
-            && enabled.as_bool()
-    }
-}
 
 /// 검색 결과가 메인 창 아래까지 펼쳐지도록 포커스를 받지 않는 별도 팝업 사용
 pub(super) struct SearchPicker {
@@ -41,7 +24,7 @@ pub(super) struct SearchPicker {
     edit: SearchEdit,
     toggle: HWND,
     results: ResultsList,
-    text_height: Cell<i32>,
+    edit_metrics: Cell<Option<win32::LineMetrics>>,
 }
 
 impl SearchPicker {
@@ -74,13 +57,13 @@ impl SearchPicker {
             [x, y, ARROW_SLOT_WIDTH, height],
             ID_PROCESS_SEARCH_TOGGLE,
         )?;
-        win32::set_hover_feedback(toggle, toggle, false);
+        win32::set_hover_feedback(toggle, frame, false);
         let picker = Self {
             parent,
             edit: SearchEdit::new(edit, frame),
             toggle,
             results: ResultsList::create(controls, toggle)?,
-            text_height: Cell::new(14),
+            edit_metrics: Cell::new(None),
         }
         .attach()?;
         apply_native_control_theme(edit);
@@ -130,11 +113,8 @@ impl SearchPicker {
         for hwnd in [self.edit(), self.toggle] {
             win32::set_font(hwnd, body_font, redraw);
         }
-        self.text_height.set(
-            win32::font_text_height(self.edit(), body_font)
-                .unwrap_or_else(|| px(14))
-                .max(1),
-        );
+        self.edit_metrics
+            .set(win32::font_line_metrics(self.edit(), body_font));
         self.set_results_font(list_font);
     }
 

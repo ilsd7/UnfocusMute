@@ -1,4 +1,3 @@
-use super::geometry::positive_rect_size;
 use super::prelude::*;
 use windows::Win32::UI::Controls::{
     BP_PAINTPARAMS, BPBF_TOPDOWNDIB, BPPF_ERASE, BeginBufferedPaint, BufferedPaintInit,
@@ -80,36 +79,8 @@ fn buffered(dc: HDC, region: &RECT, paint: &dyn Fn(HDC) -> Option<bool>) -> Opti
     paint(dc)
 }
 
-pub(super) fn edit_region(dc: HDC, rect: RECT, edit: impl FnOnce(&mut [u32]) -> bool) {
-    if dc.0.is_null() {
-        return;
-    }
-    let size = positive_rect_size(rect);
-    let Some(mut bitmap) = MemoryBitmap::new(dc, size.0, size.1) else {
-        return;
-    };
-    let original = (dc, point(rect.left, rect.top));
-    let buffer = (bitmap.dc(), POINT::default());
-    if blit(buffer, original, size) && edit(bitmap.pixels()) {
-        blit(original, buffer, size);
-    }
-}
-
-fn blit((to, dst): (HDC, POINT), (from, src): (HDC, POINT), (width, height): (i32, i32)) -> bool {
-    unsafe {
-        BitBlt(
-            to,
-            dst.x,
-            dst.y,
-            width,
-            height,
-            Some(from),
-            src.x,
-            src.y,
-            SRCCOPY,
-        )
-    }
-    .is_ok()
+pub(super) const fn dib_pixel(color: COLORREF) -> u32 {
+    color.0.swap_bytes() >> 8
 }
 
 pub(super) struct MemoryBitmap {
@@ -120,6 +91,11 @@ pub(super) struct MemoryBitmap {
     bits: std::ptr::NonNull<u32>,
     width: i32,
     height: i32,
+}
+
+// UI 스레드 안에서 도형과 글자 측정용 DIB를 공유
+thread_local! {
+    static SCRATCH: std::cell::Cell<Option<MemoryBitmap>> = const { std::cell::Cell::new(None) };
 }
 
 impl MemoryBitmap {
@@ -163,22 +139,28 @@ impl MemoryBitmap {
         }
     }
 
-    pub(super) fn scratch(
-        slot: &mut Option<Self>,
-        dc: HDC,
-        width: i32,
-        height: i32,
-    ) -> Option<&mut Self> {
-        if height <= 0 {
+    pub(super) fn scratch(dc: HDC, width: i32, height: i32) -> Option<Self> {
+        if width <= 0 || height <= 0 {
             return None;
         }
-        if slot
-            .as_ref()
-            .is_none_or(|b| b.width != width || b.height < height)
-        {
-            *slot = Self::new(dc, width, height);
-        }
-        slot.as_mut()
+        SCRATCH
+            .take()
+            .filter(|b| b.width >= width && b.height >= height)
+            .or_else(|| Self::new(dc, width, height))
+    }
+
+    pub(super) fn stride(&self) -> usize {
+        self.width as usize
+    }
+
+    pub(super) fn copy_to(&self, dc: HDC, rect: RECT) -> Option<()> {
+        let (w, h) = rect_size(rect);
+        let src = Some(self.dc());
+        unsafe { BitBlt(dc, rect.left, rect.top, w, h, src, 0, 0, SRCCOPY) }.ok()
+    }
+
+    pub(super) fn recycle(self) {
+        SCRATCH.set(Some(self));
     }
 
     pub(super) fn dc(&self) -> HDC {

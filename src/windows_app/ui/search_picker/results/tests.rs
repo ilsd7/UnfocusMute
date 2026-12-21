@@ -1,39 +1,115 @@
 use super::super::tests::TEST_BOUNDS;
 use super::*;
+use crate::windows_app::ui::memory_bitmap::MemoryBitmap;
 use win32::accessible;
-
 use windows::Win32::UI::Shell::SetWindowSubclass;
 
 #[test]
-fn result_images_are_released_on_list_changes_hide_and_destruction() {
-    use crate::windows_app::ui::theme::{UI_FONT_POINTS, UiFont};
-    let (parent, picker) = SearchPicker::message_only();
+fn result_rows_balance_filenames_and_counts_and_preserve_pids() {
+    use crate::windows_app::ui::{drawing, geometry::inset, theme};
+    use windows::Win32::UI::Controls::ODT_LISTBOX;
+
+    let font = UiFont::new(theme::UI_FONT_POINTS + 1);
+    let (_parent, picker) = SearchPicker::message_only();
+    picker.set_results_font(font.handle());
     let list = &picker.results;
-    let hold_images = || {
-        let images = Rc::<RowImages>::default();
-        let previous = Rc::downgrade(&images);
-        list.images.replace(Some(images));
-        previous
+    let rect = edges(0, 0, px(164), list.row_height.get());
+    let render = |rows: ProcessRows| {
+        picker.replace_results(&rows, RowChange::default(), None);
+        let image = MemoryBitmap::for_test(rect.right, rect.bottom);
+        let mut item = DRAWITEMSTRUCT {
+            CtlType: ODT_LISTBOX,
+            hwndItem: list.hwnd,
+            hDC: image.dc(),
+            rcItem: rect,
+            itemData: unsafe { win32::send(list.hwnd, LB_GETITEMDATA, 0, 0) }.0 as usize,
+            ..Default::default()
+        };
+        unsafe { popup_list::owner_draw(WM_DRAWITEM, LPARAM((&raw mut item) as isize)) }.unwrap();
+        image
     };
-    let font = UiFont::new(UI_FONT_POINTS);
-    let original = hold_images();
-    list.items().reset();
-    assert!(original.upgrade().is_none());
-    let original = hold_images();
-    win32::set_font(list.hwnd, font.handle(), false);
-    assert!(original.upgrade().is_none());
-    let original = hold_images();
-    unsafe { win32::send(list.hwnd, WM_SHOWWINDOW, 0, 0) };
-    assert!(original.upgrade().is_none());
-    assert!(crate::windows_app::ui::search_picker::row_images(list.hwnd).is_none());
-    let original = hold_images();
-    drop(parent);
-    assert!(original.upgrade().is_none());
+
+    let palette = theme::active_palette();
+    let visible = drawing::visible_ink(palette.text, palette.panel);
+    let stride = rect.right as usize;
+    let center = pixel_center_y_twice(rect);
+    let left = px(popup_list::ROW_TEXT_MARGIN) as usize;
+    let mut reference = MemoryBitmap::for_test(rect.right, rect.bottom);
+    let dc = reference.dc();
+    let painter = TextPainter::new(dc, font.handle());
+    let x = |s: &str| {
+        let mut text: Vec<_> = s.encode_utf16().collect();
+        let (_, size) = win32::measure_selected_text(dc, &mut text, 0, drawing::SINGLE_LINE);
+        left + size.right as usize
+    };
+    let grouped =
+        |name: &str, count| render(ProcessRows::names([(name, count)], "{count} processes"));
+    let rows = |p: &[u32], range| drawing::ink_rows(p, stride, range, &visible).unwrap();
+    let count_digits = |name: &str| x(&format!("{name} ("))..x(&format!("{name} (42"));
+    for (stem, tail) in [
+        ("한글", ".exe"),
+        ("하나", ".exe"),
+        ("한글테스트", ".exe"),
+        ("파일", "123.exe"),
+        ("예시", "Game.exe"),
+    ] {
+        let name = format!("{stem}{tail}");
+        let mut image = grouped(&name, 42);
+        let pixels = image.pixels();
+        let split = x(stem);
+        let bottom = rows(pixels, split..x(&name)).1;
+        assert!(rows(pixels, left..split).1 > bottom, "{name}");
+        assert_eq!(bottom, rows(pixels, count_digits(&name)).1, "{name}");
+    }
+    let area = inset(rect, left as i32, 0);
+    for name in [
+        "日本語.exe",
+        "テスト.exe",
+        "游戏.exe",
+        "फ़ाइल123.exe",
+        "ملفGame.exe",
+        "ملف123.exe",
+        "ملف.123.exe",
+    ] {
+        reference.pixels().fill(dib_pixel(palette.panel));
+        painter.text(
+            name,
+            area,
+            palette.text,
+            drawing::ELLIPSIZED_LINE,
+            Some(center),
+        );
+        assert!(grouped(name, 1).pixels() == reference.pixels(), "{name}");
+    }
+
+    let ink = |image: &mut MemoryBitmap| image.pixels().iter().filter(|&&p| visible(p)).count();
+    reference.pixels().fill(dib_pixel(palette.panel));
+    painter.text("한글j.exe", area, palette.text, drawing::SINGLE_LINE, None);
+    assert_eq!(ink(&mut grouped("한글j.exe", 1)), ink(&mut reference));
+
+    for name in ["cross.exe", "high.exe", "puppy.exe"] {
+        let mut image = grouped(name, 42);
+        let pixels = image.pixels();
+        let end = x(name);
+        let mass = drawing::ink_centroid_twice(pixels, stride, left..end, &visible).unwrap();
+        assert!(mass.abs_diff(center) <= 2, "{name}");
+        let digits = count_digits(name);
+        for part in [end..digits.start, digits.clone(), digits.end..stride] {
+            let (top, bottom) = rows(pixels, part);
+            assert!((top + bottom).abs_diff(center) <= 1, "{name}");
+        }
+    }
+
+    let long_name = "long-example-application-name.exe";
+    let pid = |id| render(ProcessRows::pids([(long_name, id)]));
+    assert!(pid(1234).pixels() != pid(1235).pixels());
+    let mut first = grouped("sample.exe", 2);
+    assert!(first.pixels() == grouped("sample.exe", 2).pixels());
+    assert!(first.pixels() != grouped("sample.exe", 3).pixels());
 }
 
 #[test]
 fn erasing_a_list_preserves_its_rows_and_clears_vacated_space() {
-    use crate::windows_app::ui::memory_bitmap::MemoryBitmap;
     use windows::Win32::Graphics::Gdi::HDC;
     use windows::Win32::UI::WindowsAndMessaging::LB_SETITEMHEIGHT;
 
@@ -253,7 +329,7 @@ fn a_language_change_updates_the_count_but_keeps_the_confirmed_filename() {
     let default = UiFont::new(UI_FONT_POINTS + 1);
     let (_parent, picker) = SearchPicker::message_only();
     let list = picker.results.hwnd;
-    let name = "brave.exe";
+    let name = "browser.exe";
     let initial = ProcessRows::names([(name, 26)], Language::En.strings().process_count());
     picker.set_fonts(default.handle(), default.handle(), false);
     picker.show_matches("", false, &initial, Some(Default::default()), None, true);
@@ -278,7 +354,7 @@ fn a_language_change_updates_the_count_but_keeps_the_confirmed_filename() {
 
 #[test]
 fn popup_height_and_direction_follow_the_work_area() {
-    let full_height = 24 * 12 + px(2);
+    let full_height = 24 * 12 + win32::window_frame_size(WS_POPUP | WS_BORDER).1;
     for (frame, area, row_height, expected) in [
         (
             edges(100, 100, 400, 132),

@@ -1,5 +1,6 @@
 use super::super::prelude::*;
-use super::super::shapes;
+use super::super::theme;
+use super::Menu;
 use std::cell::Cell;
 use std::mem::size_of;
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE};
@@ -12,12 +13,14 @@ struct TrackedMenu {
     menu: HMENU,
     owner: HWND,
     select_first: bool,
-    uses_system_colors: bool,
+    kind: Menu,
+    high_contrast: bool,
     frame: Option<(HWND, RECT)>,
 }
 
 thread_local! {
     static TRACKED_MENU: Cell<Option<TrackedMenu>> = const { Cell::new(None) };
+    static TRAY_FONT: UiFont = UiFont::tray_menu();
 }
 
 pub(super) struct MenuTracking {
@@ -26,23 +29,28 @@ pub(super) struct MenuTracking {
 }
 
 impl MenuTracking {
-    pub(super) fn install(owner: HWND, menu: HMENU, select_first: bool, themed: bool) -> Self {
+    pub(super) fn install(
+        owner: HWND,
+        menu: HMENU,
+        select_first: bool,
+        kind: Menu,
+        high_contrast: bool,
+    ) -> Self {
         let thread = unsafe { GetCurrentThreadId() };
         let install = |kind, callback| unsafe {
             SetWindowsHookExW(kind, Some(callback), None, thread)
                 .ok()
                 .map(|hook| Owned::new(hook))
         };
-        let frame = themed
-            .then(|| install(WH_CALLWNDPROC, on_menu_window_message))
-            .flatten();
+        let frame = install(WH_CALLWNDPROC, on_menu_window_message);
         let keys = install(WH_GETMESSAGE, on_menu_key);
         Self {
             previous: TRACKED_MENU.replace(Some(TrackedMenu {
                 owner,
                 menu,
                 select_first,
-                uses_system_colors: !themed,
+                kind,
+                high_contrast,
                 frame: None,
             })),
             // 이전 메뉴 상태를 복원한 뒤 키 훅, 프레임 훅 순서로 해제
@@ -53,16 +61,19 @@ impl MenuTracking {
 
 impl Drop for MenuTracking {
     fn drop(&mut self) {
-        TRACKED_MENU.set(self.previous);
+        if let Some(menu) = TRACKED_MENU.replace(self.previous)
+            && let Some((hwnd, _)) = menu.frame
+        {
+            menu.kind.edge().close(hwnd);
+        }
     }
 }
 
 pub(in super::super) fn finish_incompatible_menu(owner: HWND) {
     if let Some(menu) = TRACKED_MENU.get()
         && menu.owner == owner
-        && menu.uses_system_colors != super::theme::high_contrast_is_enabled_or_unknown()
+        && menu.high_contrast != theme::high_contrast_is_enabled_or_unknown()
     {
-        // 열린 메뉴의 항목 종류와 프레임 훅은 TrackPopupMenu가 끝나야 바꿀 수 있음
         unsafe {
             let _ = EndMenu();
         }
@@ -110,10 +121,37 @@ unsafe extern "system" fn on_menu_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
+pub(super) fn metrics(body: HGDIOBJ) -> (HGDIOBJ, fn(i32) -> i32) {
+    // 메뉴가 떠 있는 동안에도 본창은 원래 배율로 다시 그릴 수 있어야 함
+    if TRACKED_MENU
+        .get()
+        .is_some_and(|menu| matches!(menu.kind, Menu::Tray))
+    {
+        (TRAY_FONT.with(UiFont::handle), theme::system_px)
+    } else {
+        (body, px)
+    }
+}
+
 fn is_menu_window(hwnd: HWND, menu: HMENU) -> bool {
     !hwnd.is_invalid()
         && unsafe { GetClassLongW(hwnd, GCW_ATOM) } == MENU_WINDOW_ATOM
         && unsafe { win32::send(hwnd, MN_GETHMENU, 0, 0) }.0 == menu.0 as isize
+}
+
+pub(super) fn can_show_targets(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+}
+
+fn owner_unavailable(event: &CWPSTRUCT) -> bool {
+    match event.message {
+        WM_ACTIVATE => win32::loword(event.wParam.0 as u32) as u32 == WA_INACTIVE,
+        WM_ACTIVATEAPP | WM_SHOWWINDOW => event.wParam.0 == 0,
+        WM_DESTROY => true,
+        WM_SIZE => event.wParam.0 == SIZE_MINIMIZED as usize,
+        WM_WINDOWPOSCHANGED => !can_show_targets(event.hwnd),
+        _ => false,
+    }
 }
 
 unsafe extern "system" fn on_menu_window_message(
@@ -125,24 +163,43 @@ unsafe extern "system" fn on_menu_window_message(
         && let Some(tracked) = TRACKED_MENU.get()
     {
         let event = unsafe { &*(lparam.0 as *const CWPSTRUCT) };
-        if matches!(
-            event.message,
-            WM_WINDOWPOSCHANGED | WM_NCPAINT | WM_PAINT | WM_PRINT | WM_PRINTCLIENT
-        ) && is_menu_window(event.hwnd, tracked.menu)
-        {
-            let mut info = WINDOWINFO {
-                cbSize: size_of::<WINDOWINFO>() as u32,
-                ..Default::default()
-            };
-            if unsafe { GetWindowInfo(event.hwnd, &mut info) }.is_ok() {
-                apply_menu_frame(event.hwnd, tracked, &info);
+        let hwnd = event.hwnd;
+        match event.message {
+            _ if hwnd == tracked.owner => {
+                if matches!(tracked.kind, Menu::Targets) && owner_unavailable(event) {
+                    unsafe {
+                        let _ = EndMenu();
+                    }
+                }
             }
+            _ if tracked.high_contrast => {}
+            WM_WINDOWPOSCHANGING if is_menu_window(hwnd, tracked.menu) => {
+                if let Some(pos) = unsafe { (event.lParam.0 as *const WINDOWPOS).as_ref() } {
+                    tracked.kind.edge().changing(hwnd, tracked.owner, pos.flags);
+                }
+            }
+            WM_DESTROY if tracked.frame.is_some_and(|frame| frame.0 == hwnd) => {
+                tracked.kind.edge().close(hwnd);
+            }
+            WM_WINDOWPOSCHANGED | WM_NCPAINT | WM_PAINT | WM_PRINT | WM_PRINTCLIENT
+                if is_menu_window(hwnd, tracked.menu) =>
+            {
+                apply_menu_frame(hwnd, tracked, event.message == WM_WINDOWPOSCHANGED);
+            }
+            _ => {}
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-fn apply_menu_frame(hwnd: HWND, tracked: TrackedMenu, info: &WINDOWINFO) {
+fn apply_menu_frame(hwnd: HWND, tracked: TrackedMenu, positioned: bool) {
+    let mut info = WINDOWINFO {
+        cbSize: size_of::<WINDOWINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetWindowInfo(hwnd, &mut info) }.is_err() {
+        return;
+    }
     let window = info.rcWindow;
     let client = info.rcClient;
     let bounds = edges(
@@ -152,27 +209,20 @@ fn apply_menu_frame(hwnd: HWND, tracked: TrackedMenu, info: &WINDOWINFO) {
         (client.bottom - window.top).min(window.bottom - window.top - 1),
     );
     let frame = Some((hwnd, bounds));
-    if tracked.frame == frame || bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+    if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
         return;
     }
-    let corner_height = 2 * shapes::menu_selection_vertical_inset();
-    let region = unsafe {
-        CreateRoundRectRgn(
-            bounds.left,
-            bounds.top,
-            bounds.right + 1,
-            bounds.bottom + 1,
-            px(12).max(2),
-            corner_height,
-        )
-    };
-    if !region.0.is_null() {
+    let edge = tracked.kind.edge();
+    if tracked.frame != frame {
         // SetWindowRgn 도중에 크기 변경 알림이 다시 올 수 있어 새 영역부터 기록
         TRACKED_MENU.set(Some(TrackedMenu { frame, ..tracked }));
-        if !win32::set_region(hwnd, region, true) {
+        if !edge.clip(hwnd, bounds, true) {
             TRACKED_MENU.set(Some(tracked));
-        } else {
-            win32::set_dwm_u32(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+            return;
         }
+        win32::set_dwm_u32(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+    }
+    if positioned && info.dwStyle.contains(WS_VISIBLE) {
+        edge.place(hwnd, bounds, window);
     }
 }

@@ -15,7 +15,7 @@ impl SearchPicker {
             edit: SearchEdit::new(child(win32::EDIT, 0), hwnd),
             toggle: child(win32::BUTTON, BS_OWNERDRAW as u32),
             results: ResultsList::new(child(win32::LIST, 0)),
-            text_height: 14.into(),
+            edit_metrics: None.into(),
         }
         .attach()
         .unwrap();
@@ -72,6 +72,10 @@ fn hovering_does_not_choose_a_keyboard_suggestion() {
     );
     picker.show_matches("", true, &choices, Some(Default::default()), None, false);
     let list = picker.results.hwnd;
+    assert_eq!(
+        unsafe { win32::send(list, WM_MOUSEACTIVATE, 0, 0) }.0,
+        MA_NOACTIVATE as isize
+    );
     unsafe { win32::send(list, WM_MOUSEMOVE, 0, 0) };
     assert_eq!(picker.selected_result_index(), Some(0));
     assert_eq!(picker.suggestion(picker.edit()), None);

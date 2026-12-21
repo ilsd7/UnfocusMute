@@ -1,13 +1,8 @@
 use super::super::prelude::*;
-use super::{
-    KeyboardHighlight, MAX_POPUP_ROWS, ProcessRows, RowChange, SearchPicker,
-    animation_setting_enabled, reveal::Reveal,
-};
-use crate::windows_app::ui::popup_list::{self, PopupKind, RowImages};
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use super::super::theme::{effect_enabled, high_contrast_is_enabled_or_unknown};
+use super::{KeyboardHighlight, ProcessRows, RowChange, SearchPicker, reveal::Reveal};
+use crate::windows_app::ui::popup_list::{self, MAX_POPUP_ROWS, PopupKind};
+use std::cell::Cell;
 
 #[derive(Clone, Copy)]
 pub(super) struct PopupLayout {
@@ -17,7 +12,6 @@ pub(super) struct PopupLayout {
 
 pub(super) struct ResultsList {
     pub(super) hwnd: HWND,
-    pub(super) images: RefCell<Option<Rc<RowImages>>>,
     reveal: Reveal,
     row_height: Cell<i32>,
     open_pending: Cell<bool>,
@@ -49,7 +43,6 @@ impl ResultsList {
     pub(super) fn new(hwnd: HWND) -> Self {
         Self {
             hwnd,
-            images: RefCell::default(),
             reveal: Reveal::default(),
             row_height: Cell::new(26),
             open_pending: Cell::default(),
@@ -92,9 +85,11 @@ pub(super) fn popup_layout(
     let x = frame
         .left
         .clamp(work_area.left, work_area.right.saturating_sub(width));
+    // WS_BORDER는 창 내부 배율과 무관하게 시스템 테두리 두께를 사용
+    let border = unsafe { GetSystemMetrics(SM_CYBORDER) }.max(1);
     let desired_height = row_height
         .saturating_mul(i32::try_from(row_count).unwrap_or(i32::MAX))
-        .saturating_add(px(2));
+        .saturating_add(2 * border);
 
     let below_anchor = frame.bottom.clamp(work_area.top, work_area.bottom);
     let above_anchor = frame.top.clamp(work_area.top, work_area.bottom);
@@ -127,6 +122,8 @@ impl SearchPicker {
     ) {
         let list = &self.results;
         let count = results.len();
+        // 누른 행이 다른 앱이나 PID로 바뀌면 버튼을 놓아도 선택하지 않음
+        win32::release_capture(list.hwnd);
         if count == 0 {
             self.hide_popup(None);
         }
@@ -245,9 +242,9 @@ impl SearchPicker {
             && list.position(layout, false)
         {
             popup_list::show_search(list.hwnd, || {
-                if animation_setting_enabled(SPI_GETCLIENTAREAANIMATION)
-                    && animation_setting_enabled(SPI_GETCOMBOBOXANIMATION)
-                    && !crate::windows_app::ui::theme::high_contrast_is_enabled_or_unknown()
+                if effect_enabled(SPI_GETCLIENTAREAANIMATION)
+                    && effect_enabled(SPI_GETCOMBOBOXANIMATION)
+                    && !high_contrast_is_enabled_or_unknown()
                 {
                     list.reveal.start(list.hwnd, layout);
                 }
@@ -270,6 +267,7 @@ impl SearchPicker {
             list.items().select_if_changed(confirmed);
         }
     }
+
     pub(super) fn set_results_font(&self, font: HGDIOBJ) {
         let list = &self.results;
         win32::set_font(list.hwnd, font, false);
@@ -310,35 +308,35 @@ impl SearchPicker {
     pub(super) fn handle_results(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let list = &self.results;
         let hwnd = list.hwnd;
-        let hiding = message == WM_SHOWWINDOW && wparam.0 == 0;
-        if hiding
-            || (message == WM_WINDOWPOSCHANGED && !list.visible())
-            || matches!(
-                message,
-                LB_RESETCONTENT
-                    | LB_ADDSTRING
-                    | LB_INSERTSTRING
-                    | LB_DELETESTRING
-                    | LB_SETITEMDATA
-                    | WM_DISPLAYCHANGE
-                    | WM_DPICHANGED
-                    | WM_SETFONT
-                    | WM_FONTCHANGE
-                    | WM_SETTINGCHANGE
-                    | WM_SYSCOLORCHANGE
-                    | WM_THEMECHANGED
-            )
-        {
-            list.images.take();
-            if hiding {
+        match message {
+            WM_SHOWWINDOW if wparam.0 == 0 => {
+                popup_list::clear_rows();
+                win32::release_capture(hwnd);
                 list.reveal.finish(hwnd, false);
             }
-            let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-            // 기본 처리 중 WM_DRAWITEM이 들어오면 이전 행이 캐시에 다시 남을 수 있음
-            list.images.take();
-            return result;
-        }
-        let clicked = match message {
+            WM_THEMECHANGED | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+                popup_list::clear_rows();
+                list.reveal.finish(hwnd, false);
+            }
+            WM_DESTROY | WM_SETFONT | WM_FONTCHANGE | WM_DISPLAYCHANGE => popup_list::clear_rows(),
+            // LISTBOX의 기본 클릭 처리가 검색란에서 팝업으로 포커스를 옮기지 않도록 함
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                unsafe { SetCapture(hwnd) };
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                if win32::release_capture(hwnd)
+                    && let Some(row) = win32::list_item_at(hwnd, lparam)
+                {
+                    // 목록이 갱신돼 행 번호가 바뀌기 전에 확정
+                    unsafe { win32::send(self.parent, WM_PROCESS_SEARCH_RESULT_CHOSEN, row, 0) };
+                }
+                return LRESULT(0);
+            }
+            WM_CANCELMODE => {
+                win32::release_capture(hwnd);
+            }
             WM_TIMER if wparam.0 == Reveal::TIMER => {
                 list.reveal.tick(hwnd);
                 return LRESULT(0);
@@ -350,21 +348,14 @@ impl SearchPicker {
             {
                 return LRESULT(1);
             }
-            // 마우스가 목록을 스쳐도 방향키로 고른 항목은 클릭할 때까지 유지
+            // 드래그를 취소해도 방향키로 고른 항목은 유지
             WM_MOUSEMOVE if !self.edit.has_keyboard_highlight() => {
                 list.items()
                     .select_if_changed(win32::list_item_at(hwnd, lparam));
-                None
             }
-            WM_LBUTTONUP => win32::list_item_at(hwnd, lparam),
-            _ => None,
-        };
-        let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-        if let Some(row) = clicked {
-            // 다음 목록 갱신에서 같은 행 번호가 다른 PID를 가리키기 전에 확정
-            unsafe { win32::send(self.parent, WM_PROCESS_SEARCH_RESULT_CHOSEN, row, 0) };
+            _ => {}
         }
-        result
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }
 }
 

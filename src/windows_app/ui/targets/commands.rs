@@ -23,7 +23,7 @@ impl TargetContextMenuRequest {
 
         let strings = self.strings;
         let toggle = pause_action(strings, self.enable_target);
-        popup_menu::show(
+        popup_menu::Menu::Targets.show(
             self.parent,
             self.anchor,
             self.from_keyboard,

@@ -2,7 +2,6 @@ mod footer;
 mod links;
 use super::choice_combo::ChoiceComboIds;
 use super::dialog::{Dialog, DialogClass, DialogCommand, DialogIcons};
-use super::drawing::ELLIPSIZED_LINE;
 use super::message_dialog::{DialogOwner, IssueDialogContent};
 use super::preferences::{CHECK_HEIGHT, PreferenceForm, PreferenceFormSpec};
 use super::prelude::*;
@@ -20,13 +19,13 @@ const CARD_WIDTH: i32 = CLIENT_WIDTH - CARD_X * 2;
 const CARD_INSET: i32 = 16;
 const CONTENT_X: i32 = CARD_X + CARD_INSET;
 const CONTENT_RIGHT: i32 = CARD_X + CARD_WIDTH - CARD_INSET;
-const CARD_RADIUS: i32 = 10;
 const CARD_GAP: i32 = 10;
 
-const THEME_CARD_Y: i32 = LANGUAGE_CARD_Y + LANGUAGE_CARD_HEIGHT;
-const THEME_CARD_HEIGHT: i32 = 44;
+const LANGUAGE_CARD_Y: i32 = CARD_X;
+const PREFERENCE_ROW_HEIGHT: i32 = 46;
+const THEME_CARD_Y: i32 = LANGUAGE_CARD_Y + PREFERENCE_ROW_HEIGHT;
 
-const BEHAVIOR_CARD_Y: i32 = THEME_CARD_Y + THEME_CARD_HEIGHT + CARD_GAP;
+const BEHAVIOR_CARD_Y: i32 = THEME_CARD_Y + PREFERENCE_ROW_HEIGHT + CARD_GAP;
 const BEHAVIOR_CARD_HEIGHT: i32 = 110;
 const BEHAVIOR_CHECK_IDS: [i32; 3] = [
     ID_SETTINGS_WINDOW_START_MINIMIZED,
@@ -34,14 +33,11 @@ const BEHAVIOR_CHECK_IDS: [i32; 3] = [
     ID_SETTINGS_WINDOW_HIDE_ON_CLOSE,
 ];
 
-const LANGUAGE_CARD_Y: i32 = CARD_X;
-const LANGUAGE_CARD_HEIGHT: i32 = 48;
-
 pub(super) const FORM: PreferenceFormSpec = PreferenceFormSpec {
     surface: Surface::Panel,
     columns: (CONTENT_X, CONTENT_RIGHT),
-    language_row: (LANGUAGE_CARD_Y, LANGUAGE_CARD_HEIGHT),
-    theme_row: (THEME_CARD_Y, THEME_CARD_HEIGHT),
+    language_row: (LANGUAGE_CARD_Y, PREFERENCE_ROW_HEIGHT),
+    theme_row: (THEME_CARD_Y, PREFERENCE_ROW_HEIGHT),
     first_check_y: BEHAVIOR_CARD_Y + 12,
     check_step: 30,
     combo_ids: ChoiceComboIds {
@@ -54,9 +50,7 @@ pub(super) const FORM: PreferenceFormSpec = PreferenceFormSpec {
 
 const _: () = {
     assert!(CONTENT_X < CONTENT_RIGHT);
-    assert!(THEME_CARD_Y + THEME_CARD_HEIGHT < BEHAVIOR_CARD_Y);
-    assert!(LANGUAGE_CARD_Y + LANGUAGE_CARD_HEIGHT == THEME_CARD_Y);
-    assert!(LANGUAGE_CARD_Y + LANGUAGE_CARD_HEIGHT < FOOTER_Y);
+    assert!(THEME_CARD_Y + PREFERENCE_ROW_HEIGHT < BEHAVIOR_CARD_Y);
     assert!(FOOTER_Y + FOOTER_HEIGHT == CLIENT_HEIGHT - CARD_X);
     assert!(
         FORM.first_check_y + FORM.check_step * 2 + CHECK_HEIGHT
@@ -105,31 +99,12 @@ impl SettingsWindow {
         self.footer.redraw(hwnd);
     }
 
-    fn draw_heading(&self, draw: &DRAWITEMSTRUCT) -> bool {
-        let text = if draw.hwndItem == self.form.theme_label {
-            self.form.values.language.strings().settings_theme()
-        } else if draw.hwndItem == self.form.language_label {
-            self.form.values.language.strings().settings_language()
-        } else {
-            return false;
-        };
-
-        super::shapes::fill(draw.hDC, &draw.rcItem, self.form.theme.palette.panel);
-        TextPainter::new(draw.hDC, self.form.body_font.handle()).text(
-            text,
-            draw.rcItem,
-            self.form.theme.palette.text,
-            ELLIPSIZED_LINE | win32::rtl_text_format(self.form.values.language.is_rtl()),
-            Some(draw.rcItem.top + draw.rcItem.bottom - 1),
-        );
-        true
-    }
-
     fn paint_surface(&self, hwnd: HWND, hdc: HDC) -> bool {
         super::memory_bitmap::paint_client(hwnd, hdc, |hdc, client| {
-            super::shapes::fill(hdc, &client, self.form.theme.palette.page);
+            let palette = &self.form.theme.palette;
+            super::shapes::fill(hdc, &client, palette.page);
             for (top, height) in [
-                (LANGUAGE_CARD_Y, LANGUAGE_CARD_HEIGHT + THEME_CARD_HEIGHT),
+                (LANGUAGE_CARD_Y, PREFERENCE_ROW_HEIGHT * 2),
                 (BEHAVIOR_CARD_Y, BEHAVIOR_CARD_HEIGHT),
             ] {
                 let bounds = edges(
@@ -138,15 +113,7 @@ impl SettingsWindow {
                     px(CARD_X + CARD_WIDTH),
                     px(top + height),
                 );
-                let palette = &self.form.theme.palette;
-                super::shapes::rounded(
-                    hdc,
-                    bounds,
-                    px(CARD_RADIUS).max(1) * 2,
-                    palette.panel,
-                    palette.border,
-                    PS_SOLID,
-                );
+                super::shapes::panel(hdc, bounds, palette);
             }
         })
     }
@@ -185,9 +152,6 @@ pub(super) fn prompt_settings(
 
 impl Dialog for SettingsWindow {
     fn draw(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
-        if self.draw_heading(draw) {
-            return Some(true);
-        }
         self.form
             .draw(draw)
             .or_else(|| self.footer.draw(&self.form, draw))

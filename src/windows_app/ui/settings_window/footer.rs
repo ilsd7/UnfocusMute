@@ -1,11 +1,11 @@
 use super::*;
-use crate::windows_app::ui::{shapes, win32};
+use crate::windows_app::ui::{drawing::ELLIPSIZED_LINE, geometry::inset, shapes, win32};
 
 pub(super) const GITHUB_PAGE_URL: &str = "https://github.com/ilsd7/UnfocusMute";
 
 pub(super) const FOOTER_Y: i32 = BEHAVIOR_CARD_Y + BEHAVIOR_CARD_HEIGHT + CARD_GAP;
 pub(super) const FOOTER_HEIGHT: i32 = 32;
-pub(super) const FOOTER_ACTION_PADDING: i32 = 6;
+pub(super) const FOOTER_ACTION_PADDING: i32 = 8;
 pub(super) const FOOTER_GAP: i32 = 8;
 pub(super) const FOOTER_LEFT: i32 = CONTENT_X - FOOTER_ACTION_PADDING;
 const GITHUB_TOOLTIP_HEIGHT: i32 = 24;
@@ -27,16 +27,16 @@ pub(super) fn calculate_info_layout(
 ) -> SettingsInfoLayout {
     let version_width = version_text + 2;
     let version_x = CONTENT_RIGHT - version_width;
-    // 배율에 따라 양쪽 여백이 따로 반올림돼도 글자가 잘리지 않도록 폭을 조금 더 확보
-    let action_insets = 2 * FOOTER_ACTION_PADDING + 2;
+    let action_insets = 2 * FOOTER_ACTION_PADDING;
     let github_width = github_text + action_insets;
-    let open_config_width = (folder_text + action_insets)
-        .min(version_x - FOOTER_LEFT - github_width - 2 * FOOTER_GAP)
-        .max(1);
-    let github_x = FOOTER_LEFT + open_config_width + FOOTER_GAP;
+    let folder_width = folder_text + action_insets;
+    let available = version_x - FOOTER_LEFT - github_width;
+    let gap = ((available - folder_width) / 2).clamp(FOOTER_GAP / 2, FOOTER_GAP);
+    let folder_width = folder_width.min(available - 2 * gap).max(1);
+    let github_x = FOOTER_LEFT + folder_width + gap;
     let bounds = |x, width| [x, FOOTER_Y, width, FOOTER_HEIGHT];
     SettingsInfoLayout {
-        folder: bounds(FOOTER_LEFT, open_config_width),
+        folder: bounds(FOOTER_LEFT, folder_width),
         github: bounds(github_x, github_width),
         version: bounds(version_x, version_width),
     }
@@ -169,6 +169,7 @@ impl SettingsFooter {
                 rect.top - height - px(GITHUB_TOOLTIP_Y_GAP),
             )
         });
+        shapes::popup::Edge::Plain.clip(self.tooltip, edges(0, 0, width, height), false);
         let _ = super::super::geometry::position_pixels(
             self.tooltip,
             [x, y, width, height],
@@ -179,7 +180,7 @@ impl SettingsFooter {
 
     fn draw_github_tooltip(&self, form: &PreferenceForm, draw: &DRAWITEMSTRUCT) -> bool {
         shapes::fill(draw.hDC, &draw.rcItem, form.theme.palette.panel);
-        shapes::frame(draw.hDC, &draw.rcItem, form.theme.palette.border);
+        shapes::popup::Edge::Plain.paint(draw.hDC, draw.rcItem, &form.theme.palette);
 
         let text_rect = edges(
             draw.rcItem.left + px(GITHUB_TOOLTIP_X_PADDING),
@@ -192,7 +193,7 @@ impl SettingsFooter {
             text_rect,
             form.theme.palette.text,
             ELLIPSIZED_LINE,
-            None,
+            Some(pixel_center_y_twice(text_rect)),
         );
         true
     }
@@ -233,39 +234,28 @@ impl SettingsFooter {
         } else {
             palette.link
         };
-        shapes::fill(draw.hDC, &draw.rcItem, palette.page);
-        if is_folder && (contrast.is_some() || (!state.disabled && (hover || state.pressed))) {
-            let background = if let Some((bg, _)) = contrast {
-                bg
-            } else if state.pressed {
-                palette.button_pressed
-            } else {
-                palette.button_hover
-            };
-            shapes::fill_rounded(draw.hDC, draw.rcItem, px(8), background);
-        }
-        let mut text_rect = draw.rcItem;
-        if !is_version {
-            text_rect.left += px(FOOTER_ACTION_PADDING);
-            text_rect.right -= px(FOOTER_ACTION_PADDING);
-        }
-        let offset = if state.pressed { px(1) } else { 0 };
-        text_rect.left += offset;
-        text_rect.right += offset;
-        let align = if is_version {
-            DT_RIGHT
+        if is_folder && (contrast.is_some() || state.hovered || state.pressed) {
+            let fill = contrast.map_or(state.fill(palette, palette.input), |(bg, _)| bg);
+            let border = contrast.is_none().then_some(palette.border);
+            shapes::smooth_rounded(draw.hDC, draw.rcItem, px(8), palette.page, fill, border);
         } else {
-            DT_LEFT | win32::rtl_text_format(form.values.language.is_rtl())
+            shapes::fill(draw.hDC, &draw.rcItem, palette.page);
+        }
+        let (text_rect, align) = if is_version {
+            (draw.rcItem, DT_RIGHT)
+        } else {
+            let rtl = win32::rtl_text_format(form.values.language.is_rtl());
+            (inset(draw.rcItem, px(4), px(4)), DT_CENTER | rtl)
         };
-        TextPainter::new(draw.hDC, form.body_font.handle()).text(
+        let ink = TextPainter::new(draw.hDC, form.body_font.handle()).text(
             label,
             text_rect,
             color,
             align | ELLIPSIZED_LINE,
-            Some(text_rect.top + text_rect.bottom - 1 + offset * 2),
+            Some(pixel_center_y_twice(text_rect)),
         );
-        if state.focused && !state.disabled && !is_version {
-            shapes::focus_underline(draw.hDC, text_rect, color, 1);
+        if !is_version && (state.focused || state.pressed) {
+            shapes::focus_underline(draw.hDC, ink, color, 1);
         }
         Some(true)
     }

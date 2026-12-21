@@ -160,6 +160,10 @@ pub(in super::super) fn enable_control(hwnd: HWND, enabled: bool) {
     let _ = unsafe { EnableWindow(hwnd, enabled) };
 }
 
+pub(in super::super) fn release_capture(hwnd: HWND) -> bool {
+    unsafe { GetCapture() == hwnd && ReleaseCapture().is_ok() }
+}
+
 pub(in super::super) fn focus(hwnd: HWND) {
     let _ = unsafe { SetFocus(Some(hwnd)) };
 }

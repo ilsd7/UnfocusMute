@@ -28,6 +28,7 @@ impl AppWindow {
         self.header.settings_button = controls.button(ID_SETTINGS, "", [0; 4])?;
         let row = self.search_toolbar();
         self.search.picker = Some(SearchPicker::create(controls, &self.fonts, row.search)?);
+        self.search.register_button = controls.button(ID_ADD_SELECTED, "", row.add)?;
         let scope = ChoiceComboIds {
             frame: ID_SCOPE_FRAME,
             combo: ID_PROCESS_SOURCE,
@@ -41,7 +42,8 @@ impl AppWindow {
             self.strings.process_sources(),
             0,
         )?);
-        self.search.pid_toggle = controls.checkbox(ID_TOGGLE_PROCESS_DETAILS, "PID", row.pid)?;
+        self.search.pid_toggle =
+            controls.checkbox(ID_TOGGLE_PROCESS_DETAILS, PID_LABEL, row.pid)?;
         apply_native_control_theme(self.search.pid_toggle);
         self.search.pid_help = controls.button(
             ID_PID_DETAILS_HELP,
@@ -49,10 +51,15 @@ impl AppWindow {
             row.help,
         )?;
         win32::show_control(self.search.pid_help, false);
-        self.search.register_button = controls.button(ID_ADD_SELECTED, "", row.add)?;
 
         self.search.update_register_button();
 
+        // WS_CLIPSIBLINGS로 목록에 가려지지 않도록 빈 목록 안내를 먼저 생성
+        self.target_list.empty_title = controls.label(
+            "",
+            SS_CENTER_STYLE | SS_CENTERIMAGE_STYLE | SS_ENDELLIPSIS_STYLE,
+            EMPTY_TITLE_BOUNDS,
+        )?;
         self.target_list.hwnd =
             unsafe { controls.target_list(win32::window_data(self.hwnd).cast(), [0; 4])? };
         position_target_list(self.target_list.hwnd);
@@ -61,11 +68,6 @@ impl AppWindow {
             .scrollbar
             .attach(controls, self.target_list.hwnd)?;
         apply_native_control_theme(self.target_list.hwnd);
-        self.target_list.empty_title = controls.label(
-            "",
-            SS_CENTER_STYLE | SS_CENTERIMAGE_STYLE | SS_ENDELLIPSIS_STYLE,
-            EMPTY_TITLE_BOUNDS,
-        )?;
         self.apply_font_to_controls(self.fonts.body.handle(), true);
         Ok(())
     }

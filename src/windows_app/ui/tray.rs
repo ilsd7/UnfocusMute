@@ -1,9 +1,9 @@
-use super::popup_menu::MenuItem;
+use super::AppWindow;
+use super::popup_menu::{Menu, MenuItem};
 use super::prelude::*;
 use super::status::pause_action;
 use super::status::{StatusIssue, StatusSnapshot};
 use super::win32::{loword, wide_fixed};
-use super::{AppWindow, popup_menu};
 use crate::i18n::APP_TITLE;
 use std::mem::size_of;
 use windows::Win32::UI::Shell::{
@@ -85,7 +85,7 @@ impl TrayMenuRequest {
         unsafe {
             let _ = SetForegroundWindow(self.parent);
         }
-        let selected = popup_menu::show(self.parent, point, select_first, &self.items);
+        let selected = Menu::Tray.show(self.parent, point, select_first, &self.items);
         // WM_NULL을 한 번 보내야 다음 우클릭에서도 트레이 메뉴가 제대로 열림
         let _ = win32::post(self.parent, WM_NULL);
         if selected.is_none() && unsafe { GetForegroundWindow() == self.parent } {

@@ -1,7 +1,7 @@
 use super::super::prelude::*;
 use super::super::{
     geometry::{move_pixels, place_after},
-    win32::{control_rect_in_parent, font_text_height, ime_handles_key, single_line_edit_rect},
+    win32::{control_rect_in_parent, font_line_metrics, ime_handles_key, single_line_edit_rect},
 };
 
 pub(super) fn center_single_line_edit_in_frame(
@@ -13,11 +13,13 @@ pub(super) fn center_single_line_edit_in_frame(
     let Some(frame_rect) = control_rect_in_parent(parent, frame) else {
         return false;
     };
-    let frame_height = frame_rect.bottom.saturating_sub(frame_rect.top).max(1);
-    let text_height =
-        (font_text_height(edit, font)).unwrap_or_else(|| frame_height.saturating_sub(px(2)).max(1));
     let inset = px(7).max(px(1).max(1) + 1);
-    let edit_rect = single_line_edit_rect(frame_rect, text_height, (inset, inset), 0, px);
+    let edit_rect = single_line_edit_rect(
+        frame_rect,
+        font_line_metrics(edit, font),
+        (inset, inset),
+        px,
+    );
     move_pixels(edit, edit_rect, false) && place_after(frame, edit).is_ok()
 }
 

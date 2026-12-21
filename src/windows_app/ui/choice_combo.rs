@@ -22,36 +22,51 @@ pub(super) struct ChoiceComboIds {
 impl Surface {
     fn text_insets(self) -> (i32, i32) {
         if self == Self::Toolbar {
-            (3, 17)
+            (5, 19)
         } else {
-            (8, 24)
+            (8, ICON_BUTTON_SIZE)
         }
     }
 
     pub(super) fn field_width(self, text_width: i32) -> i32 {
         let (left, right) = self.text_insets();
-        let slack = if self == Self::Toolbar { 1 } else { 3 };
-        text_width + left + right + slack
+        // 양쪽 여백의 반올림 오차와 글자 폭 밖으로 뻗는 획을 위한 여유
+        text_width + left + right + 3
+    }
+
+    pub(super) fn choice_text_rect(self, rect: RECT) -> RECT {
+        let (left, right) = self.text_insets();
+        edges(
+            rect.left + px(left),
+            rect.top,
+            rect.right - px(right),
+            rect.bottom,
+        )
     }
 
     fn arrow_offset(self) -> i32 {
-        px(self.text_insets().1 / 2)
+        px((self.text_insets().1 + 1) / 2)
     }
 
-    fn draw_choice_arrow(self, dc: HDC, rect: RECT, open: bool, color: COLORREF) {
-        let x = rect.right - self.arrow_offset();
-        let center = point(x, (rect.top + rect.bottom) / 2);
+    fn arrow_width(self) -> i32 {
         if self == Self::Toolbar {
-            shapes::compact_chevron(dc, center, open, color);
+            px(7).max(5)
         } else {
-            shapes::disclosure_chevron(dc, center, open, color);
+            shapes::arrow_width()
         }
+    }
+
+    fn draw_choice_arrow(self, dc: HDC, rect: RECT, open: bool, bg: COLORREF, ink: COLORREF) {
+        let slot = RECT {
+            left: rect.right - 2 * self.arrow_offset(),
+            ..rect
+        };
+        shapes::chevron(dc, slot, self.arrow_width(), open, bg, ink);
     }
 }
 
 pub(super) fn toolbar_arrow_inset() -> i32 {
-    // 작은 꺾쇠는 중앙 픽셀부터 오른쪽 끝까지의 폭과 높이가 같음
-    Surface::Toolbar.arrow_offset() - shapes::compact_chevron_height()
+    Surface::Toolbar.arrow_offset() - (Surface::Toolbar.arrow_width() + 1) / 2
 }
 
 pub(super) fn widest_label(hwnd: HWND, font: HGDIOBJ, labels: &[&str]) -> i32 {
@@ -199,48 +214,51 @@ impl ChoiceCombo {
             return false;
         }
         let label = self.labels.get(self.selected).copied().unwrap_or_default();
-        let open = self.dropped();
-        let focused = unsafe { GetFocus() } == self.combo;
-        let hovered_or_open = win32::control_is_hovered(self.combo, self.frame) || open;
-        let highlighted = hovered_or_open || focused;
-        let contrast = palette.contrast_button(
-            highlighted,
-            !unsafe { IsWindowEnabled(self.combo) }.as_bool(),
-        );
-        let background = if hovered_or_open {
-            palette.button_hover
+        let disabled = !unsafe { IsWindowEnabled(self.combo) }.as_bool();
+        let open = !disabled && self.dropped();
+        let focused = unsafe { GetFocus() } == self.combo && win32::show_focus_cues(self.combo);
+        let outlined = focused || open;
+        let always_framed = self.surface != Surface::Toolbar;
+        let highlighted =
+            !disabled && (outlined || win32::control_is_hovered(self.combo, self.frame));
+        let contrast = palette.contrast_button(highlighted, disabled);
+        let (background, border, text, arrow) = if let Some((bg, ink)) = contrast {
+            (bg, ink, ink, ink)
+        } else if disabled {
+            (
+                palette.button_disabled,
+                palette.button_disabled_border,
+                palette.disabled_text,
+                palette.disabled_text,
+            )
         } else {
-            palette.input
+            let hover = always_framed && highlighted && !outlined;
+            let border = palette.input_border(outlined, hover);
+            let arrow = if hover {
+                palette.text
+            } else {
+                palette.subtle_text
+            };
+            (palette.input, border, palette.text, arrow)
         };
-        let border = if focused || open {
-            palette.link
-        } else {
-            palette.border
-        };
-        let (background, border, text, arrow) = contrast.map_or(
-            (background, border, palette.text, palette.subtle_text),
-            |(bg, ink)| (bg, ink, ink, ink),
-        );
         let rect = draw.rcItem;
-        shapes::fill(draw.hDC, &rect, self.surface.background(palette));
-        if self.surface != Surface::Toolbar || highlighted || contrast.is_some() {
-            shapes::rounded(draw.hDC, rect, px(12), background, border, PS_INSIDEFRAME);
-        }
-        let (left, right) = self.surface.text_insets();
-        let text_rect = edges(
-            rect.left + px(left),
-            rect.top,
-            rect.right - px(right),
-            rect.bottom,
-        );
+        let surface = self.surface.background(palette);
+        let arrow_bg = if always_framed || highlighted || contrast.is_some() {
+            shapes::control_frame(draw.hDC, rect, surface, background, border);
+            background
+        } else {
+            shapes::fill(draw.hDC, &rect, surface);
+            surface
+        };
         TextPainter::new(draw.hDC, font).text(
             label,
-            text_rect,
+            self.surface.choice_text_rect(rect),
             text,
             SINGLE_LINE,
-            Some(rect.top + rect.bottom - 1),
+            Some(pixel_center_y_twice(rect)),
         );
-        self.surface.draw_choice_arrow(draw.hDC, rect, open, arrow);
+        self.surface
+            .draw_choice_arrow(draw.hDC, rect, open, arrow_bg, arrow);
         true
     }
 
@@ -292,28 +310,34 @@ impl ChoiceCombo {
 fn toolbar_arrow_is_smaller_than_the_standard_choice_arrow_in_both_directions() {
     use super::memory_bitmap::MemoryBitmap;
 
-    let area = edges(0, 0, px(36), px(32));
-    let mut bitmap = MemoryBitmap::for_test(area.right, area.bottom);
-    let mut bounds = |surface: Surface, open| {
-        bitmap.pixels().fill(0);
-        surface.draw_choice_arrow(bitmap.dc(), area, open, COLORREF(0xffffff));
-        let width = area.right as usize;
-        let rows = bitmap.pixels().chunks_exact(width);
-        let mut cols = (0..width).filter(|&x| rows.clone().any(|r| r[x] != 0));
-        let left = cols.next().unwrap();
-        let right = cols.next_back().unwrap() + 1;
-        if surface == Surface::Toolbar {
-            assert_eq!(area.right - right as i32, toolbar_arrow_inset());
+    let original = super::theme::user_ui_scale();
+    for scale in [1000, 1250, 1499, 1500, 1750, 3000] {
+        super::theme::set_user_ui_scale(scale);
+        let (w, h) = (px(36), px(32));
+        let mut bitmap = MemoryBitmap::for_test(w, h * 2);
+        for surface in [Surface::Toolbar, Surface::Page] {
+            bitmap.pixels().fill(0);
+            for (top, open) in [(0, false), (h, true)] {
+                let area = edges(0, top, w, top + h);
+                surface.draw_choice_arrow(bitmap.dc(), area, open, COLORREF(0), COLORREF(0xffffff));
+            }
+            let (down, up) = bitmap.pixels().split_at((w * h) as usize);
+            assert!(
+                down.chunks_exact(w as usize)
+                    .eq(up.rchunks_exact(w as usize))
+            );
+            let width = w as usize;
+            let (left, right) =
+                super::drawing::ink_columns(down, width, width, |p| p != 0).unwrap();
+            let (left, right) = (left as i32, right as i32 + 1);
+            assert_eq!(right - left, surface.arrow_width());
+            if surface == Surface::Toolbar {
+                assert_eq!(w - right, toolbar_arrow_inset());
+                assert!(right - left < Surface::Page.arrow_width());
+            }
         }
-        let height = rows.filter(|r| r.iter().any(|&p| p != 0)).count();
-        (right - left, height)
-    };
-    for open in [false, true] {
-        let compact = bounds(Surface::Toolbar, open);
-        let normal = bounds(Surface::Page, open);
-        assert!(compact.0 > 0 && compact.0 < normal.0);
-        assert!(compact.1 > 0 && compact.1 <= normal.1);
     }
+    super::theme::set_user_ui_scale(original);
 }
 
 #[cfg(test)]
@@ -322,30 +346,30 @@ fn only_the_idle_toolbar_choice_is_borderless() {
     use super::{drawing::test_draw, theme::ResolvedTheme};
 
     let parent = win32::TestWindow::hidden([0; 4]);
-    let frame = parent.child(win32::LABEL, SS_OWNERDRAW_STYLE, [0, 0, 100, 32]);
-    let combo = parent.child(
-        win32::COMBO,
-        WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
-        [0, 0, 100, 32],
-    );
-    let (bitmap, draw) = test_draw(frame);
+    let bounds = [0, 0, px(100), px(32)];
+    let frame = parent.child(win32::LABEL, SS_OWNERDRAW_STYLE, bounds);
+    let combo = parent.child(win32::COMBO, WINDOW_STYLE(CBS_DROPDOWNLIST as u32), bounds);
+    let (mut bitmap, draw) = test_draw(frame);
     let rect = draw.rcItem;
     let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
     for mode in [ResolvedTheme::Dark, ResolvedTheme::Light] {
-        let palette = mode.palette();
+        let mut palette = mode.palette();
+        palette.subtle_text = palette.page;
         for surface in [Surface::Toolbar, Surface::Panel, Surface::Page] {
-            let mut choice = ChoiceCombo::from_controls(frame, combo, surface, 0);
-            choice.labels = &["Audio"];
+            let choice = ChoiceCombo::from_controls(frame, combo, surface, 0);
             for hover in [false, true, false] {
                 win32::set_hover_feedback(combo, frame, hover);
                 assert!(choice.draw(&draw, font, &palette));
-                let edge = if surface == Surface::Toolbar && !hover {
-                    palette.page
-                } else {
-                    palette.border
-                };
-                assert_eq!(bitmap.pixel_at(0, rect.bottom / 2), edge);
-                assert_eq!(bitmap.pixel_at(rect.right / 2, 0), edge);
+                let (x, y) = (rect.right / 2, rect.bottom / 2);
+                if surface == Surface::Toolbar && !hover {
+                    let page = dib_pixel(palette.page);
+                    assert!(bitmap.pixels().iter().all(|&pixel| pixel == page));
+                    continue;
+                }
+                let edge = palette.input_border(false, hover && surface != Surface::Toolbar);
+                assert_eq!(bitmap.pixel_at(x, y), palette.input);
+                assert_eq!(bitmap.pixel_at(x, 0), edge);
+                assert_eq!(bitmap.pixel_at(0, y), edge);
             }
         }
     }

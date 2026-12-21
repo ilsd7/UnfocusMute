@@ -24,8 +24,19 @@ impl<const NOTIFY_MESSAGE: u32> Subclass for Hover<NOTIFY_MESSAGE> {
     ) -> LRESULT {
         let display = HWND(id as _);
         let notify = NOTIFY_MESSAGE != REDRAW_ONLY;
+        let feedback = |hot: bool| {
+            if notify {
+                unsafe { send(display, NOTIFY_MESSAGE, usize::from(hot), 0) };
+            } else {
+                set_hover_feedback(hwnd, display, hot);
+                invalidate_control(display);
+                if display != hwnd {
+                    invalidate_control(hwnd);
+                }
+            }
+        };
         match message {
-            WM_ERASEBKGND if notify || display == hwnd => return LRESULT(1),
+            WM_ERASEBKGND => return LRESULT(1),
             WM_SETCURSOR
                 if (notify || u32::from(loword(lparam.0 as u32)) == HTCLIENT)
                     && set_hand_cursor_if_enabled(hwnd) =>
@@ -33,30 +44,20 @@ impl<const NOTIFY_MESSAGE: u32> Subclass for Hover<NOTIFY_MESSAGE> {
                 return LRESULT(1);
             }
             WM_MOUSEMOVE if notify || hovered == 0 => {
-                let tracking = track_mouse_leave(hwnd, TME_LEAVE);
-                if notify {
-                    // 비활성화나 언어 변경으로 숨은 툴팁은 같은 위치에서 마우스가 움직여도 다시 표시
-                    unsafe { send(display, NOTIFY_MESSAGE, 1, 0) };
-                } else if tracking {
-                    set_hover_feedback(hwnd, display, true);
-                    invalidate_control(display);
+                // 비활성화나 언어 변경으로 숨은 툴팁은 같은 위치에서도 다시 표시
+                if track_mouse_leave(hwnd, TME_LEAVE) || notify {
+                    feedback(true);
                 }
             }
-            WM_MOUSELEAVE | WM_NCDESTROY => {
-                if notify {
-                    unsafe { send(display, NOTIFY_MESSAGE, 0, 0) };
-                } else if message == WM_MOUSELEAVE {
-                    set_hover_feedback(hwnd, display, false);
-                    invalidate_control(display);
-                }
-            }
+            WM_MOUSELEAVE => feedback(false),
+            WM_NCDESTROY if notify => feedback(false),
             _ => {}
         }
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }
 }
 
-// 마우스 입력을 받는 창과 다시 그릴 창이 다를 수 있어 그릴 창의 핸들을 서브클래스 ID로 사용
+// 입력을 받는 컨트롤과 함께 갱신할 프레임의 핸들을 서브클래스 ID로 사용
 pub(in super::super) fn set_hover_feedback(hwnd: HWND, display: HWND, hovered: bool) {
     let _ = unsafe {
         Hover::<REDRAW_ONLY>::attach_subclass(hwnd, display.0 as usize, usize::from(hovered))

@@ -7,12 +7,7 @@ use super::{invalidate_control, send};
 use windows::Win32::Globalization::{
     U_COMBINING_SPACING_MARK, U_ENCLOSING_MARK, U_LEFT_TO_RIGHT, U_NON_SPACING_MARK,
     U_RIGHT_TO_LEFT, U_RIGHT_TO_LEFT_ARABIC, UCharCategory, u_charDirection, u_charType,
-    u_isUUppercase,
 };
-
-pub(in super::super) fn is_uppercase(ch: char) -> bool {
-    unsafe { u_isUUppercase(ch as i32) != 0 }
-}
 
 pub(in super::super) fn decode_lossy(units: &[u16]) -> impl Iterator<Item = char> {
     char::decode_utf16(units.iter().copied()).map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER))

@@ -1,14 +1,13 @@
 use super::super::prelude::*;
 use super::{control_is_hovered, invalidate_control, set_transparent_text};
 use crate::windows_app::ui::{
-    drawing::{CENTERED_TEXT, TextPainter, draw_centered_icon},
+    drawing::{CENTERED_TEXT, TextPainter},
     geometry::inset,
     shapes,
     theme::ThemePalette,
     win32::with_window_text,
 };
-use windows::Win32::UI::Controls::ODS_NOFOCUSRECT;
-use windows::Win32::UI::Controls::{ODS_DISABLED, ODS_FOCUS, ODS_SELECTED};
+use windows::Win32::UI::Controls::{ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED};
 
 pub(in super::super) unsafe fn control_paint_message(
     hwnd: HWND,
@@ -55,16 +54,43 @@ impl ButtonState {
     }
 
     pub(in super::super) fn with_hover(draw: &DRAWITEMSTRUCT, hovered: bool) -> Self {
+        let disabled = draw.itemState.0 & ODS_DISABLED.0 != 0;
         Self {
-            hovered,
-            focused: keyboard_focus(draw),
-            pressed: draw.itemState.0 & ODS_SELECTED.0 != 0,
-            disabled: draw.itemState.0 & ODS_DISABLED.0 != 0,
+            hovered: !disabled && hovered,
+            focused: !disabled && keyboard_focus(draw),
+            pressed: !disabled && draw.itemState.0 & ODS_SELECTED.0 != 0,
+            disabled,
         }
     }
 
     pub(in super::super) fn highlighted(&self) -> bool {
         self.hovered || self.focused || self.pressed
+    }
+
+    pub(in super::super) fn fill(&self, palette: &ThemePalette, idle: COLORREF) -> COLORREF {
+        if self.pressed {
+            palette.button_pressed
+        } else {
+            idle
+        }
+    }
+
+    pub(in super::super) fn icon_colors(
+        &self,
+        palette: &ThemePalette,
+    ) -> (COLORREF, COLORREF, Option<COLORREF>) {
+        if let Some((fill, ink)) = self.contrast(palette) {
+            return (fill, ink, Some(ink));
+        }
+        let fill = self.fill(palette, palette.input);
+        if self.highlighted() {
+            let border = palette.input_border(self.focused, false);
+            (fill, palette.text, Some(border))
+        } else if self.disabled {
+            (fill, palette.disabled_text, None)
+        } else {
+            (fill, palette.subtle_text, None)
+        }
     }
 
     pub(in super::super) fn contrast(
@@ -80,15 +106,6 @@ pub(in super::super) fn draw_flat_button(
     font: HGDIOBJ,
     palette: &ThemePalette,
 ) -> bool {
-    draw_flat_button_with_offset(draw, font, palette, 0)
-}
-
-pub(in super::super) fn draw_flat_button_with_offset(
-    draw: &DRAWITEMSTRUCT,
-    font: HGDIOBJ,
-    palette: &ThemePalette,
-    offset_twice: i32,
-) -> bool {
     let hwnd = draw.hwndItem;
     let hdc = draw.hDC;
 
@@ -101,45 +118,30 @@ pub(in super::super) fn draw_flat_button_with_offset(
         (
             palette.button_disabled,
             palette.disabled_text,
-            palette.border,
+            palette.button_disabled_border,
         )
     } else {
-        let background = if state.pressed {
-            palette.button_pressed
-        } else if state.highlighted() {
-            palette.button_hover
+        let hover = state.hovered && !state.pressed;
+        let border = if state.focused {
+            palette.focus_border
+        } else if register && hover {
+            palette.subtle_text
+        } else if register || hover {
+            palette.button_strong_border
         } else {
-            palette.button
+            palette.button_border
         };
-        let border = match (state.focused, register) {
-            (false, _) => palette.button_border,
-            (true, true) => palette.subtle_text,
-            (true, false) => palette.link,
-        };
-        (background, palette.text, border)
+        (state.fill(palette, palette.button), palette.text, border)
     };
 
-    shapes::fill(hdc, &draw.rcItem, palette.page);
-    let button_rect = if register {
-        draw.rcItem
-    } else {
-        inset(draw.rcItem, px(1), px(1))
-    };
-    shapes::rounded(
-        hdc,
-        button_rect,
-        px(12),
-        bg_color,
-        border_color,
-        PS_INSIDEFRAME,
-    );
+    shapes::control_frame(hdc, draw.rcItem, palette.page, bg_color, border_color);
     with_window_text(hwnd, |text| {
         TextPainter::new(hdc, font).wide(
             text,
-            button_rect,
+            draw.rcItem,
             text_color,
             CENTERED_TEXT,
-            Some(button_rect.top + button_rect.bottom - 1 + offset_twice),
+            Some(pixel_center_y_twice(draw.rcItem)),
         );
     });
 
@@ -151,14 +153,12 @@ pub(in super::super) fn draw_input_frame(
     palette: &ThemePalette,
     border_color: COLORREF,
 ) -> bool {
-    shapes::fill(draw.hDC, &draw.rcItem, palette.page);
-    shapes::rounded(
+    shapes::control_frame(
         draw.hDC,
         draw.rcItem,
-        px(12).max(1),
+        palette.page,
         palette.input,
         border_color,
-        PS_INSIDEFRAME,
     );
     true
 }
@@ -171,40 +171,21 @@ pub(in super::super) fn draw_icon_button_on(
     host_background: COLORREF,
 ) -> bool {
     let state = ButtonState::from_draw(draw);
-    let contrast = state.contrast(palette);
+    let (fill, ink, border) = state.icon_colors(palette);
     shapes::fill(draw.hDC, &draw.rcItem, host_background);
-    let fill = if state.pressed {
-        palette.button_pressed
-    } else {
-        palette.selected_row
-    };
-    let border = if state.focused { palette.link } else { fill };
-    let ink = if state.disabled {
-        palette.disabled_text
-    } else if state.hovered {
-        palette.text
-    } else {
-        palette.subtle_text
-    };
-    let (fill, border, ink) = contrast.map_or((fill, border, ink), |(bg, fg)| (bg, fg, fg));
-    if contrast.is_some() || state.highlighted() {
-        shapes::rounded(
-            draw.hDC,
-            inset(draw.rcItem, px(2), px(2)),
-            px(6).max(1) * 2,
-            fill,
-            border,
-            PS_SOLID,
-        );
+    if let Some(border) = border {
+        let (width, height) = rect_size(draw.rcItem);
+        let padding = px(2);
+        let slot = inset(draw.rcItem, padding, padding + (height - width).max(0) / 2);
+        shapes::control_frame(draw.hDC, slot, host_background, fill, border);
     }
-    let offset = i32::from(state.pressed) * px(1);
-    let glyph_rect = edges(
-        draw.rcItem.left + offset,
-        draw.rcItem.top + offset,
-        draw.rcItem.right + offset,
-        draw.rcItem.bottom + offset,
+    TextPainter::new(draw.hDC, icon_font).text(
+        glyph,
+        draw.rcItem,
+        ink,
+        CENTERED_TEXT,
+        Some(pixel_center_y_twice(draw.rcItem)),
     );
-    draw_centered_icon(draw.hDC, icon_font, glyph, glyph_rect, ink);
     true
 }
 

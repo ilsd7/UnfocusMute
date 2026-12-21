@@ -1,7 +1,7 @@
 use super::super::prelude::*;
 use super::super::theme::{ThemeSurface, apply_native_control_theme, resolve_theme};
-use super::super::{drawing, memory_bitmap::MemoryBitmap};
 use crate::{config::ThemePreference, windows_app::error::Result};
+use windows::Win32::UI::Controls::ODT_BUTTON;
 
 pub(in super::super) struct DialogSurface {
     pub(in super::super) theme: ThemeSurface,
@@ -9,7 +9,6 @@ pub(in super::super) struct DialogSurface {
     pub(in super::super) frame: HWND,
     pub(in super::super) edit: HWND,
     preference: ThemePreference,
-    button_offsets: [Option<(u32, i32)>; 3],
 }
 
 impl DialogSurface {
@@ -20,7 +19,6 @@ impl DialogSurface {
             frame: HWND::default(),
             edit: HWND::default(),
             preference,
-            button_offsets: [None; 3],
         }
     }
 
@@ -66,35 +64,8 @@ impl DialogSurface {
     }
 
     pub(in super::super) fn draw_button(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
-        let &(_, offset) = self
-            .button_offsets
-            .iter()
-            .flatten()
-            .find(|(id, _)| *id == draw.CtlID)?;
-        Some(win32::draw_flat_button_with_offset(
-            draw,
-            self.font.handle(),
-            &self.theme.palette,
-            offset,
-        ))
-    }
-
-    // 아랍어는 글자에 따라 기준선 아래로 내려가는 폭이 달라 버튼을 만들 때 문구별로 세로 중심을 측정
-    fn button_offset_twice(&self, label: &str, (width, height): (i32, i32)) -> Option<i32> {
-        let mut mask = MemoryBitmap::new(HDC::default(), width, height)?;
-        let palette = &self.theme.palette;
-        mask.pixels().fill(palette.button.0.swap_bytes() >> 8);
-        let center = height - 1;
-        TextPainter::new(mask.dc(), self.font.handle()).text(
-            label,
-            edges(0, 0, width, height),
-            palette.text,
-            drawing::CENTERED_TEXT,
-            Some(center),
-        );
-        let ink = drawing::visible_ink(palette.text, palette.button);
-        let width = width as usize;
-        Some(center - drawing::text_ink_center_twice(mask.pixels(), width, 0..width, ink)?)
+        (draw.CtlType == ODT_BUTTON)
+            .then(|| win32::draw_flat_button(draw, self.font.handle(), &self.theme.palette))
     }
 
     pub(in super::super) fn draw_edit_frame(&self, draw: &DRAWITEMSTRUCT) -> bool {
@@ -132,9 +103,8 @@ impl DialogButtons {
     pub(in super::super) fn create(
         &self,
         controls: ControlParent,
-        surface: &mut DialogSurface,
+        font: HGDIOBJ,
         [x, y, width, height]: [i32; 4],
-        rtl: bool,
     ) -> Result<[HWND; 3]> {
         let [_, (_, _, middle_width), (_, _, right_width)] = self.0;
         let right = x + width - right_width;
@@ -143,15 +113,7 @@ impl DialogButtons {
         for (i, (id, label, w)) in self.0.into_iter().enumerate() {
             if w > 0 {
                 handles[i] = controls.button(id, label, [positions[i], y, w, height])?;
-                let offset = if rtl {
-                    win32::client_rect(handles[i])
-                        .and_then(|rect| surface.button_offset_twice(label, rect_size(rect)))
-                        .unwrap_or_default()
-                } else {
-                    0
-                };
-                surface.button_offsets[i] = Some((id as u32, offset));
-                win32::set_font(handles[i], surface.font.handle(), true);
+                win32::set_font(handles[i], font, true);
             }
         }
         Ok(handles)

@@ -1,9 +1,7 @@
 use super::footer::{FOOTER_ACTION_PADDING, FOOTER_GAP, FOOTER_LEFT, calculate_info_layout};
 use super::*;
 use crate::config::AppConfig;
-use crate::windows_app::ui::preferences::{
-    COMBO_HEIGHT, HEADING_HEIGHT, THEME_BUTTON_SIZE, centered_top,
-};
+use crate::windows_app::ui::preferences::{COMBO_HEIGHT, HEADING_HEIGHT, centered_top};
 use crate::windows_app::ui::win32;
 
 fn message_only_settings(initial: Preferences) -> (win32::TestWindow, SettingsWindow) {
@@ -116,24 +114,56 @@ fn settings_follow_external_edits_while_the_language_list_is_open() {
 fn paired_settings_controls_share_vertical_centers() {
     assert_eq!(
         centered_top(FORM.theme_row, HEADING_HEIGHT) * 2 + HEADING_HEIGHT,
-        centered_top(FORM.theme_row, THEME_BUTTON_SIZE) * 2 + THEME_BUTTON_SIZE
+        centered_top(FORM.theme_row, ICON_BUTTON_SIZE) * 2 + ICON_BUTTON_SIZE
     );
     assert_eq!(
-        LANGUAGE_CARD_Y * 2 + LANGUAGE_CARD_HEIGHT,
+        LANGUAGE_CARD_Y * 2 + PREFERENCE_ROW_HEIGHT,
         centered_top(FORM.language_row, COMBO_HEIGHT) * 2 + COMBO_HEIGHT
     );
 }
 
 #[test]
+fn footer_focus_line_matches_visible_text() {
+    use crate::windows_app::ui::drawing::{ink_columns, test_draw, visible_ink};
+    use windows::Win32::UI::Controls::ODS_FOCUS;
+
+    let (_window, view) = message_only_settings(Preferences::from(&AppConfig::default()));
+    let p = &view.form.theme.palette;
+    for (button, color) in [
+        (view.footer.folder, p.text),
+        (view.footer.github, p.link_hover),
+    ] {
+        let (mut bitmap, mut draw) = test_draw(button);
+        draw.itemState = ODS_FOCUS;
+        assert_eq!(view.draw(&draw), Some(true));
+        let width = bitmap.stride();
+        let pixels = bitmap.pixels();
+        let visible = visible_ink(color, p.page);
+        let last = pixels
+            .chunks_exact(width)
+            .rposition(|row| row.iter().any(|&p| visible(p)))
+            .unwrap();
+        let columns = |rows| ink_columns(rows, width, width, &visible).unwrap();
+        let (left, right) = columns(&pixels[..(last + 1 - px(1) as usize) * width]);
+        let (start, end) = columns(&pixels[last * width..]);
+        assert!(left.abs_diff(start) <= 1 && right.abs_diff(end) <= 1);
+    }
+}
+
+#[test]
 fn footer_groups_actions_and_aligns_the_version_to_the_content_edge() {
-    let layout = calculate_info_layout(170, 90, 37);
-    let [folder_x, _, folder_width, _] = layout.folder;
-    let [github_x, _, github_width, _] = layout.github;
-    let [version_x, _, version_width, _] = layout.version;
-    assert_eq!(folder_x, FOOTER_LEFT);
     assert_eq!(FOOTER_LEFT + FOOTER_ACTION_PADDING, CONTENT_X);
-    assert!(folder_width >= 170 + 2 * FOOTER_ACTION_PADDING);
-    assert_eq!(github_x, FOOTER_LEFT + folder_width + FOOTER_GAP);
-    assert!(github_x + github_width + FOOTER_GAP <= version_x);
-    assert_eq!(version_x + version_width, CONTENT_RIGHT);
+    for github_text in [90, 120] {
+        let layout = calculate_info_layout(170, github_text, 37);
+        let [folder_x, _, folder_width, _] = layout.folder;
+        let [github_x, _, github_width, _] = layout.github;
+        let [version_x, _, version_width, _] = layout.version;
+        let gap = github_x - folder_x - folder_width;
+        assert_eq!(folder_x, FOOTER_LEFT);
+        assert_eq!(folder_width, 170 + 2 * FOOTER_ACTION_PADDING);
+        assert_eq!(github_width, github_text + 2 * FOOTER_ACTION_PADDING);
+        assert!((FOOTER_GAP / 2..=FOOTER_GAP).contains(&gap));
+        assert!(github_x + github_width + gap <= version_x);
+        assert_eq!(version_x + version_width, CONTENT_RIGHT);
+    }
 }

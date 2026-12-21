@@ -4,7 +4,7 @@ translation! {
     empty_target_list: "登録されたアプリはありません",
     pid_details_help_title: "PID登録について",
     pid_details_help: "通常の登録では、ファイル名が同じプロセスがすべてミュートの対象になります。そのうちの1つだけをミュートするには、PIDにチェックを入れ、一覧から対象のプロセスを選んでください。\n\nアプリを起動し直してPIDが変わった場合は、新しいPIDを登録する必要があります。\n\nアプリによってはウィンドウとオーディオセッションのPIDが異なります。そのため、ファイル名が同じ別のプロセスのウィンドウに切り替えても、ミュートが解除されることがあります。",
-    process_search_placeholder: "アプリを選択、またはファイル名を入力",
+    process_search_placeholder: "アプリを選ぶかファイル名を入力",
     no_audio_apps: "音声を再生中のアプリはありません",
     pid_search_placeholder: "ファイル名またはPIDを入力",
     process_count: "{count} 個のプロセス",

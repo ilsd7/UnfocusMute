@@ -25,6 +25,10 @@ pub(in super::super) fn px(value: i32) -> i32 {
     scale_i32(value, SCALE.get().effective)
 }
 
+pub(in super::super) fn pixel_scale() -> f32 {
+    SCALE.get().effective as f32 / SCALE_BASE as f32
+}
+
 pub(in super::super) fn logical_px_covering(value: i32) -> i32 {
     logical_extent_covering(value, SCALE.get().effective)
 }
@@ -56,12 +60,8 @@ pub(in super::super) fn user_ui_scale() -> i32 {
     SCALE.get().user
 }
 
-pub(in super::super) fn ui_dpi() -> u32 {
-    px(BASE_DPI).max(1) as u32
-}
-
-pub(super) fn font_pixel_height(point_size: i32) -> i32 {
-    -((point_size * ui_dpi() as i32 + 36) / 72)
+pub(super) fn font_pixel_height(point_size: i32, scale: fn(i32) -> i32) -> i32 {
+    -((point_size * scale(BASE_DPI).max(1) + 36) / 72)
 }
 
 fn logical_extent_covering(value: i32, scale: i32) -> i32 {

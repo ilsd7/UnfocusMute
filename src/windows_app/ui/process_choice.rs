@@ -45,6 +45,7 @@ impl<'a> ProcessChoice<'a> {
         })
     }
 }
+
 pub(super) fn compact_group_label(text: &mut Vec<u16>, count: usize) -> Option<usize> {
     const OPEN: u16 = b'(' as u16;
     const CLOSE: u16 = b')' as u16;
@@ -61,14 +62,14 @@ pub(super) fn compact_group_label(text: &mut Vec<u16>, count: usize) -> Option<u
         }
         depth == 0
     })?;
-    let name_len = open.checked_sub(1)?;
-    if text[name_len] != u16::from(b' ') {
+    let end = open.checked_sub(1)?;
+    if text[end] != u16::from(b' ') {
         return None;
     }
     text.truncate(open + 1);
     text.extend(itoa::Buffer::new().format(count).bytes().map(u16::from));
     text.push(CLOSE);
-    Some(name_len)
+    Some(end)
 }
 
 pub(super) enum SearchTerm<'a> {
@@ -281,14 +282,14 @@ mod tests {
     #[test]
     fn short_pid_search_words_filter_the_filename() {
         let choices =
-            ProcessRows::pids([("portal.exe", 101), ("idle.exe", 202), ("chat.exe", 303)]);
+            ProcessRows::pids([("player.exe", 101), ("idle.exe", 202), ("chat.exe", 303)]);
         for (query, expected) in [
-            ("p", "portal.exe"),
+            ("p", "player.exe"),
             ("i", "idle.exe"),
             ("d", "idle.exe"),
             ("ID", "idle.exe"),
-            ("pid 101", "portal.exe"),
-            ("Portal.EXE (PID 101)", "portal.exe"),
+            ("pid 101", "player.exe"),
+            ("Player.EXE (PID 101)", "player.exe"),
         ] {
             let terms = search_terms(query, true);
             let names: Vec<_> = choices
@@ -319,10 +320,8 @@ mod tests {
             let group_count = choice.grouped_count().unwrap();
             assert_eq!(group_count, 3);
             let mut shown: Vec<_> = choice.label.encode_utf16().collect();
-            assert_eq!(
-                compact_group_label(&mut shown, group_count),
-                Some(name.encode_utf16().count())
-            );
+            let end = compact_group_label(&mut shown, group_count).unwrap();
+            assert_eq!(end, name.encode_utf16().count());
             assert_eq!(String::from_utf16(&shown).unwrap(), format!("{name} (3)"));
             assert!(choice.matches_search(&search_terms(&count, false)));
             assert!(choice.matches_search(&search_terms("CHAT 3", false)));

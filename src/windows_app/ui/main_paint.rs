@@ -5,7 +5,7 @@ use super::geometry::scale_edges;
 use super::main_layout::TARGET_PANEL;
 use super::memory_bitmap::{paint_client, paint_item};
 use super::targets::TARGET_NAMED_ROW_HEIGHT;
-use super::theme::active_palette;
+use super::theme::{SETTINGS_ICON_GLYPH, active_palette};
 use super::{AppWindow, popup_menu, shapes};
 use windows::Win32::UI::Controls::{ODT_LISTBOX, ODT_MENU};
 
@@ -27,7 +27,7 @@ pub(super) unsafe fn draw_without_app(lparam: LPARAM) -> Option<LRESULT> {
     paint_item(draw, |draw| {
         let palette = active_palette();
         Some(if draw.CtlID as i32 == ID_PID_DETAILS_HELP {
-            win32::draw_icon_button_on(draw, font, "?", &palette, palette.page)
+            win32::draw_icon_button_on(draw, font, PID_HELP_GLYPH, &palette, palette.page)
         } else {
             win32::draw_flat_button(draw, font, &palette)
         })
@@ -102,15 +102,16 @@ impl AppWindow {
         if draw.CtlType == ODT_MENU {
             return Some(popup_menu::draw(&self.theme, body_font, draw));
         }
+        let palette = &self.theme.palette;
         if draw.CtlID == ID_TARGET_SCROLLBAR as u32 {
             self.target_list
                 .view
                 .scrollbar
-                .draw(self.target_list.hwnd, draw, &self.theme.palette);
+                .draw(self.target_list.hwnd, draw, palette);
             return Some(true);
         }
         if let Some(scope) = &self.search.scope
-            && scope.draw(draw, body_font, &self.theme.palette)
+            && scope.draw(draw, body_font, palette)
         {
             return Some(true);
         }
@@ -124,8 +125,13 @@ impl AppWindow {
             return Some(true);
         }
         (draw.CtlID == ID_SETTINGS as u32).then(|| {
-            self.draw_settings_button(draw);
-            true
+            win32::draw_icon_button_on(
+                draw,
+                self.fonts.icon.handle(),
+                SETTINGS_ICON_GLYPH,
+                palette,
+                palette.page,
+            )
         })
     }
 }
@@ -136,14 +142,7 @@ pub(super) fn paint_surface(hwnd: HWND, dc: HDC) {
         shapes::fill(dc, &client, colors.page);
         let panel = scale_edges(TARGET_PANEL, px);
         if unsafe { RectVisible(dc, &panel).as_bool() } {
-            shapes::rounded(
-                dc,
-                panel,
-                px(20),
-                colors.panel,
-                colors.panel_border,
-                PS_INSIDEFRAME,
-            );
+            shapes::panel(dc, panel, &colors);
         }
     });
 }
@@ -153,7 +152,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn register_button_keeps_neutral_colors_and_full_bounds_in_both_themes() {
+    fn register_button_distinguishes_enabled_and_focused_states_in_both_themes() {
         use crate::windows_app::ui::{drawing::test_draw, theme::ResolvedTheme};
         use windows::Win32::UI::Controls::{ODS_DISABLED, ODS_FLAGS, ODS_FOCUS, ODS_SELECTED};
 
@@ -167,24 +166,31 @@ mod tests {
         let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
         for theme in [ResolvedTheme::Light, ResolvedTheme::Dark] {
             let p = theme.palette();
-            for (state, hover, border, fill) in [
-                (ODS_DISABLED, false, p.border, p.button_disabled),
-                (ODS_FLAGS(0), false, p.button_border, p.button),
-                (ODS_FLAGS(0), true, p.button_border, p.button_hover),
-                (ODS_SELECTED, true, p.button_border, p.button_pressed),
-                (ODS_FOCUS, false, p.subtle_text, p.button_hover),
+            let outline = p.button_strong_border;
+            assert_ne!(outline, p.focus_border);
+            for (state, hover, ink, border, fill) in [
+                (
+                    ODS_DISABLED,
+                    false,
+                    p.disabled_text,
+                    p.button_disabled_border,
+                    p.button_disabled,
+                ),
+                (ODS_FLAGS(0), false, p.text, outline, p.button),
+                (ODS_FLAGS(0), true, p.text, p.subtle_text, p.button),
+                (ODS_SELECTED, true, p.text, outline, p.button_pressed),
+                (ODS_FOCUS, false, p.text, p.focus_border, p.button),
+                (ODS_FOCUS, true, p.text, p.focus_border, p.button),
             ] {
                 win32::set_hover_feedback(button, button, hover);
                 draw.itemState = state;
                 assert!(win32::draw_flat_button(&draw, font, &p));
-                let ink = if state == ODS_DISABLED {
-                    p.disabled_text
-                } else {
-                    p.text
-                };
                 assert_eq!(unsafe { GetTextColor(bitmap.dc()) }, ink);
                 let (x, y) = (rect.right / 2, rect.bottom / 2);
                 assert_eq!(bitmap.pixel_at(px(8), y), fill);
+                let stroke = crate::windows_app::ui::theme::pixel_scale().max(1.0);
+                assert_eq!(bitmap.pixel_at(x, stroke as i32 - 1), border);
+                assert_eq!(bitmap.pixel_at(x, stroke.ceil() as i32), fill);
                 for (x, y) in [(0, y), (rect.right - 1, y), (x, 0), (x, rect.bottom - 1)] {
                     assert_eq!(bitmap.pixel_at(x, y), border);
                 }

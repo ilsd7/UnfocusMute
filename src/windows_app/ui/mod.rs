@@ -3,7 +3,8 @@ mod prelude {
     pub(super) use super::{
         constants::*,
         drawing::TextPainter,
-        geometry::{edges, point, rect_size},
+        geometry::{edges, pixel_center_y_twice, point, rect_size},
+        memory_bitmap::dib_pixel,
         theme::{Surface, ThemePalette, UiFont, px},
         win32::{
             self, Command, ControlMessage, ControlParent, DeviceContext, NativeItems,
@@ -38,7 +39,6 @@ mod dialog;
 mod drawing;
 mod foreground;
 mod geometry;
-mod header_text;
 mod language_prompt;
 mod lifecycle;
 mod main_layout;

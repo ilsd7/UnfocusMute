@@ -186,12 +186,16 @@ impl AppWindow {
         if !added && !self.config.contains_normalized_target(identity) {
             return;
         }
+        let by_mouse = unsafe { GetFocus() } == self.search.register_button
+            && !win32::show_focus_cues(self.hwnd);
         self.search.hide_results();
         self.search.clear(self.strings);
         if added {
             self.refresh_targets();
             self.tick();
-            if let Some(picker) = &self.search.picker {
+            if by_mouse {
+                win32::focus(self.hwnd);
+            } else if let Some(picker) = &self.search.picker {
                 picker.focus_edit();
             }
         }

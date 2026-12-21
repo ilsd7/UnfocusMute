@@ -2,7 +2,7 @@ use super::super::{
     geometry::{pixel_bounds, position_pixels, span_at_center},
     prelude::*,
     shapes,
-    theme::{high_contrast_is_enabled_or_unknown, mix_colors, system_px},
+    theme::{high_contrast_is_enabled_or_unknown, system_px},
 };
 use std::cell::Cell;
 
@@ -113,42 +113,23 @@ impl Scrollbar {
         let thumb = edges(left, top, left + width, bottom);
         draw_thumb(draw.hDC, thumb, color, palette.panel);
         if hot && arrow.min(track_width) >= system_px(10) {
-            let x = (track.left + track.right) / 2;
-            for (y, up) in [
-                (track.top + arrow / 2, true),
-                (track.bottom - (arrow + 1) / 2, false),
-            ] {
-                let ink = palette.scrollbar_hover;
-                shapes::scaled_chevron(draw.hDC, point(x, y), up, ink, system_px);
+            for (y, up) in [(track.top, true), (track.bottom - arrow, false)] {
+                let slot = edges(track.left, y, track.right, y + arrow);
+                shapes::chevron(
+                    draw.hDC,
+                    slot,
+                    system_px(10),
+                    up,
+                    palette.panel,
+                    palette.scrollbar_hover,
+                );
             }
         }
     }
 }
 
 fn draw_thumb(dc: HDC, rect: RECT, color: COLORREF, background: COLORREF) {
-    shapes::fill(dc, &rect, color);
-    // 가느다란 손잡이의 끝이 한 픽셀로 뾰족해지지 않도록 모서리만 부드럽게 그림
-    let (width, height) = rect_size(rect);
-    let diameter = width.min(height);
-    let radius = diameter as f32 / 2.0;
-    for y in 0..diameter / 2 {
-        let dy = radius - y as f32 - 0.5;
-        for x in 0..diameter / 2 {
-            let dx = radius - x as f32 - 0.5;
-            let coverage = (radius + 0.5 - (dx * dx + dy * dy).sqrt()).max(0.0);
-            if coverage >= 1.0 {
-                break;
-            }
-            let edge = mix_colors(background, color, (coverage * 255.0).round() as u32, 255);
-            for col in [rect.left + x, rect.right - 1 - x] {
-                for row in [rect.top + y, rect.bottom - 1 - y] {
-                    unsafe {
-                        let _ = SetPixelV(dc, col, row, edge);
-                    }
-                }
-            }
-        }
-    }
+    shapes::smooth_rounded(dc, rect, rect.right - rect.left, background, color, None);
 }
 
 // 손잡이 위치가 아직 정해지지 않았으면 기본 스크롤바를 그대로 표시

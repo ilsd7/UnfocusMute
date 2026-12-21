@@ -8,7 +8,7 @@ mod tests;
 pub(super) use fonts::{Fonts, UI_FONT_POINTS, UiFont};
 pub(super) use palette::{ThemePalette, mix_colors};
 pub(super) use scale::{
-    logical_px_covering, logical_span_covering, px, set_user_ui_scale, system_px, ui_dpi,
+    logical_px_covering, logical_span_covering, pixel_scale, px, set_user_ui_scale, system_px,
     user_ui_scale,
 };
 
@@ -139,7 +139,22 @@ fn use_native_dark_mode() -> bool {
 thread_local! {
     static APPLYING_THEME: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static ACTIVE_THEME: Cell<ResolvedTheme> = const { Cell::new(ResolvedTheme::Light) };
+    static POPUP_SHADOWS: Cell<bool> = const { Cell::new(false) };
     static HIGH_CONTRAST: Cell<Option<ThemePalette>> = const { Cell::new(None) };
+}
+
+pub(super) fn effect_enabled(action: SYSTEM_PARAMETERS_INFO_ACTION) -> bool {
+    let mut enabled = BOOL(0);
+    unsafe {
+        SystemParametersInfoW(
+            action,
+            0,
+            Some((&raw mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+            && enabled.as_bool()
+    }
 }
 
 pub(super) fn theme_changed(hwnd: HWND, message: u32) -> bool {
@@ -150,13 +165,18 @@ pub(super) fn theme_changed(hwnd: HWND, message: u32) -> bool {
         return false;
     }
     if message != WM_THEMECHANGED || APPLYING_THEME.get() != hwnd {
-        refresh_high_contrast();
+        refresh_visual_settings();
     }
     true
 }
 
-pub(super) fn refresh_high_contrast() {
+pub(super) fn refresh_visual_settings() {
     HIGH_CONTRAST.set(query_high_contrast());
+    POPUP_SHADOWS.set(effect_enabled(SPI_GETDROPSHADOW));
+}
+
+pub(super) fn popup_shadows_enabled() -> bool {
+    POPUP_SHADOWS.get()
 }
 
 pub(super) fn high_contrast_is_enabled_or_unknown() -> bool {

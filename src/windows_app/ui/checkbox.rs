@@ -1,31 +1,21 @@
-mod accent;
+use super::drawing::{CENTERED_TEXT, ELLIPSIZED_LINE, centered_pixel_span};
 use super::prelude::*;
-
-use super::drawing::centered_pixel_span;
-use super::memory_bitmap::edit_region;
 use super::shapes;
-use super::theme::{ResolvedTheme, active_theme, high_contrast_is_enabled_or_unknown, ui_dpi};
-
+use super::theme::{active_palette, high_contrast_is_enabled_or_unknown, mix_colors};
 use windows::Win32::UI::Controls::{
-    BP_CHECKBOX, CBS_CHECKEDDISABLED, CBS_CHECKEDHOT, CBS_CHECKEDNORMAL, CBS_CHECKEDPRESSED,
-    CBS_UNCHECKEDDISABLED, CBS_UNCHECKEDHOT, CBS_UNCHECKEDNORMAL, CBS_UNCHECKEDPRESSED,
     CDDS_PREPAINT, CDIS_FOCUS, CDIS_HOT, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT,
-    DrawThemeBackground, GetThemePartSize, HTHEME, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, TS_DRAW,
+    NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR,
 };
 
-#[link(name = "uxtheme")]
-unsafe extern "system" {
-    #[link_name = "OpenThemeDataForDpi"]
-    fn open_theme_data_for_dpi(hwnd: HWND, class_list: PCWSTR, dpi: u32) -> HTHEME;
-}
-
-/// 기본 체크 표시는 창을 확대해도 그대로라서 창 배율에 맞춰 따로 그림
 pub(super) unsafe fn custom_draw_result(lparam: LPARAM, host_surface: Surface) -> Option<LRESULT> {
     let header = unsafe { (lparam.0 as *const NMHDR).as_ref() }?;
     if header.code != NM_CUSTOMDRAW {
         return None;
     }
-    let style = (unsafe { auto_checkbox_style(header.hwndFrom) })?;
+    let style = unsafe { GetWindowLongPtrW(header.hwndFrom, GWL_STYLE) } as u32;
+    if style & BS_TYPEMASK as u32 != BS_AUTOCHECKBOX as u32 {
+        return None;
+    }
     let draw = unsafe { &*(lparam.0 as *const NMCUSTOMDRAW) };
     let font = HGDIOBJ(unsafe { win32::send(header.hwndFrom, WM_GETFONT, 0, 0) }.0 as _);
     let painted = !font.0.is_null()
@@ -50,73 +40,64 @@ fn draw_scaled_checkbox(
         return false;
     }
 
-    let resolved = active_theme();
-    let palette = resolved.palette();
+    let palette = active_palette();
     let host_background = host_surface.background(&palette);
     let hwnd = draw.hdr.hwndFrom;
     let enabled = unsafe { IsWindowEnabled(hwnd).as_bool() };
     let checked = win32::is_checked(hwnd);
-    let hot = draw.uItemState.contains(CDIS_HOT);
-    let pressed = draw.uItemState.contains(CDIS_SELECTED);
-    let theme_states = match (enabled, pressed, hot) {
-        (false, _, _) => [CBS_UNCHECKEDDISABLED, CBS_CHECKEDDISABLED],
-        (true, true, _) => [CBS_UNCHECKEDPRESSED, CBS_CHECKEDPRESSED],
-        (true, false, true) => [CBS_UNCHECKEDHOT, CBS_CHECKEDHOT],
-        (true, false, false) => [CBS_UNCHECKEDNORMAL, CBS_CHECKEDNORMAL],
-    };
-    let state = theme_states[usize::from(checked)].0;
-
-    let theme = unsafe {
-        Owned::new(open_theme_data_for_dpi(
-            hwnd,
-            windows::core::w!("Button"),
-            ui_dpi(),
-        ))
-    };
-    if theme.is_invalid() {
+    let (width, height) = rect_size(draw.rc);
+    let side = px(shapes::CHECK_SIZE).min(width).min(height);
+    if side <= 0 {
         return false;
     }
-    let Ok(size) =
-        (unsafe { GetThemePartSize(*theme, Some(dc), BP_CHECKBOX.0, state, None, TS_DRAW) })
-    else {
-        return false;
-    };
-
-    let (control_width, control_height) = rect_size(draw.rc);
-    if control_width <= 0 || control_height <= 0 {
-        return false;
-    }
-    let glyph_width = size.cx.clamp(1, control_width);
-    let glyph_height = size.cy.clamp(1, control_height);
-    let visual_center_twice = draw.rc.top + draw.rc.bottom - 1;
-    let (glyph_top, glyph_bottom) = centered_pixel_span(visual_center_twice, glyph_height);
-    let (offset, gap) = if unsafe { GetDlgCtrlID(hwnd) } == ID_TOGGLE_PROCESS_DETAILS {
-        pid_spacing(draw, font, glyph_width, checked, &palette).unwrap_or((0, px(7)))
+    let visual_center_twice = pixel_center_y_twice(draw.rc);
+    let (top, bottom) = centered_pixel_span(visual_center_twice, side);
+    let preferred_gap = px(7);
+    let (offset, gap) = if checked
+        && unsafe { GetDlgCtrlID(hwnd) } == ID_TOGGLE_PROCESS_DETAILS
+        && let Some(room) = pid_room(draw, font, side)
+    {
+        center_pid(room, preferred_gap)
     } else {
-        (0, px(7))
+        (0, preferred_gap)
     };
     let left = draw.rc.left + offset;
-    let glyph_rect = edges(left, glyph_top, left + glyph_width, glyph_bottom);
+    let glyph_rect = edges(left, top, left + side, bottom);
+    let pressed = enabled && draw.uItemState.contains(CDIS_SELECTED);
+    let hot = enabled && draw.uItemState.contains(CDIS_HOT);
 
     shapes::fill(dc, &draw.rc, host_background);
-    if unsafe { DrawThemeBackground(*theme, dc, BP_CHECKBOX.0, state, &glyph_rect, None) }.is_err()
-    {
-        return false;
+    if checked {
+        let fill = if !enabled {
+            palette.disabled_text
+        } else if pressed || hot {
+            let tint = if pressed { 2 } else { 1 };
+            mix_colors(palette.checkbox_checked, palette.text, tint, 8)
+        } else {
+            palette.checkbox_checked
+        };
+        shapes::smooth_rounded(dc, glyph_rect, px(6), host_background, fill, None);
+        shapes::check(dc, glyph_rect, fill, palette.panel);
+    } else {
+        let border = if !enabled {
+            palette.disabled_text
+        } else if hot || pressed {
+            palette.focus_border
+        } else {
+            palette.subtle_text
+        };
+        let fill = if pressed {
+            palette.button_pressed
+        } else {
+            host_background
+        };
+        shapes::smooth_rounded(dc, glyph_rect, px(6), host_background, fill, Some(border));
     }
 
-    if resolved == ResolvedTheme::Dark && enabled && checked {
-        edit_region(dc, glyph_rect, |pixels| {
-            accent::tint(pixels, host_background, palette.checkbox_checked)
-        });
-    }
-
-    if enabled
-        && draw.uItemState.contains(CDIS_FOCUS)
-        && unsafe { win32::send(hwnd, WM_QUERYUISTATE, 0, 0) }.0 & UISF_HIDEFOCUS as isize == 0
-    {
+    if enabled && draw.uItemState.contains(CDIS_FOCUS) && win32::show_focus_cues(hwnd) {
         let mut mark = glyph_rect;
         mark.bottom = (glyph_rect.bottom + px(5)).min(draw.rc.bottom);
-        shapes::focus_underline(dc, mark, palette.link, 2);
+        shapes::focus_underline(dc, mark, palette.focus_border, 2);
     }
 
     let text_rect = RECT {
@@ -138,26 +119,24 @@ fn draw_scaled_checkbox(
             && (!unsafe { GetTextExtentPoint32W(dc, text, &mut size) }.as_bool()
                 || size.cx > text_rect.right.saturating_sub(text_rect.left).max(1));
         let rtl = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_RTLREADING.0 != 0;
-        let format = checkbox_text_format(wraps) | win32::rtl_text_format(rtl);
+        let format = if wraps {
+            DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX
+        } else {
+            ELLIPSIZED_LINE
+        };
         painter.wide(
             text,
             text_rect,
             text_color,
-            format,
+            format | win32::rtl_text_format(rtl),
             Some(visual_center_twice),
         );
     });
     true
 }
 
-fn pid_spacing(
-    draw: &NMCUSTOMDRAW,
-    font: HGDIOBJ,
-    glyph_width: i32,
-    checked: bool,
-    palette: &ThemePalette,
-) -> Option<(i32, i32)> {
-    use super::{choice_combo::toolbar_arrow_inset, drawing, memory_bitmap::MemoryBitmap};
+fn pid_room(draw: &NMCUSTOMDRAW, font: HGDIOBJ, glyph_width: i32) -> Option<i32> {
+    use super::choice_combo::toolbar_arrow_inset;
 
     let hwnd = draw.hdr.hwndFrom;
     let parent = unsafe { GetParent(hwnd) }.ok()?;
@@ -167,49 +146,14 @@ fn pid_spacing(
     };
     let area = win32::control_rect_in_parent(parent, hwnd)?;
     let left_gap = area.left - sibling(ID_SCOPE_FRAME)?.right + toolbar_arrow_inset();
-    let neighbor = sibling(if checked {
-        ID_PID_DETAILS_HELP
-    } else {
-        ID_ADD_SELECTED
-    })?;
-    let help_width = if checked { rect_size(neighbor).0 } else { 0 };
-    let room = neighbor.left - area.left - left_gap - glyph_width;
+    let help = sibling(ID_PID_DETAILS_HELP)?;
+    let room = help.left - area.left - left_gap - glyph_width;
 
     // 글꼴의 여백을 빼고 PID의 마지막 획과 물음표의 첫 획을 기준으로 간격을 맞춤
-    // 포커스나 마우스 위치만 바뀔 때는 이전 측정값을 재사용
-    type Key = (HGDIOBJ, RECT, i32, COLORREF);
-    thread_local! {
-        static LABEL: std::cell::Cell<Option<(Key, i32)>> = const { std::cell::Cell::new(None) };
-    }
-    let key = (font, draw.rc, help_width, palette.page);
-    if let Some((previous, width)) = LABEL.get()
-        && previous == key
-    {
-        return Some(center_pid(room - width, px(7)));
-    }
-    let (w, h) = rect_size(draw.rc);
-    let mut mask = MemoryBitmap::new(draw.hdc, w, h)?;
-    let bg = palette.page.0.swap_bytes() >> 8;
-    let columns = |color| drawing::visible_ink(color, palette.page);
-    mask.pixels().fill(bg);
-    let bounds = edges(0, 0, w, h);
-    let painter = TextPainter::new(mask.dc(), font);
-    let format = checkbox_text_format(false);
-    win32::with_window_text(hwnd, |text| {
-        painter.wide(text, bounds, palette.text, format, None)
-    });
-    let mut width = drawing::ink_columns(mask.pixels(), w as usize, columns(palette.text))
-        .next_back()? as i32
-        + 1;
-    if checked {
-        mask.pixels().fill(bg);
-        let help = edges(0, 0, help_width, h);
-        drawing::draw_centered_icon(mask.dc(), font, "?", help, palette.subtle_text);
-        let ink = columns(palette.subtle_text);
-        width -= drawing::ink_columns(mask.pixels(), w as usize, ink).next()? as i32;
-    }
-    LABEL.set(Some((key, width)));
-    Some(center_pid(room - width, px(7)))
+    let painter = TextPainter::new(draw.hdc, font);
+    let label = painter.ink_span(PID_LABEL, draw.rc, ELLIPSIZED_LINE)?;
+    let question = painter.ink_span(PID_HELP_GLYPH, help, CENTERED_TEXT)?;
+    Some(room + question.start - label.end)
 }
 
 fn center_pid(room: i32, preferred_gap: i32) -> (i32, i32) {
@@ -218,20 +162,6 @@ fn center_pid(room: i32, preferred_gap: i32) -> (i32, i32) {
     // 남는 픽셀이 홀수면 체크 표시와 글자 사이에서 1px을 빼 양쪽 여백을 맞춤
     let spare = room - gap;
     ((spare + 1) / 2, gap - spare % 2)
-}
-
-fn checkbox_text_format(multiline: bool) -> DRAW_TEXT_FORMAT {
-    let layout = if multiline {
-        DT_WORDBREAK
-    } else {
-        DT_SINGLELINE | DT_VCENTER
-    };
-    layout | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX
-}
-
-unsafe fn auto_checkbox_style(hwnd: HWND) -> Option<u32> {
-    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
-    (style & BS_TYPEMASK as u32 == BS_AUTOCHECKBOX as u32).then_some(style)
 }
 
 #[cfg(test)]
@@ -244,5 +174,27 @@ fn pid_spacing_balances_both_sides_even_with_odd_pixel_widths() {
             let available = gap.min(room);
             assert!((available - 1..=available).contains(&inner));
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn check_stays_centered_with_smooth_edges_at_different_scales() {
+    use super::memory_bitmap::MemoryBitmap;
+
+    for side in [13, 20, 39] {
+        let mut bitmap = MemoryBitmap::for_test(side, side);
+        bitmap.pixels().fill(0);
+        shapes::check(
+            bitmap.dc(),
+            edges(0, 0, side, side),
+            COLORREF(0),
+            COLORREF(0xffffff),
+        );
+        let pixels = bitmap.pixels();
+        let w = side as usize;
+        let center = super::drawing::text_ink_center_twice(pixels, w, 0..w, |p| p & 255 >= 128);
+        assert!(center.unwrap().abs_diff(side - 1) <= 1);
+        assert!(pixels.iter().any(|p| (1..255).contains(&(p & 255))));
     }
 }

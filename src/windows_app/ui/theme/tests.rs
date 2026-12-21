@@ -1,4 +1,3 @@
-use super::palette::rgb;
 use super::*;
 
 #[test]
@@ -84,17 +83,7 @@ fn fixed_dark_theme_repaints_with_each_contrast_palette_and_restores_its_colors(
 }
 
 #[test]
-fn dark_palette_matches_selected_visual_reference() {
-    assert_eq!(DARK_PALETTE.page, rgb(19, 19, 19));
-    assert_eq!(DARK_PALETTE.panel, rgb(30, 29, 30));
-    assert_eq!(DARK_PALETTE.input, DARK_PALETTE.button);
-    assert_eq!(DARK_PALETTE.text, rgb(202, 204, 202));
-    assert_eq!(DARK_PALETTE.input_placeholder, rgb(176, 176, 176));
-    assert_eq!(DARK_PALETTE.checkbox_checked, rgb(111, 159, 234));
-}
-
-#[test]
-fn status_and_link_text_stay_readable_in_both_themes() {
+fn text_stays_readable_in_both_themes() {
     fn luminance(color: COLORREF) -> f64 {
         let channel = |shift: u32| {
             let s = f64::from((color.0 >> shift) & 0xff) / 255.0;
@@ -106,24 +95,36 @@ fn status_and_link_text_stay_readable_in_both_themes() {
         };
         0.2126 * channel(0) + 0.7152 * channel(8) + 0.0722 * channel(16)
     }
-    let check = |fg, bg| {
+    let ratio = |fg, bg| {
         let (a, b) = (luminance(fg), luminance(bg));
-        let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    let check = |fg, bg| {
+        let contrast = ratio(fg, bg);
         assert!(contrast >= 4.5, "{fg:?} on {bg:?}: {contrast:.2}");
     };
     for p in [LIGHT_PALETTE, DARK_PALETTE] {
-        for fill in [p.button, p.button_hover, p.button_pressed] {
+        assert!(ratio(p.input_border(false, true), p.input) > ratio(p.border, p.input));
+        let outline = ratio(p.button_strong_border, p.button);
+        assert!(
+            ratio(p.button_border, p.button) < outline && outline < ratio(p.subtle_text, p.button)
+        );
+        for fill in [p.button, p.button_pressed, p.menu_selection] {
             check(p.text, fill);
         }
         check(p.link, p.page);
         check(p.link_hover, p.page);
-        for fg in [
-            p.status_active,
-            p.status_paused,
-            p.status_muted,
-            p.subtle_text,
-        ] {
-            for bg in [p.page, p.panel, p.selected_row] {
+        for fg in [p.text, p.input_placeholder, p.inline_completion] {
+            check(fg, p.input);
+        }
+        for bg in [p.page, p.panel, p.selected_row] {
+            for fg in [
+                p.text,
+                p.subtle_text,
+                p.status_active,
+                p.status_paused,
+                p.status_muted,
+            ] {
                 check(fg, bg);
             }
         }

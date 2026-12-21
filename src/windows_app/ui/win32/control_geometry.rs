@@ -1,7 +1,12 @@
 use super::super::prelude::*;
-use super::window_rect;
+use super::{LineMetrics, window_rect};
 use crate::windows_app::ui::geometry::{move_pixels, positive_rect_size, span_at_center};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
+
+pub(in super::super) fn window_region(hwnd: HWND) -> Option<Owned<HRGN>> {
+    let region = unsafe { Owned::new(CreateRectRgn(0, 0, 0, 0)) };
+    (!region.is_invalid() && unsafe { GetWindowRgn(hwnd, *region) }.0 != 0).then_some(region)
+}
 
 /// SetWindowRgn 성공 시 영역 소유권은 Windows로 넘어감. 실패한 경우에만 직접 해제
 pub(in super::super) fn set_region(hwnd: HWND, region: HRGN, redraw: bool) -> bool {
@@ -28,26 +33,29 @@ pub(in super::super) fn control_rect_in_parent(parent: HWND, control: HWND) -> O
     converted.then(|| edges(top_left.x, top_left.y, bottom_right.x, bottom_right.y))
 }
 
-/// 두 입력란 모두 위아래에 한 픽셀의 테두리와 글꼴 높이 외에 두 픽셀의 여백이 필요함
 pub(in super::super) fn single_line_edit_rect(
     bounds: RECT,
-    text_height: i32,
+    metrics: Option<LineMetrics>,
     (left_inset, right_inset): (i32, i32),
-    optical_offset_y: i32,
     scale: impl Fn(i32) -> i32,
 ) -> RECT {
     let (width, height) = positive_rect_size(bounds);
     let border = scale(1).max(1).min(height / 2);
     let available = (height - 2 * border).max(1);
-    let edit_height = text_height.max(1).saturating_add(scale(2)).min(available);
+    let (edit_height, center) = metrics.map_or((available, available), |line| {
+        (
+            line.height.saturating_add(scale(2)).min(available),
+            line.body_center_twice,
+        )
+    });
     let left = bounds.left.saturating_add(left_inset.clamp(0, width - 1));
     let right = bounds
         .right
         .saturating_sub(right_inset.max(0))
         .max(left.saturating_add(1));
-    let (top, height) = span_at_center(bounds.top.saturating_add(bounds.bottom), edit_height);
-    let top = top.saturating_add(optical_offset_y);
-    edges(left, top, right, top.saturating_add(height))
+    let offset = ((available - center) / 2).clamp(0, available - edit_height);
+    let top = bounds.top.saturating_add(border + offset);
+    edges(left, top, right, top.saturating_add(edit_height))
 }
 
 pub(in super::super) fn move_logical(hwnd: HWND, bounds: [i32; 4], repaint: bool) -> bool {
@@ -127,18 +135,18 @@ mod tests {
     }
 
     #[test]
-    fn single_line_edit_preserves_half_pixel_centers_and_optical_offsets() {
-        for (bottom, offset, expected) in [
-            (52, 1, edges(18, 28, 204, 46)),
-            (53, 0, edges(18, 27, 204, 46)),
-        ] {
-            let bounds = edges(10, 20, 210, bottom);
-            let actual = single_line_edit_rect(bounds, 16, (8, 6), offset, |n| n);
-            assert_eq!(actual, expected);
-            assert_eq!(
-                actual.top + actual.bottom,
-                bounds.top + bounds.bottom + 2 * offset
-            );
+    fn edit_centers_the_font_body_and_stays_inside_the_frame() {
+        let line = LineMetrics {
+            height: 25,
+            body_center_twice: 27,
+        };
+        let rect = |height, milli| {
+            let bounds = edges(10, 20, 210, 20 + height);
+            single_line_edit_rect(bounds, Some(line), (8, 6), |n| (n * milli + 500) / 1000)
+        };
+        for scale in [1499, 1500] {
+            assert_eq!(rect(48, scale), edges(18, 30, 204, 58));
         }
+        assert_eq!(rect(24, 1500), edges(18, 22, 204, 42));
     }
 }

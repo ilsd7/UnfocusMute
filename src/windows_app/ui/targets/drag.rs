@@ -2,7 +2,6 @@ use super::super::AppWindow;
 use super::super::Reload;
 use super::super::geometry::lparam_point;
 use super::super::prelude::*;
-use super::super::theme::mix_colors;
 use super::super::win32::client_rect;
 use super::viewport::{last_row_fits, wheel_lines, wheel_steps, wheel_top};
 use super::{set_top_row, target_list_row_at_client_point, top_row};
@@ -63,10 +62,6 @@ impl TargetDrag {
             row
         }
     }
-}
-
-pub(in super::super) fn preview_ink(ink: COLORREF, surface: COLORREF) -> COLORREF {
-    COLORREF(mix_colors(ink, surface, 1, 4).0 & 0x00ff_ffff)
 }
 
 impl AppWindow {
@@ -315,10 +310,8 @@ impl super::TargetList {
         let list = self.hwnd;
         unsafe {
             let _ = KillTimer(Some(list), SCROLL_TIMER);
-            if GetCapture() == list {
-                let _ = ReleaseCapture();
-            }
         }
+        win32::release_capture(list);
         if drag.active() {
             self.redraw();
         }

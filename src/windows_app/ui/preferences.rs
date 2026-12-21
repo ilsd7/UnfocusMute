@@ -1,4 +1,5 @@
 mod behavior_checks;
+use super::drawing::ELLIPSIZED_LINE;
 use super::prelude::*;
 pub(super) use behavior_checks::BehaviorChecks;
 
@@ -13,7 +14,6 @@ use crate::i18n::Language;
 
 pub(super) const COMBO_HEIGHT: i32 = 24;
 pub(super) const CHECK_HEIGHT: i32 = 26;
-pub(super) const THEME_BUTTON_SIZE: i32 = 32;
 pub(super) const HEADING_HEIGHT: i32 = 22;
 
 pub(super) struct PreferenceFormSpec {
@@ -42,9 +42,9 @@ pub(super) struct PreferenceForm {
     pub(super) body_font: UiFont,
     action_font: UiFont,
     pub(super) combo: ChoiceCombo,
-    pub(super) language_label: HWND,
-    pub(super) theme_label: HWND,
-    pub(super) theme_button: HWND,
+    language_label: HWND,
+    theme_label: HWND,
+    theme_button: HWND,
     pub(super) checks: BehaviorChecks,
     layout: &'static PreferenceFormSpec,
 }
@@ -66,20 +66,17 @@ impl PreferenceForm {
         layout: &'static PreferenceFormSpec,
     ) -> Result<Self> {
         let (left, right) = layout.columns;
-        let theme_x = right - THEME_BUTTON_SIZE;
+        let theme_x = right - ICON_BUTTON_SIZE;
         let surface = layout.surface;
         let panel = surface == Surface::Panel;
         let combo_right = if panel { right } else { theme_x - 8 };
         let heading = |text, row, end| {
-            let (style, gap, h) = if panel {
-                (SS_OWNERDRAW_STYLE, 12, HEADING_HEIGHT)
-            } else {
-                (SS_CENTERIMAGE_STYLE | SS_NOPREFIX_STYLE, 8, COMBO_HEIGHT)
-            };
+            let gap = if panel { 12 } else { 8 };
+            let top = centered_top(row, HEADING_HEIGHT);
             controls.label(
                 text,
-                style,
-                [left, centered_top(row, h), end - gap - left, h],
+                SS_OWNERDRAW_STYLE,
+                [left, top, end - gap - left, HEADING_HEIGHT],
             )
         };
         let theme = ThemeSurface::current();
@@ -112,7 +109,7 @@ impl PreferenceForm {
         } else {
             HWND::default()
         };
-        let side = THEME_BUTTON_SIZE;
+        let side = ICON_BUTTON_SIZE;
         let bounds = [theme_x, centered_top(layout.theme_row, side), side, side];
         let label = theme.resolved.action_label(values.language);
         let theme_button = controls.button(layout.theme_id, label, bounds)?;
@@ -147,19 +144,31 @@ impl PreferenceForm {
         };
         if !self.theme_label.is_invalid() {
             center(self.theme_label, theme_center, HEADING_HEIGHT);
-            center(self.language_label, language_center, HEADING_HEIGHT);
         }
-        center(self.theme_button, theme_center, THEME_BUTTON_SIZE);
+        center(self.language_label, language_center, HEADING_HEIGHT);
+        center(self.theme_button, theme_center, ICON_BUTTON_SIZE);
         self.combo
             .center_display_vertically(hwnd, language_center, COMBO_HEIGHT);
     }
 
     pub(super) fn draw(&self, draw: &DRAWITEMSTRUCT) -> Option<bool> {
         let theme = &self.theme;
-        if self
-            .combo
-            .draw(draw, self.body_font.handle(), &theme.palette)
-        {
+        let font = self.body_font.handle();
+        let background = self.layout.surface.background(&theme.palette);
+        if draw.hwndItem == self.language_label || draw.hwndItem == self.theme_label {
+            let rect = draw.rcItem;
+            super::shapes::fill(draw.hDC, &rect, background);
+            win32::with_window_text(draw.hwndItem, |label| {
+                TextPainter::new(draw.hDC, font).wide(
+                    label,
+                    rect,
+                    theme.palette.text,
+                    ELLIPSIZED_LINE | win32::rtl_text_format(self.values.language.is_rtl()),
+                    Some(pixel_center_y_twice(rect)),
+                );
+            });
+            Some(true)
+        } else if self.combo.draw(draw, font, &theme.palette) {
             Some(true)
         } else if draw.CtlID == self.layout.theme_id as u32 {
             Some(win32::draw_icon_button_on(
@@ -167,7 +176,7 @@ impl PreferenceForm {
                 self.action_font.handle(),
                 theme.resolved.action_glyph(),
                 &theme.palette,
-                self.layout.surface.background(&theme.palette),
+                background,
             ))
         } else {
             None

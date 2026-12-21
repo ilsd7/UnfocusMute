@@ -8,7 +8,7 @@ use super::message_dialog::{DialogOwner, IssueDialogContent};
 use super::runtime_state::MonitorPhase;
 use super::single_instance::{Handoff, Startup, StartupLease};
 use super::status::StatusIssue;
-use super::theme::refresh_high_contrast;
+use super::theme::refresh_visual_settings;
 use super::win32::{WindowClass, dispatch_dialog_message, dispatch_message, get_message};
 use super::window_position::initial_window_placement;
 use super::{AppWindow, main_window_should_be_shown, single_instance, window_proc};
@@ -252,7 +252,7 @@ fn initialize_resources() -> Result<WindowResources> {
     if !unsafe { InitCommonControlsEx(&classes).as_bool() } {
         return Err(AppError::from("initialize common controls"));
     }
-    refresh_high_contrast();
+    refresh_visual_settings();
     let instance = module_instance().context("get module handle")?;
     Ok(unsafe { WindowResources::load(instance) })
 }

@@ -7,37 +7,37 @@ use super::search_picker::SEARCH_PICKER_HEIGHT;
 use super::theme::{ResolvedTheme, apply_native_control_theme, resolve_theme};
 use super::win32::{measure_padded_text_width_px, move_logical, set_text};
 use super::window_position::update_user_scale_from_window;
-use super::{AppWindow, ProcessSource, theme};
+use super::{AppWindow, theme};
 use crate::i18n::APP_TITLE;
 
 const HEADER_PADDING: i32 = 9;
-const HEADER_ROW: RECT = edges(20, HEADER_PADDING, WINDOW_WIDTH - 36, HEADER_PADDING + 28);
+const HEADER_ROW: RECT = edges(
+    14,
+    HEADER_PADDING,
+    WINDOW_WIDTH - 30,
+    HEADER_PADDING + ICON_BUTTON_SIZE,
+);
 const HEADER_ITEM_GAP: i32 = 14;
 const TOOLBAR_GAP: i32 = 8;
+const PID_GAP: i32 = 6;
 const SECTION_GAP: i32 = 10;
 pub(super) const TARGET_TEXT_INSET: i32 = 14;
 pub(super) const TARGET_LIST_INSET: i32 = 4;
 const SEARCH_TOOLBAR: RECT = {
     let top = HEADER_ROW.bottom + HEADER_PADDING;
-    edges(
-        HEADER_ROW.left - 6,
+    RECT {
         top,
-        HEADER_ROW.right + 6,
-        top + SEARCH_PICKER_HEIGHT + SECTION_GAP,
-    )
+        bottom: top + SEARCH_PICKER_HEIGHT + SECTION_GAP,
+        ..HEADER_ROW
+    }
 };
-pub(super) const TARGET_PANEL: RECT = edges(
-    SEARCH_TOOLBAR.left,
-    SEARCH_TOOLBAR.bottom,
-    SEARCH_TOOLBAR.right,
-    WINDOW_HEIGHT - 56,
-);
-pub(super) const HEADER_STATUS_ICON_WIDTH: i32 = 14;
+pub(super) const TARGET_PANEL: RECT = RECT {
+    top: SEARCH_TOOLBAR.bottom,
+    bottom: WINDOW_HEIGHT - 56,
+    ..SEARCH_TOOLBAR
+};
 pub(super) const HEADER_STATUS_HORIZONTAL_PADDING: i32 = 1;
-pub(super) const HEADER_TEXT_OFFSET: i32 =
-    HEADER_STATUS_HORIZONTAL_PADDING + HEADER_STATUS_ICON_WIDTH + 5;
-pub(super) const SETTINGS_ICON_SIZE: i32 = 16;
-pub(super) const SETTINGS_TEXT_OFFSET: i32 = SETTINGS_ICON_SIZE + 6;
+pub(super) const HEADER_TEXT_OFFSET: i32 = ICON_BUTTON_SIZE / 2 + 12;
 const EMPTY_TITLE_BOUNDS: [i32; 4] = {
     let title_column = inset(TARGET_PANEL, TARGET_TEXT_INSET, 0);
     let (width, _) = rect_size(title_column);
@@ -55,10 +55,10 @@ fn position_target_list(list: HWND) {
 
 struct SearchToolbarLayout {
     search: [i32; 4],
+    add: [i32; 4],
     scope: [i32; 4],
     pid: [i32; 4],
     help: [i32; 4],
-    add: [i32; 4],
 }
 
 impl AppWindow {
@@ -178,26 +178,23 @@ impl AppWindow {
     fn search_toolbar(&self) -> SearchToolbarLayout {
         let measure = TextMeasure::new(self.hwnd, self.fonts.body.handle());
         let add_width = (measure.width(self.strings.add_selected()) + 34).clamp(76, 150);
-        let add_x = SEARCH_TOOLBAR.right - add_width;
-        let label = match self.search.source {
-            ProcessSource::AudioSessions => self.strings.show_audio_sessions(),
-            ProcessSource::AllProcesses => self.strings.show_all_processes(),
-        };
+        let label = self.strings.process_sources()[self.search.source as usize];
         let scope_width = Surface::Toolbar.field_width(measure.width(label));
-        let pid_width = measure.width("PID") + 24;
+        let pid_width = measure.width(PID_LABEL) + 24;
         let help_width = if self.search.by_pid { 20 } else { 0 };
-        let pid_x = add_x - TOOLBAR_GAP - help_width - pid_width;
-        let scope_x = pid_x - TOOLBAR_GAP - scope_width;
+        let pid_x = SEARCH_TOOLBAR.right - help_width - pid_width;
+        let scope_x = pid_x - PID_GAP - scope_width;
+        let add_x = scope_x - TOOLBAR_GAP - add_width;
         let bounds = |x, width| [x, SEARCH_TOOLBAR.top, width, SEARCH_PICKER_HEIGHT];
         SearchToolbarLayout {
             search: bounds(
                 SEARCH_TOOLBAR.left,
-                scope_x - TOOLBAR_GAP - SEARCH_TOOLBAR.left,
+                add_x - TOOLBAR_GAP - SEARCH_TOOLBAR.left,
             ),
+            add: bounds(add_x, add_width),
             scope: bounds(scope_x, scope_width),
             pid: bounds(pid_x, pid_width),
             help: bounds(pid_x + pid_width, help_width),
-            add: bounds(add_x, add_width),
         }
     }
 
@@ -210,9 +207,9 @@ impl AppWindow {
             scope.layout(row.scope);
         }
         for (control, bounds) in [
+            (self.search.register_button, row.add),
             (self.search.pid_toggle, row.pid),
             (self.search.pid_help, row.help),
-            (self.search.register_button, row.add),
         ] {
             move_logical(control, bounds, false);
         }
@@ -223,13 +220,9 @@ impl AppWindow {
     }
 
     pub(super) fn layout_header(&self, issue_visible: bool) {
-        let width = |font, text| measure_padded_text_width_px(self.hwnd, font, text);
-        let layout = fit_header_row(
-            width(self.fonts.list.handle(), self.status.header),
-            width(self.fonts.body.handle(), self.strings.settings_title()),
-            issue_visible,
-            px,
-        );
+        let width =
+            measure_padded_text_width_px(self.hwnd, self.fonts.list.handle(), self.status.header);
+        let layout = fit_header_row(width, issue_visible, px);
         for (control, bounds) in [
             (self.header.status, layout.status),
             (self.header.issue_message, layout.issue),
@@ -288,16 +281,10 @@ struct HeaderRowLayout {
     settings: RECT,
 }
 
-fn fit_header_row(
-    text_width: i32,
-    settings_text_width: i32,
-    has_issue: bool,
-    scale: impl Fn(i32) -> i32,
-) -> HeaderRowLayout {
+fn fit_header_row(text_width: i32, has_issue: bool, scale: impl Fn(i32) -> i32) -> HeaderRowLayout {
     // 그릴 때와 같은 픽셀 단위로 여백을 더해야 소수 배율에서 글자 폭이 줄지 않음
     let row = scale_edges(HEADER_ROW, &scale);
-    let settings_width = scale(SETTINGS_TEXT_OFFSET) + settings_text_width;
-    let settings_x = (row.right - settings_width).max(row.left);
+    let settings_x = row.right - rect_size(row).1;
     let text_x = row.left + scale(HEADER_TEXT_OFFSET);
     let available = (settings_x - scale(HEADER_ITEM_GAP) - text_x).max(1);
     let issue_x = text_x - scale(HEADER_STATUS_HORIZONTAL_PADDING);
@@ -318,14 +305,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toolbar_fits_the_selected_label_and_keeps_pid_and_add_in_place() {
+    fn toolbar_pairs_search_with_register_and_keeps_pid_on_the_right() {
+        use super::super::ProcessSource;
         use crate::i18n::Language;
 
         let window = win32::TestWindow::hidden([0; 4]);
         let mut app = AppWindow::for_test(Default::default(), Some(HWND::default()));
         app.hwnd = window.controls.hwnd;
         let original = theme::user_ui_scale();
-        for scale in [1000, 1125, 1250, 1500, 1750, 2000] {
+        for scale in [1000, 1040, 1125, 1208, 1250, 1500, 1750, 2000, 3000] {
             theme::set_user_ui_scale(scale);
             app.fonts = theme::Fonts::new();
             let measure = TextMeasure::new(app.hwnd, app.fonts.body.handle());
@@ -341,28 +329,36 @@ mod tests {
                             app.search.source = source;
                             app.search_toolbar()
                         });
+                    assert!(audio.search[2] >= measure.width(app.strings.no_audio_apps()) + 41);
                     assert_eq!(audio.pid, all.pid);
                     assert_eq!(audio.help, all.help);
-                    assert_eq!(audio.add, all.add);
+                    assert_eq!(audio.add[2], all.add[2]);
                     for (row, label) in [audio, all].iter().zip(app.strings.process_sources()) {
-                        assert_eq!(row.scope[2], measure.width(label) + 21);
-                        assert_eq!(row.search[0], TARGET_PANEL.left);
-                        assert_eq!(row.search[0] + row.search[2] + TOOLBAR_GAP, row.scope[0]);
-                        assert_eq!(row.scope[0] + row.scope[2] + TOOLBAR_GAP, row.pid[0]);
-                        assert_eq!(row.add[0] + row.add[2], TARGET_PANEL.right);
+                        let [x, _, width, _] = row.scope;
+                        let text =
+                            Surface::Toolbar.choice_text_rect(edges(px(x), 0, px(x + width), 0));
+                        assert!(
+                            text.right - text.left > px(measure.width(label)),
+                            "{lang:?}, {scale}, {label}"
+                        );
                         assert!(row.add[2] >= measure.width(app.strings.add_selected()) + 16);
                         assert!(
                             row.search[2] >= measure.width(cue) + 41,
                             "{lang:?}, {scale}, {by_pid}, {label}"
                         );
-                        let mut end = row.search[0];
-                        for [x, y, width, height] in
-                            [row.search, row.scope, row.pid, row.help, row.add]
-                        {
-                            assert!(x >= end);
+                        let mut end = TARGET_PANEL.left;
+                        for ([x, y, width, height], gap) in [
+                            (row.search, 0),
+                            (row.add, TOOLBAR_GAP),
+                            (row.scope, TOOLBAR_GAP),
+                            (row.pid, PID_GAP),
+                            (row.help, 0),
+                        ] {
+                            assert_eq!(x, end + gap);
                             assert_eq!((y, height), (SEARCH_TOOLBAR.top, SEARCH_PICKER_HEIGHT));
                             end = x + width;
                         }
+                        assert_eq!(end, TARGET_PANEL.right);
                     }
                 }
             }
@@ -375,9 +371,10 @@ mod tests {
         for milli in [750, 1000, 1125, 1250, 1667, 2000] {
             let scale = |n| (n * milli + 500) / 1000;
             let start = scale(HEADER_ROW.left) + scale(HEADER_TEXT_OFFSET);
+            let pad = scale(HEADER_STATUS_HORIZONTAL_PADDING);
             for text_width in [0, 74, 111] {
-                let normal = fit_header_row(text_width, 112, false, scale);
-                let error = fit_header_row(text_width, 112, true, scale);
+                let normal = fit_header_row(text_width, false, scale);
+                let error = fit_header_row(text_width, true, scale);
                 let above = normal.status.top;
                 let below = scale(SEARCH_TOOLBAR.top) - normal.status.bottom;
                 assert!(above.abs_diff(below) <= 1);
@@ -386,19 +383,16 @@ mod tests {
                     assert_eq!((button.top, button.bottom), (above, normal.status.bottom));
                 }
                 assert_eq!(error.status.right, error.issue.left);
-                assert_eq!(
-                    error.issue.left + scale(HEADER_STATUS_HORIZONTAL_PADDING),
-                    start
-                );
-                assert_eq!(
-                    error.issue.right - error.issue.left,
-                    text_width + 2 * scale(HEADER_STATUS_HORIZONTAL_PADDING)
-                );
+                assert_eq!(error.issue.left + pad, start);
+                assert_eq!(rect_size(error.issue).0, text_width + 2 * pad);
                 assert_eq!(error.issue.right, normal.status.right);
                 assert_eq!(normal.settings, error.settings);
-                assert_eq!(error.settings.right, scale(HEADER_ROW.right));
+                let (width, height) = rect_size(normal.settings);
+                assert_eq!(width, height);
+                assert_eq!(normal.status.left, scale(TARGET_PANEL.left));
+                assert_eq!(normal.settings.right, scale(TARGET_PANEL.right));
             }
-            let long = fit_header_row(i32::MAX, 112, true, scale);
+            let long = fit_header_row(i32::MAX, true, scale);
             assert_eq!(
                 long.issue.right + scale(HEADER_ITEM_GAP),
                 long.settings.left

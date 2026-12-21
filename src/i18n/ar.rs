@@ -12,7 +12,7 @@ translation! {
     toggle_search_results: "إظهار نتائج البحث أو إخفاؤها",
     search_results: "نتائج البحث",
     registered_apps: "التطبيقات المسجّلة",
-    show_audio_sessions: "تطبيقات تستخدم الصوت",
+    show_audio_sessions: "تطبيقات بصوت",
     show_all_processes: "كل التطبيقات",
     add_selected: "تسجيل",
     remove_selected: "إزالة من القائمة",

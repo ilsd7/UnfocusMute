@@ -1,6 +1,10 @@
-use super::geometry::{positive_rect_size, span_at_center};
+mod line;
+mod process;
+use super::geometry::positive_rect_size;
 use super::prelude::*;
-use super::win32::{measure_selected_text, set_transparent_text, text_metrics, with_utf16};
+use super::win32::{measure_selected_text, set_transparent_text, with_utf16};
+use line::Anchor;
+use std::ops::Range;
 
 const DRAW_TEXT_STACK_BUFFER_LEN: usize = 256;
 pub(super) const SINGLE_LINE: DRAW_TEXT_FORMAT =
@@ -9,150 +13,120 @@ pub(super) const ELLIPSIZED_LINE: DRAW_TEXT_FORMAT =
     DRAW_TEXT_FORMAT(SINGLE_LINE.0 | DT_END_ELLIPSIS.0);
 pub(super) const CENTERED_TEXT: DRAW_TEXT_FORMAT = DRAW_TEXT_FORMAT(SINGLE_LINE.0 | DT_CENTER.0);
 
-/// 어느 테마에서도 흐린 가장자리를 빼고 잴 수 있게 글자와 배경의 밝기 차이를 사용
-pub(super) fn visible_ink(color: COLORREF, background: COLORREF) -> impl Fn(u32) -> bool {
-    let luma = |p: u32| ((p >> 16) & 255) * 2126 + ((p >> 8) & 255) * 7152 + (p & 255) * 722;
-    let bg = luma(background.0.swap_bytes() >> 8);
-    let contrast = luma(color.0.swap_bytes() >> 8).abs_diff(bg);
-    move |p| contrast != 0 && luma(p).abs_diff(bg) * 4 >= contrast
+fn luma(p: u32) -> u32 {
+    ((p >> 16) & 255) * 2126 + ((p >> 8) & 255) * 7152 + (p & 255) * 722
 }
 
-pub(super) fn ink_columns<'a>(
-    pixels: &'a [u32],
+/// 어느 테마에서도 흐린 가장자리를 빼고 잴 수 있게 글자와 배경의 밝기 차이를 사용
+pub(super) fn visible_ink(color: COLORREF, background: COLORREF) -> impl Fn(u32) -> bool {
+    let blank = dib_pixel(background);
+    let bg = luma(blank);
+    let contrast = luma(dib_pixel(color)).abs_diff(bg);
+    move |p| p != blank && contrast != 0 && luma(p).abs_diff(bg) * 4 >= contrast
+}
+
+pub(super) fn ink_columns(
+    pixels: &[u32],
+    stride: usize,
     width: usize,
-    visible: impl Fn(u32) -> bool + 'a,
-) -> impl DoubleEndedIterator<Item = usize> + 'a {
-    (0..width).filter(move |&x| pixels.chunks_exact(width).any(|row| visible(row[x])))
+    visible: impl Fn(u32) -> bool,
+) -> Option<(usize, usize)> {
+    let mut columns =
+        (0..width).filter(|&x| pixels.chunks_exact(stride).any(|row| visible(row[x])));
+    let first = columns.next()?;
+    Some((first, columns.next_back().unwrap_or(first)))
 }
 
 pub(super) fn text_ink_center_twice(
     pixels: &[u32],
-    width: usize,
-    columns: std::ops::Range<usize>,
+    stride: usize,
+    columns: Range<usize>,
     visible: impl Fn(u32) -> bool,
 ) -> Option<i32> {
-    let rows = pixels.chunks_exact(width);
-    let mut ink_rows = rows.enumerate().filter_map(|(y, row)| {
-        row[columns.clone()]
-            .iter()
-            .any(|&p| visible(p))
-            .then_some(y as i32)
-    });
-    let top = ink_rows.next()?;
-    let bottom = ink_rows.next_back().unwrap_or(top);
+    let (top, bottom) = ink_rows(pixels, stride, columns, visible)?;
     Some(top + bottom)
 }
 
-pub(super) fn draw_target_selection(hdc: HDC, row: RECT, color: COLORREF) {
-    let mut selected = super::geometry::inset(row, px(2), px(3));
-    // 테두리 펜이 없으면 GDI는 오른쪽과 아래쪽을 한 픽셀씩 덜 그림
-    selected.right += 1;
-    selected.bottom += 1;
-    super::shapes::fill_rounded(hdc, selected, px(12), color);
-}
-
-/// DT_VCENTER의 기준은 글꼴의 줄 높이. 아이콘이 실제로 그려지는 위치와는 어긋날 수 있음
-pub(super) fn draw_centered_icon(
-    hdc: HDC,
-    font: HGDIOBJ,
-    glyph: &str,
-    rect: RECT,
-    color: COLORREF,
-) {
-    let Some(first) = glyph.chars().next() else {
-        return;
-    };
-    let painter = TextPainter::new(hdc, font);
-    let center_twice = rect.top + rect.bottom - 1;
-    if !draw_selected_glyph(hdc, first, rect, center_twice, color) {
-        painter.text(glyph, rect, color, CENTERED_TEXT, Some(center_twice));
+pub(super) fn ink_centroid_twice(
+    pixels: &[u32],
+    stride: usize,
+    columns: Range<usize>,
+    visible: impl Fn(u32) -> bool,
+) -> Option<i32> {
+    if columns.is_empty() {
+        return None;
     }
-}
-
-fn draw_selected_glyph(
-    hdc: HDC,
-    glyph: char,
-    glyph_rect: RECT,
-    target_center_twice: i32,
-    color: COLORREF,
-) -> bool {
-    unsafe {
-        let Some(metrics) = selected_glyph_metrics(hdc, glyph) else {
-            return false;
-        };
-        let baseline = round_half_down(target_center_twice - glyph_center_from_baseline(metrics));
-        let previous_alignment = SetTextAlign(hdc, TA_CENTER | TA_BASELINE);
-        if previous_alignment == u32::MAX {
-            return false;
-        }
-        set_transparent_text(hdc, color);
-        let glyph_wide = [glyph as u16];
-        let drawn = TextOutW(
-            hdc,
-            (glyph_rect.left + glyph_rect.right) / 2,
-            baseline,
-            &glyph_wide,
-        )
-        .as_bool();
-        let _ = SetTextAlign(hdc, TEXT_ALIGN_OPTIONS(previous_alignment));
-        drawn
+    // 모음 부호나 꼬리 획에 쏠리지 않도록 각 줄의 글자 픽셀 수로 가중 평균
+    let mut count = 0;
+    let mut sum = 0;
+    for (y, row) in pixels.chunks_exact(stride).enumerate() {
+        let weight = row[columns.clone()].iter().filter(|&&p| visible(p)).count() as i64;
+        count += weight;
+        sum += weight * y as i64;
     }
+    (count > 0).then(|| (2 * sum / count) as i32)
 }
 
-pub(super) fn selected_text_center(hdc: HDC, rect: RECT, reference: char) -> Option<i32> {
-    let metrics = text_metrics(hdc)?;
-    let extra_height = (rect.bottom - rect.top - metrics.tmHeight).max(0);
-    let baseline = rect.top + extra_height / 2 + metrics.tmAscent;
-    let glyph = selected_glyph_metrics(hdc, reference)?;
-    Some(2 * baseline + glyph_center_from_baseline(glyph))
+pub(super) fn ink_offset(center_twice: Option<i32>, target_twice: i32) -> i32 {
+    center_twice.map_or(0, |y| (target_twice - y).div_euclid(2))
 }
 
-fn glyph_center_from_baseline(metrics: GLYPHMETRICS) -> i32 {
-    metrics.gmBlackBoxY as i32 - 1 - 2 * metrics.gmptGlyphOrigin.y
+pub(super) fn ink_rows(
+    pixels: &[u32],
+    stride: usize,
+    columns: Range<usize>,
+    visible: impl Fn(u32) -> bool,
+) -> Option<(i32, i32)> {
+    let mut rows = pixels
+        .chunks_exact(stride)
+        .enumerate()
+        .filter(|(_, row)| row[columns.clone()].iter().any(|&p| visible(p)));
+    let (top, _) = rows.next()?;
+    let bottom = rows.next_back().map_or(top, |(y, _)| y);
+    Some((top as i32, bottom as i32))
+}
+
+pub(super) fn draw_target_selection(hdc: HDC, row: RECT, palette: &ThemePalette) {
+    let selected = super::geometry::inset(row, px(2), px(3));
+    super::shapes::smooth_rounded(
+        hdc,
+        selected,
+        px(12),
+        palette.panel,
+        palette.selected_row,
+        None,
+    );
 }
 
 pub(super) struct TextPainter {
     dc: HDC,
-    _font: SelectedGdiObject,
+    font: HGDIOBJ,
+    _selection: SelectedGdiObject,
 }
 
 impl TextPainter {
     pub(super) fn new(dc: HDC, font: HGDIOBJ) -> Self {
         Self {
             dc,
-            _font: SelectedGdiObject::select(dc, font),
+            font,
+            _selection: SelectedGdiObject::select(dc, font),
         }
     }
 
-    pub(super) fn process_label(&self, label: &str, bounds: RECT, color: COLORREF) {
-        with_utf16(label, None, &mut [0; DRAW_TEXT_STACK_BUFFER_LEN], |wide| {
-            self.process_label_wide(wide, bounds, color);
-        });
-    }
-
-    pub(super) fn process_label_wide(
+    pub(super) fn ink_span(
         &self,
-        mut label: &mut [u16],
-        mut bounds: RECT,
-        color: COLORREF,
-    ) {
-        // 같은 파일명의 프로세스를 구별할 수 있도록 긴 이름만 줄이고 PID는 끝까지 표시
-        let prefix = b" (PID ".map(u16::from);
-        let width = |text: &mut [u16]| measure_selected_text(self.dc, text, 0, SINGLE_LINE).1.right;
-        if label.ends_with(&[b')' as u16])
-            && let Some(split) = label.windows(prefix.len()).rposition(|part| part == prefix)
-            && width(label) > bounds.right - bounds.left
-        {
-            let (name, suffix) = label.split_at_mut(split);
-            let mut tag = bounds;
-            tag.left = (tag.right - width(suffix)).max(tag.left);
-            bounds.right = tag.left;
-            self.wide(suffix, tag, color, SINGLE_LINE, None);
-            label = name;
-        }
-        self.wide(label, bounds, color, ELLIPSIZED_LINE, None);
+        text: &str,
+        rect: RECT,
+        format: DRAW_TEXT_FORMAT,
+    ) -> Option<Range<i32>> {
+        let mut buf = [0; DRAW_TEXT_STACK_BUFFER_LEN];
+        let ink = with_utf16(text, None, &mut buf, |s| {
+            self.line_ink(s, rect, format, Anchor::Label)
+        })?;
+        Some(ink.left + ink.dx..ink.right + ink.dx)
     }
 
+    /// 한 줄을 정렬하면 실제 글자가 차지한 좌우 범위를 반환
     pub(super) fn text(
         &self,
         text: &str,
@@ -160,86 +134,69 @@ impl TextPainter {
         color: COLORREF,
         format: DRAW_TEXT_FORMAT,
         center: Option<i32>,
-    ) {
-        if !text.is_empty() {
-            with_utf16(text, None, &mut [0; DRAW_TEXT_STACK_BUFFER_LEN], |wide| {
-                self.wide(wide, rect, color, format, center);
-            });
-        }
+    ) -> RECT {
+        with_utf16(text, None, &mut [0; DRAW_TEXT_STACK_BUFFER_LEN], |wide| {
+            self.wide(wide, rect, color, format, center)
+        })
     }
 
     pub(super) fn wide(
+        &self,
+        wide: &mut [u16],
+        rect: RECT,
+        color: COLORREF,
+        format: DRAW_TEXT_FORMAT,
+        center: Option<i32>,
+    ) -> RECT {
+        self.wide_with_anchor(wide, rect, color, format, center, Anchor::Label)
+    }
+
+    fn wide_with_anchor(
         &self,
         wide: &mut [u16],
         mut rect: RECT,
         color: COLORREF,
         format: DRAW_TEXT_FORMAT,
         target_center_twice: Option<i32>,
-    ) {
+        anchor: Anchor,
+    ) -> RECT {
         if wide.is_empty() {
-            return;
+            return rect;
         }
-        let hdc = self.dc;
-        set_transparent_text(hdc, color);
+        let mut bounds = rect;
+        let mut overhang = false;
         if target_center_twice.is_some() && format.contains(DT_WORDBREAK) {
             let (width, available_height) = positive_rect_size(rect);
-            let (_, measured) = measure_selected_text(hdc, wide, width, format);
+            let (_, measured) = measure_selected_text(self.dc, wide, width, format);
             let (_, measured_height) = rect_size(measured);
             let block_height = measured_height.clamp(1, available_height);
             rect.top += (available_height - block_height).div_euclid(2);
             rect.bottom = rect.top.saturating_add(block_height);
         } else if let Some(target_center_twice) = target_center_twice
-            && let Some(current_center_twice) = selected_text_center(hdc, rect, 'H')
+            && let Some(ink) = self.line_ink(wide, rect, format, anchor)
         {
-            let offset = round_half_down(target_center_twice - current_center_twice);
+            rect.left += ink.dx;
+            rect.right += ink.dx;
+            let offset = ink.vertical_offset(rect, target_center_twice);
+            bounds.left = rect.left + ink.left;
+            bounds.right = rect.left + ink.right;
             rect.top = rect.top.saturating_add(offset);
             rect.bottom = rect.bottom.saturating_add(offset);
+            overhang = ink.left < 0;
         }
-        unsafe {
-            let _ = DrawTextW(hdc, wide, &mut rect, format);
-        }
+        self.draw(wide, rect, color, format, overhang);
+        bounds
     }
 }
 
-/// 반 픽셀까지 정수로 계산하려고 중심 좌표를 두 배로 표시. 정확히 중간이면 아래쪽 픽셀 선택
-pub(super) fn centered_pixel_span(center_twice: i32, height: i32) -> (i32, i32) {
-    let height = height.max(1);
-    let top = round_half_down(center_twice - (height - 1));
-    (top, top + height)
+/// 중심 좌표는 반 픽셀 단위. 두 픽셀의 중간이면 오른쪽이나 아래쪽을 선택
+pub(super) fn centered_pixel_span(center_twice: i32, extent: i32) -> (i32, i32) {
+    let extent = extent.max(1);
+    let start = round_to_pixel(center_twice - (extent - 1));
+    (start, start + extent)
 }
 
-pub(super) fn centered_pixel_span_exact(center_twice: i32, preferred_height: i32) -> (i32, i32) {
-    // 아래쪽 경계는 마지막 픽셀의 다음 행이므로 두 경계의 좌표 합에 맞춰 1을 더함
-    let (top, height) = span_at_center(center_twice + 1, preferred_height);
-    (top, top + height)
-}
-
-fn selected_glyph_metrics(hdc: HDC, glyph: char) -> Option<GLYPHMETRICS> {
-    if glyph as u32 > u16::MAX as u32 {
-        return None;
-    }
-    let identity = MAT2 {
-        eM11: FIXED { fract: 0, value: 1 },
-        eM12: FIXED::default(),
-        eM21: FIXED::default(),
-        eM22: FIXED { fract: 0, value: 1 },
-    };
-    let mut metrics = GLYPHMETRICS::default();
-    let result = unsafe {
-        GetGlyphOutlineW(
-            hdc,
-            glyph as u32,
-            GGO_METRICS,
-            &mut metrics,
-            0,
-            None,
-            &identity,
-        )
-    };
-    (result != u32::MAX && metrics.gmBlackBoxY > 0).then_some(metrics)
-}
-
-fn round_half_down(value_twice: i32) -> i32 {
+fn round_to_pixel(value_twice: i32) -> i32 {
     (value_twice + 1).div_euclid(2)
 }
 
@@ -259,7 +216,7 @@ pub(super) fn test_draw(hwnd: HWND) -> (super::memory_bitmap::MemoryBitmap, DRAW
 
 #[cfg(test)]
 mod tests {
-    use super::{centered_pixel_span, centered_pixel_span_exact};
+    use super::centered_pixel_span;
 
     #[test]
     fn target_row_selection_leaves_rounded_ends() {
@@ -278,7 +235,7 @@ mod tests {
             let row = edges(0, 0, width, height);
             let middle = height / 2;
             shapes::fill(bitmap.dc(), &row, palette.panel);
-            draw_target_selection(bitmap.dc(), row, palette.selected_row);
+            draw_target_selection(bitmap.dc(), row, palette);
             for x in [px(2), width - px(2) - 1] {
                 assert_eq!(pixel(x, px(3)), palette.panel);
                 assert_eq!(pixel(x, middle), palette.selected_row);
@@ -301,10 +258,5 @@ mod tests {
                 assert!(matches!(center_difference, 0 | 1));
             }
         }
-    }
-
-    #[test]
-    fn exact_pixel_span_returns_an_exclusive_bottom_edge() {
-        assert_eq!(centered_pixel_span_exact(10, 4), (3, 8));
     }
 }

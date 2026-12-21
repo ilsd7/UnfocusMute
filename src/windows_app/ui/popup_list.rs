@@ -1,15 +1,15 @@
-mod process_row;
 use super::prelude::*;
-pub(super) use process_row::RowImages;
 mod rows;
-pub(super) use rows::{TEXT_INSET as ROW_TEXT_MARGIN, owner_draw, row_height};
+pub(super) use rows::{TEXT_INSET as ROW_TEXT_MARGIN, clear_rows, owner_draw, row_height};
 
-use super::shapes;
+use super::shapes::popup;
 use super::theme::{active_palette, high_contrast_is_enabled_or_unknown, panel_brush};
 use super::win32::{client_rect, invalidate_control, redraw, set_region, window_rect};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TRANSITIONS_FORCEDISABLED,
 };
+
+pub(super) const MAX_POPUP_ROWS: usize = 12;
 
 #[derive(Clone, Copy)]
 pub(super) enum PopupKind {
@@ -73,18 +73,24 @@ fn theme_frame(hwnd: HWND) {
     win32::set_dwm_u32(hwnd, DWMWA_BORDER_COLOR, border);
 }
 
-fn paint_frame(hwnd: HWND, dc: HDC) {
-    if let Some(r) = window_rect(hwnd) {
-        shapes::frame(
-            dc,
-            &edges(0, 0, r.right - r.left, r.bottom - r.top),
-            active_palette().border,
-        );
+fn bounds(hwnd: HWND) -> Option<RECT> {
+    let (width, height) = rect_size(window_rect(hwnd)?);
+    (width > 0 && height > 0).then(|| edges(0, 0, width, height))
+}
+
+pub(super) fn restore_shape(hwnd: HWND, edge: popup::Edge, redraw: bool) {
+    if let Some(rect) = bounds(hwnd) {
+        edge.clip(hwnd, rect, redraw);
     }
 }
 
 fn set_opacity(hwnd: HWND, alpha: u8) -> bool {
     unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA) }.is_ok()
+}
+
+fn transparent(hwnd: HWND) -> bool {
+    let mut alpha = u8::MAX;
+    unsafe { GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), None) }.is_ok() && alpha == 0
 }
 
 fn present(hwnd: HWND) {
@@ -93,15 +99,15 @@ fn present(hwnd: HWND) {
     }
 }
 
-fn present_first_frame(hwnd: HWND, before_present: Option<impl FnOnce()>) {
+fn paint_first_frame(hwnd: HWND) {
+    let animation_clip = clear_animation_clip(hwnd);
     redraw(hwnd, None, REDRAW_LIST | RDW_UPDATENOW);
     unsafe {
         let _ = GdiFlush();
     }
-    if let Some(before_present) = before_present {
-        before_present();
+    if let Some(mut clip) = animation_clip {
+        set_region(hwnd, std::mem::take(&mut *clip), false);
     }
-    present(hwnd);
 }
 
 pub(super) fn show_search(hwnd: HWND, reveal: impl FnOnce()) {
@@ -109,27 +115,38 @@ pub(super) fn show_search(hwnd: HWND, reveal: impl FnOnce()) {
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
-    present_first_frame(hwnd, buffered.then_some(reveal));
+    paint_first_frame(hwnd);
+    if buffered {
+        reveal();
+    }
+    present(hwnd);
+    place_edge(hwnd, popup::Edge::Search);
 }
 
-/// 기본 콤보는 펼쳐질 때 첫 화면이 잘릴 수 있어 투명한 상태로 첫 프레임을 그리는 동안만 영역 제한을 해제
-fn clear_animation_clip(hwnd: HWND) -> Option<impl FnOnce()> {
-    let mut alpha = u8::MAX;
-    unsafe {
-        if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), None).is_err() || alpha != 0 {
-            return None;
-        }
-        let clip = CreateRectRgn(0, 0, 0, 0);
-        if clip.0.is_null() {
-            return None;
-        }
-        if GetWindowRgn(hwnd, clip).0 != 0 && SetWindowRgn(hwnd, None, false) != 0 {
-            return Some(move || {
-                set_region(hwnd, clip, false);
-            });
-        }
-        let _ = DeleteObject(clip.into());
-        None
+/// 모서리 복원이 먼저 실행되지 않도록 투명한 첫 프레임에는 전체 크기의 사각 영역 사용
+fn clear_animation_clip(hwnd: HWND) -> Option<Owned<HRGN>> {
+    if !transparent(hwnd) {
+        return None;
+    }
+    let rect = bounds(hwnd)?;
+    let clip = win32::window_region(hwnd)?;
+    set_region(hwnd, unsafe { CreateRectRgnIndirect(&rect) }, false).then_some(clip)
+}
+
+fn place_edge(hwnd: HWND, edge: popup::Edge) {
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() || transparent(hwnd) {
+        return;
+    }
+    if let Some(window) = window_rect(hwnd) {
+        let (w, h) = rect_size(window);
+        let mut clip = RECT::default();
+        // 위로 펼쳐지는 목록도 표시 중인 높이만 따라가도록 세로 범위만 사용
+        let bounds = match unsafe { GetWindowRgnBox(hwnd, &mut clip) } {
+            NULLREGION => RECT::default(),
+            SIMPLEREGION | COMPLEXREGION => edges(0, clip.top.max(0), w, clip.bottom.min(h)),
+            _ => edges(0, 0, w, h),
+        };
+        edge.place(hwnd, bounds, window);
     }
 }
 
@@ -139,16 +156,41 @@ impl Subclass for PopupKind {
         id: usize,
         indicator: usize,
     ) -> LRESULT {
+        let native = id == PopupKind::NativeCombo as usize;
+        let edge = if native {
+            popup::Edge::NativeCombo
+        } else {
+            popup::Edge::Search
+        };
+        let paint_border = |dc| {
+            if let Some(rect) = bounds(hwnd) {
+                edge.paint(dc, rect, &active_palette());
+            }
+        };
         let default = || unsafe { DefSubclassProc(hwnd, message, wp, lp) };
         match message {
             _ if super::theme::theme_changed(hwnd, message) => {
                 theme_frame(hwnd);
+                restore_shape(hwnd, edge, false);
                 redraw_list(hwnd);
             }
-            WM_NCPAINT if !high_contrast_is_enabled_or_unknown() => {
+            WM_LBUTTONDOWN if native => {
+                // 목록은 대화상자의 자식이 아니므로 키보드로 열고 마우스로 고른 경우도 반영
+                win32::update_focus_cues(HWND(indicator as _), UIS_SET);
+            }
+            WM_SIZE => {
+                let result = default();
+                restore_shape(hwnd, edge, false);
+                return result;
+            }
+            // 목록 행은 둥근 테두리 안쪽까지 그려지므로 클라이언트를 다시 그린 뒤에도 테두리 복원
+            WM_NCPAINT | WM_PAINT if !high_contrast_is_enabled_or_unknown() => {
+                if native && unsafe { GetWindowRgnBox(hwnd, &mut RECT::default()) }.0 == 0 {
+                    restore_shape(hwnd, edge, false);
+                }
                 let result = default();
                 if let Some(dc) = DeviceContext::window(hwnd) {
-                    paint_frame(hwnd, dc.handle());
+                    paint_border(dc.handle());
                 }
                 return result;
             }
@@ -160,7 +202,7 @@ impl Subclass for PopupKind {
                     && flags & PRF_NONCLIENT != 0
                     && (flags & PRF_CHECKVISIBLE == 0 || IsWindowVisible(hwnd).as_bool())
                 {
-                    paint_frame(hwnd, HDC(wp.0 as _));
+                    paint_border(HDC(wp.0 as _));
                 }
                 return result;
             },
@@ -172,22 +214,26 @@ impl Subclass for PopupKind {
                     unsafe { FillRect(HDC(wp.0 as _), &rect, panel_brush()) };
                 }
             }
+            WM_DESTROY => edge.close(hwnd),
             WM_WINDOWPOSCHANGING | WM_WINDOWPOSCHANGED => {
-                if let Some(flags) =
-                    unsafe { (lp.0 as *const WINDOWPOS).as_ref() }.map(|pos| pos.flags)
-                    && flags.0 & (SWP_SHOWWINDOW.0 | SWP_HIDEWINDOW.0) != 0
-                {
-                    let opening_combo =
-                        id == PopupKind::NativeCombo as usize && flags.contains(SWP_SHOWWINDOW);
-                    let changing = message == WM_WINDOWPOSCHANGING;
-                    if changing && opening_combo {
+                let Some(pos) = (unsafe { (lp.0 as *const WINDOWPOS).as_ref() }) else {
+                    return default();
+                };
+                let flags = pos.flags;
+                let opening = native && flags.contains(SWP_SHOWWINDOW);
+                if message == WM_WINDOWPOSCHANGING {
+                    edge.changing(hwnd, HWND(indicator as _), flags);
+                    if opening {
                         set_opacity(hwnd, 0);
                     }
+                } else {
                     let result = default();
-                    if !changing {
-                        if opening_combo {
-                            present_first_frame(hwnd, clear_animation_clip(hwnd));
-                        }
+                    if opening {
+                        paint_first_frame(hwnd);
+                        present(hwnd);
+                    }
+                    place_edge(hwnd, edge);
+                    if flags.0 & (SWP_SHOWWINDOW.0 | SWP_HIDEWINDOW.0) != 0 {
                         invalidate_control(HWND(indicator as _));
                     }
                     return result;
@@ -197,4 +243,22 @@ impl Subclass for PopupKind {
         }
         default()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn first_frame_temporarily_expands_a_rounded_animation_clip() {
+    let window = win32::TestWindow::popup([0, 0, 120, 80], None);
+    let hwnd = window.controls.hwnd;
+    win32::set_ex_style(hwnd, WS_EX_LAYERED, true);
+    assert!(set_opacity(hwnd, 0));
+    let part = edges(0, 0, 120, 32);
+    assert!(popup::Edge::NativeCombo.clip(hwnd, part, false));
+    let original = win32::window_region(hwnd).unwrap();
+    paint_first_frame(hwnd);
+    let saved = clear_animation_clip(hwnd).unwrap();
+    assert!(unsafe { EqualRgn(*original, *saved) }.as_bool());
+    let mut area = RECT::default();
+    assert_eq!(unsafe { GetWindowRgnBox(hwnd, &mut area) }, SIMPLEREGION);
+    assert_eq!(area, bounds(hwnd).unwrap());
 }

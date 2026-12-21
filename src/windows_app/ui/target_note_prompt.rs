@@ -20,15 +20,13 @@ const CLIENT_HEIGHT: i32 = 208;
 const MARGIN: i32 = 28;
 const CONTENT_WIDTH: i32 = CLIENT_WIDTH - MARGIN * 2;
 const TARGET_Y: i32 = 12;
-const TARGET_HEIGHT: i32 = 30;
-const DESCRIPTION_Y: i32 = 48;
-const DESCRIPTION_HEIGHT: i32 = 30;
+const LABEL_HEIGHT: i32 = 30;
+const DESCRIPTION_Y: i32 = TARGET_Y + LABEL_HEIGHT;
 const EDIT_Y: i32 = 84;
 const EDIT_HEIGHT: i32 = 34;
 const BUTTON_Y: i32 = 148;
 const _: () = {
-    assert!(TARGET_Y + TARGET_HEIGHT <= DESCRIPTION_Y);
-    assert!(DESCRIPTION_Y + DESCRIPTION_HEIGHT <= EDIT_Y);
+    assert!(DESCRIPTION_Y + LABEL_HEIGHT <= EDIT_Y);
     assert!(EDIT_Y + EDIT_HEIGHT < BUTTON_Y);
     assert!(BUTTON_Y + BUTTON_HEIGHT + MARGIN == CLIENT_HEIGHT);
 
@@ -91,12 +89,12 @@ impl TargetNotePrompt {
             } else {
                 SS_CENTERIMAGE_STYLE | SS_ENDELLIPSIS_STYLE | SS_NOPREFIX_STYLE
             },
-            [MARGIN, TARGET_Y, CONTENT_WIDTH, TARGET_HEIGHT],
+            [MARGIN, TARGET_Y, CONTENT_WIDTH, LABEL_HEIGHT],
         )?;
         let note_label = controls.label(
             &description,
-            WINDOW_STYLE(0),
-            [MARGIN, DESCRIPTION_Y, CONTENT_WIDTH, DESCRIPTION_HEIGHT],
+            SS_CENTERIMAGE_STYLE | SS_NOPREFIX_STYLE,
+            [MARGIN, DESCRIPTION_Y, CONTENT_WIDTH, LABEL_HEIGHT],
         )?;
         set_rtl_reading(note_label, language.is_rtl());
         let edit = surface.create_edit(
@@ -119,8 +117,7 @@ impl TargetNotePrompt {
             ],
         );
         let row = [MARGIN, BUTTON_Y, CONTENT_WIDTH, BUTTON_HEIGHT];
-        let [clear_button, _, save_button] =
-            buttons.create(controls, &mut surface, row, language.is_rtl())?;
+        let [clear_button, _, save_button] = buttons.create(controls, font, row)?;
         let mut prompt = Self {
             note_label,
             clear_button,

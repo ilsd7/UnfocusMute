@@ -32,6 +32,9 @@ impl ChoiceCombo {
             CBN_SELENDCANCEL => {
                 let original = self.selection_at_open.take()?;
                 NativeItems::Combo(self.combo).select(Some(original));
+                if self.surface == Surface::Toolbar && unsafe { GetFocus() } == self.combo {
+                    win32::update_focus_cues(self.combo, UIS_CLEAR);
+                }
                 original
             }
             CBN_SELCHANGE
@@ -107,6 +110,11 @@ impl Subclass for ChoiceCombo {
                 let previous = KEYBOARD_CHOICE.replace(hwnd);
                 let result = native();
                 KEYBOARD_CHOICE.set(previous);
+                return result;
+            }
+            WM_UPDATEUISTATE => {
+                let result = native();
+                invalidate_control(frame);
                 return result;
             }
             WM_CTLCOLORLISTBOX => return list_popup::control_color(wparam),

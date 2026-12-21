@@ -2,10 +2,13 @@ use super::super::prelude::*;
 use super::super::{
     drawing,
     geometry::inset,
+    memory_bitmap::MemoryBitmap,
     process_choice::compact_group_label,
     shapes,
     theme::{ThemePalette, active_palette},
 };
+use super::MAX_POPUP_ROWS;
+use std::cell::Cell;
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT_CTL_TYPE, ODS_COMBOBOXEDIT, ODS_DISABLED, ODS_SELECTED, ODT_COMBOBOX,
     ODT_LISTBOX,
@@ -15,14 +18,14 @@ const MIN_ROW_HEIGHT: i32 = 26;
 pub(in super::super) const TEXT_INSET: i32 = 12;
 
 pub(in super::super) fn row_height(hwnd: HWND, font: HGDIOBJ) -> i32 {
-    (win32::font_text_height(hwnd, font).unwrap_or_default() + px(8)).max(px(MIN_ROW_HEIGHT))
+    (win32::font_line_metrics(hwnd, font).map_or(0, |line| line.height) + px(8))
+        .max(px(MIN_ROW_HEIGHT))
 }
 
 fn is_picker(kind: DRAWITEMSTRUCT_CTL_TYPE, id: u32) -> bool {
     kind == ODT_COMBOBOX || (kind == ODT_LISTBOX && id != ID_TARGETS as u32)
 }
 
-// 목록을 갱신하는 중에도 WM_DRAWITEM이 올 수 있어 컨트롤에 이미 들어 있는 문자열을 사용
 pub(in super::super) unsafe fn owner_draw(message: u32, lp: LPARAM) -> Option<LRESULT> {
     match message {
         WM_MEASUREITEM => {
@@ -48,7 +51,6 @@ fn paint(d: &DRAWITEMSTRUCT, palette: &ThemePalette) {
     let selected = state & ODS_SELECTED.0 != 0 && state & ODS_COMBOBOXEDIT.0 == 0;
     let disabled = state & ODS_DISABLED.0 != 0;
     let contrast = palette.contrast_row(selected, disabled);
-    let custom_selection = selected && contrast.is_none();
     let (background, ink) = contrast.unwrap_or((
         palette.panel,
         if disabled {
@@ -57,54 +59,39 @@ fn paint(d: &DRAWITEMSTRUCT, palette: &ThemePalette) {
             palette.text
         },
     ));
-    shapes::fill(d.hDC, &d.rcItem, background);
-    if custom_selection {
-        shapes::menu_selection(d.hDC, d.rcItem, palette);
-        // 검색 범위는 항목이 둘뿐이라 강조 막대 없이 배경색만 사용
-        if d.CtlID != ID_PROCESS_SOURCE as u32 {
-            let left = d.rcItem.left + px(3) * 2;
-            let center = (d.rcItem.top + d.rcItem.bottom) / 2;
-            let marker = edges(left, center - px(5), left + px(2).max(1), center + px(5));
-            shapes::fill(d.hDC, &marker, palette.link);
-        }
-    }
     if d.itemID == u32::MAX {
+        shapes::fill(d.hDC, &d.rcItem, background);
         return;
     }
-    let items = if d.CtlType == ODT_COMBOBOX {
-        NativeItems::Combo(d.hwndItem)
+    let combo = d.CtlType == ODT_COMBOBOX;
+    let index = d.itemID as usize;
+    // 갱신 중에도 WM_DRAWITEM이 올 수 있어 현재 컨트롤의 문자열로 캐시를 확인
+    let (text, count_start) = if combo {
+        (NativeItems::Combo(d.hwndItem).label(index), None)
     } else {
-        NativeItems::List(d.hwndItem)
+        let mut text = NativeItems::List(d.hwndItem).label(index);
+        let start = compact_group_label(&mut text, d.itemData);
+        (text, start)
     };
+    let mut row = Row {
+        font: HGDIOBJ(unsafe { win32::send(d.hwndItem, WM_GETFONT, 0, 0) }.0 as _),
+        count_start,
+        text,
+        size: rect_size(d.rcItem),
+        margin: px(TEXT_INSET),
+        background,
+        ink,
+    };
+    // 선택을 옮길 때 이전 행을 바로 복원하도록 기본 배경의 검색 결과만 보관
+    if !combo && !selected && contrast.is_none() && row.copy_cached(d).is_some() {
+        return;
+    }
     win32::with_saved_dc(d.hDC, || {
-        let text = || {
-            let font = HGDIOBJ(unsafe { win32::send(d.hwndItem, WM_GETFONT, 0, 0) }.0 as _);
-            (font, items.label(d.itemID as usize))
-        };
-        let rect = inset(d.rcItem, px(TEXT_INSET), 0);
-        let text_background = if custom_selection {
-            palette.button_pressed
-        } else {
-            background
-        };
-        if d.CtlType != ODT_LISTBOX
-            || super::process_row::draw(
-                d,
-                rect,
-                (ink, text_background),
-                super::super::search_picker::row_images(d.hwndItem).as_deref(),
-                text,
-            )
-            .is_none()
-        {
-            let (font, mut text) = text();
-            let painter = drawing::TextPainter::new(d.hDC, font);
-            if d.CtlType == ODT_LISTBOX && compact_group_label(&mut text, d.itemData).is_none() {
-                painter.process_label_wide(&mut text, rect, ink);
-            } else {
-                painter.wide(&mut text, rect, ink, drawing::ELLIPSIZED_LINE, None);
-            }
+        shapes::fill(d.hDC, &d.rcItem, background);
+        if selected && contrast.is_none() {
+            shapes::menu_selection(d.hDC, d.rcItem, palette, px);
         }
+        row.draw_text(d.hDC, d.rcItem, combo);
         if contrast.is_some() && win32::keyboard_focus(d) {
             unsafe {
                 let _ = DrawFocusRect(d.hDC, &d.rcItem);
@@ -113,37 +100,66 @@ fn paint(d: &DRAWITEMSTRUCT, palette: &ThemePalette) {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::windows_app::ui::{
-        constants::{ID_LANGUAGE_PROMPT_COMBO, ID_SETTINGS_WINDOW_LANGUAGE},
-        memory_bitmap::MemoryBitmap,
-    };
+#[derive(PartialEq)]
+struct Row {
+    font: HGDIOBJ,
+    text: Vec<u16>,
+    count_start: Option<usize>,
+    size: (i32, i32),
+    margin: i32,
+    background: COLORREF,
+    ink: COLORREF,
+}
 
-    #[test]
-    fn only_the_process_source_picker_omits_the_selection_marker() {
-        let row = edges(0, 0, px(96), px(MIN_ROW_HEIGHT));
-        let bitmap = MemoryBitmap::for_test(row.right, row.bottom);
-        let palette = crate::windows_app::ui::theme::ResolvedTheme::Light.palette();
-        for (kind, id, expected) in [
-            (ODT_COMBOBOX, ID_PROCESS_SOURCE, palette.button_pressed),
-            (ODT_COMBOBOX, ID_SETTINGS_WINDOW_LANGUAGE, palette.link),
-            (ODT_COMBOBOX, ID_LANGUAGE_PROMPT_COMBO, palette.link),
-            (ODT_LISTBOX, 0, palette.link),
-        ] {
-            let item = DRAWITEMSTRUCT {
-                CtlType: kind,
-                CtlID: id as u32,
-                itemID: u32::MAX,
-                itemState: ODS_SELECTED,
-                rcItem: row,
-                hDC: bitmap.dc(),
-                ..Default::default()
-            };
-            paint(&item, &palette);
-            let color = bitmap.pixel_at(2 * px(3), row.bottom / 2);
-            assert_eq!(color, expected, "picker {id}");
+type CachedRow = Option<(Row, MemoryBitmap)>;
+
+thread_local! {
+    static RESULTS: Cell<Vec<CachedRow>> = const { Cell::new(Vec::new()) };
+}
+
+pub(in super::super) fn clear_rows() {
+    RESULTS.set(Vec::new());
+}
+
+impl Row {
+    fn draw_text(&mut self, dc: HDC, bounds: RECT, combo: bool) {
+        let painter = TextPainter::new(dc, self.font);
+        let rect = inset(bounds, self.margin, 0);
+        if combo {
+            let center = pixel_center_y_twice(rect);
+            painter.wide(
+                &mut self.text,
+                rect,
+                self.ink,
+                drawing::ELLIPSIZED_LINE,
+                Some(center),
+            );
+        } else {
+            painter.process_result(&mut self.text, self.count_start, rect, self.ink);
         }
+    }
+
+    fn copy_cached(&mut self, d: &DRAWITEMSTRUCT) -> Option<()> {
+        let mut rows = RESULTS.take();
+        rows.resize_with(MAX_POPUP_ROWS, || None);
+        let slot = &mut rows[d.itemID as usize % MAX_POPUP_ROWS];
+        let (w, h) = self.size;
+        let (bitmap, hit) = match slot.take() {
+            Some((old, image)) if old.size == self.size => (image, old == *self),
+            _ => (MemoryBitmap::new(d.hDC, w, h)?, false),
+        };
+        if !hit {
+            let bounds = edges(0, 0, w, h);
+            shapes::fill(bitmap.dc(), &bounds, self.background);
+            self.draw_text(bitmap.dc(), bounds, false);
+        }
+        bitmap.copy_to(d.hDC, d.rcItem)?;
+        let key = Self {
+            text: std::mem::take(&mut self.text),
+            ..*self
+        };
+        *slot = Some((key, bitmap));
+        RESULTS.set(rows);
+        Some(())
     }
 }

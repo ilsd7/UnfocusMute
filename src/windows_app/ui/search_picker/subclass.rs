@@ -1,4 +1,3 @@
-use super::super::popup_list::RowImages;
 use super::super::prelude::*;
 use super::SearchPicker;
 use super::win32::clear_accessible_text;
@@ -25,26 +24,6 @@ impl SearchPicker {
 
 const SEARCH_SUBCLASS: usize = 1;
 
-pub(in super::super) fn row_images(hwnd: HWND) -> Option<Rc<RowImages>> {
-    let data = SearchPicker::subclass_data(hwnd, SEARCH_SUBCLASS)?;
-    // WM_DRAWITEM은 같은 UI 스레드에서 처리하므로 목록의 서브클래스에 보관한 Rc를 복제해 사용
-    let windows = unsafe {
-        let ptr = data as *const SearchPicker;
-        Rc::increment_strong_count(ptr);
-        Rc::from_raw(ptr)
-    };
-    let list = &windows.results;
-    if list.hwnd != hwnd || !list.visible() {
-        return None;
-    }
-    Some(
-        list.images
-            .borrow_mut()
-            .get_or_insert_with(Rc::default)
-            .clone(),
-    )
-}
-
 impl Subclass for SearchPicker {
     unsafe fn handle((hwnd, message, wp, lp): ControlMessage, _: usize, data: usize) -> LRESULT {
         let ptr = data as *const SearchPicker;
@@ -56,15 +35,11 @@ impl Subclass for SearchPicker {
             }
             Rc::from_raw(ptr)
         };
-        let is_edit = hwnd == windows.edit.hwnd;
         if destroying {
             clear_accessible_text(hwnd);
-            if !is_edit {
-                windows.results.images.take();
-            }
             drop(windows);
             unsafe { DefSubclassProc(hwnd, message, wp, lp) }
-        } else if is_edit {
+        } else if hwnd == windows.edit.hwnd {
             windows.edit.handle(message, wp, lp)
         } else {
             windows.handle_results(message, wp, lp)

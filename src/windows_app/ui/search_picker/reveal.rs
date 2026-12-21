@@ -1,6 +1,6 @@
 use super::super::prelude::*;
+use super::super::{popup_list, shapes::popup};
 use super::results::PopupLayout;
-use crate::windows_app::ui::win32::set_region;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -33,17 +33,19 @@ impl Reveal {
         if self.0.take().is_some() {
             unsafe {
                 let _ = KillTimer(Some(hwnd), Self::TIMER);
-                SetWindowRgn(hwnd, None, redraw);
             }
+            popup_list::restore_shape(hwnd, popup::Edge::Search, redraw);
         }
     }
 }
 
 fn frame(layout: PopupLayout, elapsed: Duration) -> Option<RECT> {
-    let remaining = 1.0 - (elapsed.as_secs_f32() / DURATION.as_secs_f32()).min(1.0);
+    let t = (elapsed.as_secs_f32() / DURATION.as_secs_f32()).min(1.0);
+    // 첫 프레임에 목록이 한꺼번에 튀어나오지 않게 양 끝에서 속도를 낮춤
+    let remaining = (1.0 - t) * (1.0 - t) * (1.0 + 2.0 * t);
     let bounds = layout.bounds;
     let height = bounds.bottom - bounds.top;
-    let hidden = ((height - 1) as f32 * remaining.powi(3)).round() as i32;
+    let hidden = ((height - 1) as f32 * remaining).round() as i32;
     if hidden == 0 {
         return None;
     }
@@ -57,10 +59,7 @@ fn frame(layout: PopupLayout, elapsed: Duration) -> Option<RECT> {
 }
 
 fn apply_frame(hwnd: HWND, layout: PopupLayout, elapsed: Duration, redraw: bool) -> bool {
-    frame(layout, elapsed).is_some_and(|r| {
-        let region = unsafe { CreateRectRgn(r.left, r.top, r.right, r.bottom) };
-        set_region(hwnd, region, redraw)
-    })
+    frame(layout, elapsed).is_some_and(|rect| popup::Edge::Search.clip(hwnd, rect, redraw))
 }
 
 #[cfg(test)]

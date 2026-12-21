@@ -32,6 +32,11 @@ pub(super) const fn rect_size(rect: RECT) -> (i32, i32) {
     )
 }
 
+// RECT의 bottom은 포함하지 않으므로 마지막 픽셀은 bottom - 1
+pub(super) const fn pixel_center_y_twice(rect: RECT) -> i32 {
+    rect.top + rect.bottom - 1
+}
+
 pub(super) fn positive_rect_size(rect: RECT) -> (i32, i32) {
     let (width, height) = rect_size(rect);
     (width.max(1), height.max(1))

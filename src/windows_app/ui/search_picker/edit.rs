@@ -3,10 +3,10 @@ use super::super::{
     drawing::{SINGLE_LINE, TextPainter},
     memory_bitmap::paint_buffered,
     shapes,
-    theme::active_palette,
+    theme::{active_palette, effect_enabled},
 };
-use super::{ARROW_SLOT_WIDTH, animation_setting_enabled, cue_fade::CueFade};
-use crate::windows_app::ui::{constants::WM_SEARCH_EDIT_BACKGROUND, theme::px};
+use super::cue_fade::CueFade;
+use crate::windows_app::ui::constants::WM_SEARCH_EDIT_BACKGROUND;
 use std::cell::{Cell, RefCell};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
 
@@ -66,39 +66,6 @@ impl SearchEdit {
         }
     }
 
-    pub(super) fn draw_frame(&self, draw: &DRAWITEMSTRUCT) -> bool {
-        if draw.hwndItem != self.frame {
-            return false;
-        }
-
-        let palette = active_palette();
-        let focused = unsafe { GetFocus() } == self.hwnd;
-        let contrast = palette.contrast_row(false, false);
-        let border_color = if focused && contrast.is_none() {
-            palette.link
-        } else {
-            palette.border
-        };
-        win32::draw_input_frame(draw, &palette, border_color);
-
-        let separator_width = px(1).max(1);
-        let separator_x = draw.rcItem.right.saturating_sub(px(ARROW_SLOT_WIDTH));
-        let separator = edges(
-            separator_x,
-            draw.rcItem.top.saturating_add(px(6)),
-            separator_x.saturating_add(separator_width),
-            draw.rcItem.bottom.saturating_sub(px(6)),
-        );
-        shapes::fill(draw.hDC, &separator, palette.border);
-        if focused && let Some((_, ink)) = contrast {
-            let mut edit_bounds = draw.rcItem;
-            edit_bounds.left += px(6);
-            edit_bounds.right = separator_x - px(6);
-            shapes::focus_underline(draw.hDC, edit_bounds, ink, 2);
-        }
-        true
-    }
-
     pub(super) fn new(hwnd: HWND, frame: HWND) -> Self {
         Self {
             hwnd,
@@ -125,7 +92,7 @@ impl SearchEdit {
         let animate = self.shows_placeholder()
             && !self.placeholder.get().0.is_empty()
             && palette.input_placeholder != palette.inline_completion
-            && animation_setting_enabled(SPI_GETCLIENTAREAANIMATION)
+            && effect_enabled(SPI_GETCLIENTAREAANIMATION)
             && unsafe { SetTimer(Some(self.hwnd), CUE_FADE_TIMER, 15, None) } != 0;
         self.set_fade(animate.then(|| CueFade::start(self.fade.get(), focused)));
     }
@@ -159,18 +126,15 @@ impl SearchEdit {
                 }
                 self.painting_text.set(previous);
                 let text = self.suffix.borrow();
-                TextPainter::new(dc, font).text(
-                    &text,
-                    suffix,
-                    palette.inline_completion,
-                    DT_LEFT | DT_SINGLELINE | DT_NOPREFIX,
-                    None,
-                );
-                if palette.inline_completion == palette.text {
-                    // 대비 테마에서 제안과 입력 글자가 같은 색이어도 구분할 수 있도록 접미사에만 밑줄
-                    let width = px(win32::measure_text_width(self.hwnd, font, &text));
+                let painter = TextPainter::new(dc, font);
+                let format = DT_LEFT | DT_SINGLELINE | DT_NOPREFIX;
+                painter.text(&text, suffix, palette.inline_completion, format, None);
+                if palette.inline_completion == palette.text
+                    && let Some(ink) = painter.ink_span(&text, suffix, format)
+                {
                     let marked = RECT {
-                        right: suffix.right.min(suffix.left + width),
+                        left: suffix.left + ink.start.max(0),
+                        right: suffix.left + ink.end,
                         ..suffix
                     };
                     shapes::focus_underline(dc, marked, palette.text, 1);
@@ -191,7 +155,7 @@ impl SearchEdit {
                 rect,
                 color,
                 SINGLE_LINE,
-                Some(frame.top + frame.bottom - 1),
+                Some(pixel_center_y_twice(frame)),
             );
         });
     }

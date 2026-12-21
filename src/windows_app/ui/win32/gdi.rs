@@ -133,31 +133,41 @@ pub(in super::super) fn measure_text_width(hwnd: HWND, font: HGDIOBJ, text: &str
     TextMeasure::new(hwnd, font).width(text)
 }
 
-pub(in super::super) fn font_text_height(hwnd: HWND, font: HGDIOBJ) -> Option<i32> {
-    selected_font_height(TextMeasure::new(hwnd, font).dc()?)
+#[derive(Clone, Copy)]
+pub(in super::super) struct LineMetrics {
+    pub(in super::super) height: i32,
+    pub(super) body_center_twice: i32,
+}
+
+pub(in super::super) fn font_line_metrics(hwnd: HWND, font: HGDIOBJ) -> Option<LineMetrics> {
+    selected_font_line_metrics(TextMeasure::new(hwnd, font).dc()?)
 }
 
 pub(in super::super) fn measure_menu_text(
     hwnd: HWND,
     font: HGDIOBJ,
     text: &mut [u16],
+    scale: fn(i32) -> i32,
 ) -> (i32, Option<i32>) {
-    let fallback = text.len() as i32 * 8;
+    let fallback = scale(text.len() as i32 * 8);
     let measure = TextMeasure::new(hwnd, font);
     let Some(dc) = measure.dc() else {
         return (fallback, None);
     };
-    let width = selected_line_width(dc, text).map_or(fallback, logical_px_covering);
-    (width, selected_font_height(dc))
+    let width = selected_line_width(dc, text).unwrap_or(fallback);
+    (
+        width,
+        selected_font_line_metrics(dc).map(|line| line.height),
+    )
 }
 
-fn selected_font_height(dc: HDC) -> Option<i32> {
-    text_metrics(dc).map(|metrics| metrics.tmHeight.max(1))
-}
-
-pub(in super::super) fn text_metrics(dc: HDC) -> Option<TEXTMETRICW> {
+fn selected_font_line_metrics(dc: HDC) -> Option<LineMetrics> {
     let mut metrics = TEXTMETRICW::default();
-    unsafe { GetTextMetricsW(dc, &mut metrics).as_bool() }.then_some(metrics)
+    unsafe { GetTextMetricsW(dc, &mut metrics).as_bool() }.then_some(LineMetrics {
+        height: metrics.tmHeight.max(1),
+        // 입력 중 글자가 흔들리지 않도록 글꼴의 위쪽 내부 여백과 기준선 사이를 기준으로 정렬
+        body_center_twice: metrics.tmInternalLeading + metrics.tmAscent,
+    })
 }
 
 pub(in super::super) fn measure_padded_text_width_px(hwnd: HWND, font: HGDIOBJ, text: &str) -> i32 {

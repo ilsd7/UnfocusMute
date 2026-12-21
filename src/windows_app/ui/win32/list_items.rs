@@ -41,8 +41,7 @@ impl NativeItems {
         else {
             return Vec::new();
         };
-        // 말줄임을 그리는 DrawTextW가 같은 버퍼에 쓸 네 글자와 끝의 널 문자
-        let mut text = vec![0; len + 5];
+        let mut text = vec![0; len + 1];
         let copied = self.message(LB_GETTEXT, CB_GETLBTEXT, index, text.as_mut_ptr() as isize);
         text.truncate(usize::try_from(copied).unwrap_or(0));
         text

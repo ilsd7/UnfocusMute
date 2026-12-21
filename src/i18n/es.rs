@@ -31,8 +31,7 @@ translation! {
     settings_language: "Idioma",
     muted_count: "{count} en silencio",
     open_config: "Abrir carpeta de configuración",
-    // 설정 버튼에 Repositorio de GitHub가 다 들어가지 않아 GitHub로 줄임
-    github_repository: "GitHub",
+    github_repository: "Repositorio de GitHub",
     open_github_failed: "No se pudo abrir el repositorio de GitHub",
     target_note_window_title: "Nota de la aplicación",
     target_notes_group: "La nota se aplicará a las {count} aplicaciones seleccionadas.",

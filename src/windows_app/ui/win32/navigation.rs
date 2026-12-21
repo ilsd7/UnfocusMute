@@ -3,6 +3,21 @@ use super::{loword, send, window_rect, window_text_len};
 use crate::windows_app::ui::choice_combo;
 use std::cell::Cell;
 
+pub(in super::super) fn show_focus_cues(hwnd: HWND) -> bool {
+    unsafe { send(hwnd, WM_QUERYUISTATE, 0, 0).0 & UISF_HIDEFOCUS as isize == 0 }
+}
+
+pub(in super::super) fn update_focus_cues(hwnd: HWND, action: u32) {
+    unsafe {
+        send(
+            hwnd,
+            WM_CHANGEUISTATE,
+            (action | (UISF_HIDEFOCUS << 16)) as usize,
+            0,
+        )
+    };
+}
+
 fn handle(dialog: HWND, msg: &MSG) -> bool {
     let key = VIRTUAL_KEY(msg.wParam.0 as u16);
     let arrow = matches!(key, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT);
@@ -15,14 +30,7 @@ fn handle(dialog: HWND, msg: &MSG) -> bool {
     if current != dialog && !unsafe { IsChild(dialog, current).as_bool() } {
         return false;
     }
-    unsafe {
-        send(
-            dialog,
-            WM_CHANGEUISTATE,
-            (action | (UISF_HIDEFOCUS << 16)) as usize,
-            0,
-        )
-    };
+    update_focus_cues(dialog, action);
     if action != UIS_CLEAR || !arrow || !plain_key() || unsafe { GetFocus() } != current {
         return false;
     }
@@ -204,7 +212,8 @@ mod tests {
         let button = |id, bounds| control(win32::BUTTON, id, bounds, 0);
         let status = button(1, [0, 0, 60, 20]);
         let settings = button(2, [145, 0, 40, 20]);
-        let search = control(win32::EDIT, ID_RUNNING, [0, 30, 90, 20], 0);
+        let search = control(win32::EDIT, ID_RUNNING, [0, 30, 55, 20], 0);
+        let register = button(ID_ADD_SELECTED, [60, 30, 28, 20]);
         let scope = control(
             win32::COMBO,
             ID_PROCESS_SOURCE,
@@ -214,10 +223,8 @@ mod tests {
         let pid = controls.checkbox(3, "PID", [142, 30, 43, 20]).unwrap();
         let hidden = button(4, [190, 30, 35, 20]);
         let disabled = button(5, [230, 30, 35, 20]);
-        unsafe {
-            let _ = ShowWindow(hidden, SW_HIDE);
-            let _ = EnableWindow(disabled, false);
-        }
+        win32::show_control(hidden, false);
+        win32::enable_control(disabled, false);
         let list = control(win32::LIST, ID_TARGETS, [0, 60, 210, 60], 0);
         let msg = |hwnd, key: VIRTUAL_KEY| test_message(hwnd, WM_KEYDOWN, key.0.into(), 0);
         let arrow = |hwnd, key| destination(host, &msg(hwnd, key), key);
@@ -228,7 +235,9 @@ mod tests {
             (status, VK_DOWN, Some(search)),
             (settings, VK_DOWN, Some(pid)),
             (pid, VK_UP, Some(settings)),
-            (search, VK_RIGHT, Some(scope)),
+            (search, VK_RIGHT, Some(register)),
+            (register, VK_RIGHT, Some(scope)),
+            (scope, VK_LEFT, Some(register)),
             (scope, VK_RIGHT, Some(pid)),
             (scope, VK_DOWN, None),
             (pid, VK_RIGHT, Some(list)),
@@ -238,22 +247,21 @@ mod tests {
         ] {
             assert_eq!(arrow(hwnd, key), next, "{hwnd:?} {key:?}");
         }
-        set_text(search, "blender");
+        win32::enable_control(register, false);
+        assert_eq!(arrow(search, VK_RIGHT), Some(scope));
+        set_text(search, "sample");
         assert_eq!(arrow(search, VK_RIGHT), None);
         assert_eq!(arrow(search, VK_UP), Some(status));
-        unsafe {
-            let _ = EnableWindow(list, false);
-        }
+        win32::enable_control(list, false);
         assert_eq!(arrow(pid, VK_DOWN), Some(pid));
         assert_eq!(arrow(pid, VK_RIGHT), Some(status));
 
-        let hidden_focus =
-            || unsafe { send(pid, WM_QUERYUISTATE, 0, 0).0 & UISF_HIDEFOCUS as isize != 0 };
         handle(host, &msg(pid, VK_TAB));
-        assert!(!hidden_focus());
+        assert!(show_focus_cues(pid));
         handle(host, &test_message(pid, WM_LBUTTONDOWN, 0, 0));
-        assert!(hidden_focus());
+        assert!(!show_focus_cues(pid));
+        assert!(!show_focus_cues(scope));
         handle(host, &msg(pid, VK_TAB));
-        assert!(!hidden_focus());
+        assert!(show_focus_cues(pid));
     }
 }
