@@ -158,7 +158,7 @@ mod tests {
                 assert_eq!(monitor_pause(version, Some(0), Some(paused)), Some(paused));
             }
         }
-        let version = (2, 0, 0);
+        let version = parse_release_version(env!("CARGO_PKG_VERSION")).unwrap();
         assert_eq!(
             monitor_pause(version, Some(MONITOR_RUNNING), None),
             Some(false)

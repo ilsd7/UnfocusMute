@@ -161,7 +161,7 @@ mod tests {
         for (minimized, args) in [(false, ""), (true, " --minimized")] {
             for path in [
                 r"C:\Program Files\UnfocusMute.exe",
-                r"C:\게임🎮\UnfocusMute-v2.0.0.exe",
+                r"C:\게임🎮\UnfocusMute.exe",
             ] {
                 let expected: Vec<_> = format!("\"{path}\"{args}\0").encode_utf16().collect();
                 assert_eq!(

@@ -15,7 +15,7 @@ body:
     id: version
     attributes:
       label: UnfocusMute and Windows versions (optional)
-      placeholder: UnfocusMute 2.0.0, Windows 11
+      placeholder: UnfocusMute 2.0.1, Windows 11
 
   - type: textarea
     id: app_status
