@@ -237,7 +237,7 @@ impl PlaybackStream {
     ) -> bool {
         tally.returned += usize::from(self.kind == Returned);
         tally.missing_originals += usize::from(self.previous_original());
-        // 대체 세션이 먼저 풀렸어도, 직접 끄고 아직 풀지 못한 원본은 돌아오면 해제
+        // 대체 세션을 먼저 복구했어도 아직 음소거된 원본이 돌아오면 다시 복구 대상으로 처리
         if self.kind == MissingOriginal && self.observed.present() {
             self.kind = Owned;
         }
