@@ -58,36 +58,29 @@ Luego ejecuta el archivo `.exe` que contiene (por ejemplo, `UnfocusMute-v2.0.1.e
 
 1. Abre UnfocusMute.
 2. Abre el juego o la aplicación que quieras registrar y reproduce algún sonido para que aparezca en la lista `Audio detectado`.
-3. Vuelve a UnfocusMute, selecciona la aplicación en la lista o escribe su nombre de archivo y haz clic en `Registrar`.
+3. Vuelve a UnfocusMute, selecciona la aplicación en la lista o escribe su nombre de archivo (por ejemplo, `game.exe`) y haz clic en `Registrar`.
 
 ¡Listo!
 
-> **¿La aplicación no aparece en la lista?** Cambia de `Audio detectado` a `Todas las apps` para ver todas las aplicaciones en ejecución.<br>
-> Si no conoces el nombre del archivo, [consulta cómo encontrarlo](#buscar-el-nombre-de-archivo-de-la-aplicación).
-
-### Buscar el nombre de archivo de la aplicación
-
-1. Abre el juego o la aplicación que quieras registrar y luego abre el Administrador de tareas de Windows.
-2. En `Procesos`, ordena la lista por uso de `CPU` de mayor a menor, haz clic con el botón derecho en la aplicación y selecciona `Propiedades`.
-3. En la ventana de propiedades, comprueba el nombre del archivo con su extensión, por ejemplo, `game.exe`.
+> **¿La aplicación no aparece en la lista?** Comprueba que esté reproduciendo sonido. También puedes cambiar de `Audio detectado` a `Todas las apps` para ver todas las aplicaciones en ejecución.
 
 ### Consejos
 
 - Si el cuadro de búsqueda te sugiere un nombre de archivo, presiona `Tab` o `Enter` (`Intro`) para completarlo automáticamente.
-- En la lista de aplicaciones registradas, abre el menú con un clic derecho para pausar o reanudar la supervisión solo de las aplicaciones seleccionadas.
-- Para moverte por UnfocusMute solo con el teclado, usa `Tab`, las teclas de dirección (`←` `↑` `↓` `→`), `Enter` y `Esc`.
-- Arrastra las aplicaciones registradas para cambiar el orden de la lista. Con `Ctrl+↑` o `Ctrl+↓` puedes mover la aplicación seleccionada una posición hacia arriba o hacia abajo.
 - Mantén presionada la tecla `Ctrl` y haz clic en las aplicaciones para seleccionarlas una a una. Para seleccionar varias consecutivas, haz clic en la primera y luego en la última con `Shift` (`Mayús`) presionada.
+- En la lista de aplicaciones registradas, abre el menú con un clic derecho para pausar o reanudar la supervisión solo de las aplicaciones seleccionadas.
 - En la lista de aplicaciones registradas, haz doble clic en la que te interese para añadir una nota. También puedes hacer clic con el botón derecho y elegir `Editar nota`.
+- Arrastra las aplicaciones registradas para cambiar el orden de la lista. Con `Ctrl+↑` o `Ctrl+↓` puedes mover la aplicación seleccionada una posición hacia arriba o hacia abajo.
+- Para moverte por UnfocusMute solo con el teclado, usa `Tab`, las teclas de dirección (`←` `↑` `↓` `→`), `Enter` y `Esc`.
 - Si silencias una aplicación manualmente, UnfocusMute la deja en silencio. Si la aplicación tiene varias sesiones de audio, puedes aprovechar esta función para escuchar solo la que te interese. Pausa la supervisión, silencia las demás sesiones en el `Mezclador de volumen` de Windows y reanuda la supervisión.
 
 <br>
 
 ## Solución de problemas
 
-**No se oye la aplicación:** Si UnfocusMute se cierra de forma inesperada, la aplicación puede quedar silenciada. Abre el `Mezclador de volumen` de Windows y reactiva el sonido de esa aplicación.
+**No se oye una aplicación registrada:** En raras ocasiones, la aplicación puede quedar silenciada tras un cierre inesperado de UnfocusMute. Vuelve a abrir UnfocusMute y regresa a esa aplicación para que el sonido se reactive automáticamente. Si sigue sin oírse, reactiva el sonido de la aplicación en el `Mezclador de volumen` de Windows.
 
-**Si aparece un mensaje de error en la parte superior de la ventana principal**, haz clic en él para ver la explicación y los datos de diagnóstico.
+**Aparece un mensaje de error en la parte superior de la ventana principal:** Haz clic en él para ver la explicación y los datos de diagnóstico.
 
 Si el problema continúa, [abre una incidencia en GitHub](https://github.com/ilsd7/UnfocusMute/issues/new/choose).
 
@@ -102,7 +95,7 @@ Si sospechas que hay una vulnerabilidad de seguridad, no publiques los detalles 
 <details>
 <summary><strong>Registro por PID</strong></summary>
 
-Al registrar una aplicación, se incluyen por defecto todos los procesos con el mismo nombre de archivo. Para silenciar solo uno de ellos, marca `PID` y selecciónalo en la lista. Si el PID cambia al reiniciar la aplicación, tendrás que registrar el nuevo PID.
+Al registrar una aplicación, se incluyen por defecto todos los procesos con el mismo nombre de archivo. Para silenciar solo uno de ellos, marca `PID` y selecciona ese proceso en la lista. Si el PID cambia al reiniciar la aplicación, tendrás que registrar el nuevo PID.
 
 En Windows, la sesión de audio y la ventana en primer plano pueden tener PID distintos, por lo que el PID por sí solo no siempre permite saber de qué ventana procede el sonido. Si cambias a la ventana de otro proceso con el mismo nombre de archivo, UnfocusMute interpreta que has vuelto a la aplicación registrada y reactiva el sonido.
 
@@ -134,7 +127,7 @@ UnfocusMute solo guarda en `%APPDATA%\UnfocusMute\config.json` la configuración
 - Nombres de archivo de los procesos registrados y orden en que aparecen en la lista
 - PID registrados directamente
 - Si la supervisión está activada para cada aplicación registrada
-- Qué aplicaciones registradas ha silenciado UnfocusMute
+- Si UnfocusMute ha silenciado cada aplicación registrada
 - Notas que escribas
 - Idioma, tema, opciones de inicio y demás ajustes de la aplicación
 - Posición y tamaño de la ventana
@@ -168,7 +161,7 @@ La verificación es opcional, pero entender por qué es útil también te ayudar
 
 Aunque el código fuente público sea seguro, no puedes dar por hecho que los archivos de una versión publicada en GitHub también lo sean. Un atacante podría tomar el control de la cuenta de un desarrollador y subir archivos maliciosos. También es posible que un desarrollador introduzca deliberadamente código malicioso solo en los archivos que distribuye.
 
-Comparar los hashes SHA-256 permite comprobar si el archivo descargado coincide con el publicado. La marca [Immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) también indica que nadie lo ha sustituido desde su publicación. Sin embargo, esos datos no bastan para saber si el archivo original se generó a partir del código fuente público.
+Comparar los hashes SHA-256 permite comprobar si el archivo descargado coincide con el publicado. La marca [Immutable](https://docs.github.com/es/code-security/concepts/supply-chain-security/immutable-releases) también indica que nadie lo ha sustituido desde su publicación. Sin embargo, esos datos no bastan para saber si el archivo original se generó a partir del código fuente público.
 
 Para que puedas rastrear el origen de los archivos, UnfocusMute ofrece una **declaración de procedencia de la compilación**. Este registro firmado incluye el hash del archivo e indica qué flujo de trabajo de GitHub Actions se ejecutó y a qué commit corresponde esa ejecución.
 
@@ -312,18 +305,19 @@ try {
 
 ## Compilar desde el código fuente
 
-El objetivo recomendado para las versiones publicadas es `x86_64-pc-windows-msvc`. Ejecuta los siguientes comandos en PowerShell 7 desde la raíz del repositorio.
+El objetivo recomendado para las versiones publicadas es `x86_64-pc-windows-msvc`.
 
 Herramientas necesarias:
 
 - Rust (la versión indicada en [`rust-toolchain.toml`](../rust-toolchain.toml))
 - Herramientas de compilación de Microsoft C++ (MSVC para x64/x86)
 - SDK de Windows 10 (versión 1703 o posterior) o de Windows 11
+- PowerShell 7
 
 <details>
-<summary>Mostrar comandos de compilación y empaquetado</summary>
+<summary><strong>Mostrar comandos de compilación y empaquetado</strong></summary>
 
-Si usas rustup y te falta el objetivo x64 MSVC, añádelo con `rustup target add x86_64-pc-windows-msvc`.
+Ejecuta los siguientes comandos en PowerShell 7 desde la raíz del repositorio. Si usas rustup y te falta el objetivo x64 MSVC, añádelo con `rustup target add x86_64-pc-windows-msvc`.
 
 **Compilar solo el ejecutable**
 

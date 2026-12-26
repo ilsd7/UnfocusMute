@@ -43,7 +43,7 @@ UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应�
 
 ## 下载
 
-支持 Windows 10（1703 及更高版本）和 Windows 11。
+支持 Windows 10（版本 1703 或更高版本）和 Windows 11。
 
 <a href="https://github.com/ilsd7/UnfocusMute/releases/latest/download/UnfocusMute-windows-x64.zip" title="下载 UnfocusMute-windows-x64.zip"><img src="images/download-windows-x64-zh-CN.svg" alt="下载 Windows 版（x64）"></a>
 
@@ -58,36 +58,29 @@ UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应�
 
 1. 启动 UnfocusMute。
 2. 打开要添加的游戏或应用，在其中播放一段音频，即可在 `使用音频的应用` 列表中看到它。
-3. 返回 UnfocusMute，从列表中选择应用或输入文件名，然后点击 `添加`。
+3. 返回 UnfocusMute，从列表中选择应用或输入文件名（例如 `game.exe`），然后点击 `添加`。
 
 这样就设置好了！
 
-> **列表里找不到应用？** 从 `使用音频的应用` 切换到 `所有应用`，即可查看所有正在运行的应用。<br>
-> 如果不知道应用的文件名，请参阅[查找应用的文件名](#查找应用的文件名)。
-
-### 查找应用的文件名
-
-1. 启动要添加的游戏或应用，然后打开 Windows 任务管理器。
-2. 在 `进程` 列表中按 `CPU` 使用率从高到低排序，然后右键点击目标应用，选择 `属性`。
-3. 在属性窗口中查看带扩展名的文件名，例如 `game.exe`。
+> **列表里找不到应用？** 请确认该应用正在播放声音。也可以从 `使用音频的应用` 切换到 `所有应用`，查看所有正在运行的应用。
 
 ### 小技巧
 
 - 搜索框中出现文件名建议时，按 `Tab` 或 `Enter` 即可自动补全。
-- 在已添加的应用列表中，可以通过右键菜单暂停或恢复对所选应用的监控。
-- 使用 `Tab` 键、方向键（`←` `↑` `↓` `→`）、`Enter` 键和 `Esc` 键，无需鼠标也能操作 UnfocusMute。
-- 拖动已添加的应用即可调整列表顺序。按 `Ctrl+↑` 或 `Ctrl+↓` 可将选中的应用向上或向下移动一行。
 - 按住 `Ctrl` 键单击可逐个选择应用。要选择连续的多个应用，先单击第一个，再按住 `Shift` 键单击最后一个。
+- 在已添加的应用列表中，可以通过右键菜单暂停或恢复对所选应用的监控。
 - 在已添加的应用列表中，双击应用或从右键菜单中选择 `编辑备注`，即可添加备注。
+- 拖动已添加的应用即可调整列表顺序。按 `Ctrl+↑` 或 `Ctrl+↓` 可将选中的应用向上或向下移动一行。
+- 使用 `Tab` 键、方向键（`←` `↑` `↓` `→`）、`Enter` 键和 `Esc` 键，无需鼠标也能操作 UnfocusMute。
 - 如果你手动将应用静音，UnfocusMute 会保留这一设置。这样，当同一应用有多个音频会话时，你就可以只听其中一个会话的声音。先暂停监控，在 Windows 的 `音量合成器` 中将该应用的其他会话静音，然后恢复监控。
 
 <br>
 
 ## 故障排查
 
-**听不到应用的声音：** 如果 UnfocusMute 异常退出，应用可能会保持静音。请打开 Windows 的 `音量合成器`，为该应用解除静音。
+**听不到已添加应用的声音：** UnfocusMute 异常退出后，应用在极少数情况下可能仍处于静音状态。重新启动 UnfocusMute 并切换回该应用，静音就会自动解除。如果仍然没有声音，请在 Windows 的 `音量合成器` 中解除该应用的静音。
 
-**如果主窗口顶部出现错误消息**，点击该消息即可查看详细说明和诊断信息。
+**主窗口顶部出现错误消息：** 点击该消息即可查看详细说明和诊断信息。
 
 如果问题仍然存在，请[提交 GitHub Issue](https://github.com/ilsd7/UnfocusMute/issues/new/choose)。
 
@@ -122,7 +115,7 @@ UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应�
 
 ## 安全与隐私
 
-UnfocusMute 是完全在本地运行的应用。即使没有互联网连接也能正常工作，并且不需要管理员权限。它也不会发起自动网络请求、发送遥测数据、崩溃报告或远程日志，也不会收集数据。
+UnfocusMute 是完全在本地运行的应用。即使没有互联网连接也能正常工作，并且不需要管理员权限。它不会自动发起网络请求，不会发送遥测数据、崩溃报告或远程日志，也不会收集数据。
 
 音频会话检测和静音控制只使用 Windows Core Audio API。UnfocusMute 不会向目标应用注入代码，不会读取其内存，也不会拦截发往该应用的输入。
 
@@ -168,7 +161,7 @@ UnfocusMute 仅保存上述信息，不会将其发送到设备之外。
 
 即使公开的源代码是安全的，也不能据此断定 GitHub 发布页面上的文件同样安全。攻击者可能盗用开发者的账号上传恶意软件，恶意开发者也可能只在发布的文件中植入恶意代码，而不改动公开的源代码。
 
-比对 SHA-256 哈希值可以确认下载的文件是否与发布的文件一致。[Immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) 标记还表明文件在发布后没有被替换。但仅凭这两点，无法判断最初发布的文件是否确实由公开的源代码构建而成。
+比对 SHA-256 哈希值可以确认下载的文件是否与发布的文件一致。[Immutable](https://docs.github.com/zh/code-security/concepts/supply-chain-security/immutable-releases) 标记还表明文件在发布后没有被替换。但仅凭这两点，无法判断最初发布的文件是否确实由公开的源代码构建而成。
 
 为了方便大家了解发布文件的构建过程，UnfocusMute 提供了**构建来源证明**。这份经过签名的记录包含文件的哈希值、运行的 GitHub Actions 工作流以及该次运行对应的提交。
 
@@ -312,18 +305,19 @@ try {
 
 ## 自行构建
 
-推荐的发布目标是 `x86_64-pc-windows-msvc`。请在仓库根目录打开 PowerShell 7，运行以下命令。
+推荐的发布目标是 `x86_64-pc-windows-msvc`。
 
 所需工具：
 
 - Rust（版本由 [`rust-toolchain.toml`](../rust-toolchain.toml) 指定）
 - 适用于 x64/x86 的 Microsoft C++ 生成工具（MSVC）
 - Windows 10 SDK（版本 1703 或更高版本）或 Windows 11 SDK
+- PowerShell 7
 
 <details>
-<summary>查看构建和打包命令</summary>
+<summary><strong>查看构建和打包命令</strong></summary>
 
-如果使用 rustup 且尚未安装 x64 MSVC 目标，请运行 `rustup target add x86_64-pc-windows-msvc`。
+请在仓库根目录打开 PowerShell 7，运行以下命令。如果使用 rustup 且尚未安装 x64 MSVC 目标，请运行 `rustup target add x86_64-pc-windows-msvc`。
 
 **仅生成可执行文件**
 

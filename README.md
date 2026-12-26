@@ -58,36 +58,29 @@ Then run the `.exe` file from that folder (for example, `UnfocusMute-v2.0.1.exe`
 
 1. Launch UnfocusMute.
 2. Start the game or app you want to register and play some audio so it appears under `Audio detected`.
-3. Return to UnfocusMute, choose the app from the list or enter its file name, then click `Register`.
+3. Return to UnfocusMute, choose the app from the list or enter its file name (such as `game.exe`), then click `Register`.
 
 That’s it!
 
-> **Can't find the app?** Switch from `Audio detected` to `All apps` to see all running apps.<br>
-> If you don’t know the app’s file name, [here’s how to find it](#find-the-apps-file-name).
-
-### Find the app’s file name
-
-1. Start the game or app you want to register, then open Windows Task Manager.
-2. Under `Processes`, sort by `CPU` usage from highest to lowest, then right-click the app and choose `Properties`.
-3. In the properties window, note the file name with its extension, such as `game.exe`.
+> **Can’t find the app?** Make sure it’s playing audio. You can also switch from `Audio detected` to `All apps` to see all running apps.
 
 ### Tips
 
 - When you see a suggested file name in the search box, press `Tab` or `Enter` to autocomplete it.
-- In the list of registered apps, use the right-click menu to pause or resume monitoring for just the selected apps.
-- Use `Tab`, the arrow keys (`←` `↑` `↓` `→`), `Enter`, and `Esc` to navigate UnfocusMute without a mouse.
-- Drag registered apps to reorder them. Use `Ctrl+↑` or `Ctrl+↓` to move the selected app one place at a time.
 - Hold `Ctrl` and click to select individual apps, or hold `Shift` and click to select a range.
+- In the list of registered apps, use the right-click menu to pause or resume monitoring for just the selected apps.
 - In the list of registered apps, double-click an app to add a note, or right-click it and choose `Edit note`.
+- Drag registered apps to reorder them. Use `Ctrl+↑` or `Ctrl+↓` to move the selected app one place at a time.
+- Use `Tab`, the arrow keys (`←` `↑` `↓` `→`), `Enter`, and `Esc` to navigate UnfocusMute without a mouse.
 - If you mute an app manually, UnfocusMute leaves it muted. This also lets you listen to just one of an app’s audio sessions. Pause monitoring, mute the other sessions in the Windows `Volume mixer`, then resume monitoring.
 
 <br>
 
 ## Troubleshooting
 
-**No sound from the app:** An app can stay muted if UnfocusMute exits unexpectedly. Open the Windows `Volume mixer` and unmute that app.
+**No sound from a registered app:** In rare cases, an app may stay muted after UnfocusMute exits unexpectedly. Restart UnfocusMute and switch back to the app to unmute it automatically. If there’s still no sound, unmute the app in the Windows `Volume mixer`.
 
-**If an error appears at the top of the main window**, click the message for an explanation and diagnostic information.
+**An error appears at the top of the main window:** Click the message for an explanation and diagnostic information.
 
 If the problem continues, [open a GitHub issue](https://github.com/ilsd7/UnfocusMute/issues/new/choose).
 
@@ -95,7 +88,7 @@ If you suspect a security vulnerability, do not post details in a public issue. 
 
 <br>
 
-## Good to know
+## Good to Know
 
 **Anti-cheat compatibility:** UnfocusMute uses the Windows API to identify the foreground window and Core Audio to mute and unmute apps. It runs outside the game process, so it should work with most anti-cheat systems, but there’s no guarantee it will work with every game.
 
@@ -127,7 +120,7 @@ UnfocusMute runs entirely on your PC. It works normally without an internet conn
 Audio session detection and mute control use only Windows Core Audio APIs. UnfocusMute does not inject code into target apps, read their memory, or intercept input sent to them.
 
 <details>
-<summary><strong>What It Stores</strong></summary>
+<summary><strong>What it stores</strong></summary>
 
 UnfocusMute stores only the settings it needs to operate in `%APPDATA%\UnfocusMute\config.json`.
 
@@ -146,7 +139,7 @@ UnfocusMute stores only the information listed above and never sends it off your
 </details>
 
 <details>
-<summary><strong>Remove UnfocusMute Completely</strong></summary>
+<summary><strong>Remove UnfocusMute completely</strong></summary>
 
 1. If you enabled `Auto-start at Windows sign-in`, turn it off in `Settings` first.
 2. Right-click the tray icon and choose `Quit`.
@@ -312,18 +305,19 @@ try {
 
 ## Build From Source
 
-The recommended release target is `x86_64-pc-windows-msvc`. Run the commands below in PowerShell 7 from the repository root.
+The recommended release target is `x86_64-pc-windows-msvc`.
 
 Required tools:
 
 - Rust (the version pinned in [`rust-toolchain.toml`](rust-toolchain.toml))
 - Microsoft C++ Build Tools (MSVC for x64/x86)
 - Windows 10 SDK (version 1703 or later) or Windows 11 SDK
+- PowerShell 7
 
 <details>
-<summary>Show build and packaging commands</summary>
+<summary><strong>Show build and packaging commands</strong></summary>
 
-If you use rustup and the x64 MSVC target is missing, run `rustup target add x86_64-pc-windows-msvc`.
+Run the commands below in PowerShell 7 from the repository root. If you use rustup and the x64 MSVC target is missing, run `rustup target add x86_64-pc-windows-msvc`.
 
 **Build just the executable**
 

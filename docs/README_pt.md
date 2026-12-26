@@ -33,7 +33,7 @@
 
 ### O que é o UnfocusMute?
 
-O UnfocusMute é um app leve que fica na bandeja do sistema do Windows. Ele silencia automaticamente os jogos e apps que você escolher quando vão para segundo plano e reativa o som quando voltam ao primeiro plano.
+O UnfocusMute é um app leve que fica na bandeja do sistema do Windows. Ele silencia automaticamente os jogos e apps que você escolher quando vão para o segundo plano e reativa o som quando voltam ao primeiro plano.
 
 Se o jogo não tem a opção de silenciar o áudio em segundo plano, esse recurso é especialmente útil ao trocar de janela com `Alt`+`Tab`. Ele também funciona com outros apps, como o navegador.
 
@@ -58,40 +58,33 @@ Depois, execute o arquivo `.exe` dessa pasta (por exemplo, `UnfocusMute-v2.0.1.e
 
 1. Abra o UnfocusMute.
 2. Abra o jogo ou app que deseja registrar e reproduza algum som para que ele apareça na lista `Áudio detectado`.
-3. Volte ao UnfocusMute, selecione o app na lista ou digite o nome do arquivo e clique em `Registrar`.
+3. Volte ao UnfocusMute, selecione o app na lista ou digite o nome do arquivo (por exemplo, `game.exe`) e clique em `Registrar`.
 
 Pronto!
 
-> **O app não aparece na lista?** Mude de `Áudio detectado` para `Todos os apps` para ver todos os apps em execução.<br>
-> Se não souber o nome do arquivo, [veja como encontrá-lo](#encontrar-o-nome-do-arquivo-do-app).
-
-### Encontrar o nome do arquivo do app
-
-1. Abra o jogo ou app que você quer registrar e depois abra o Gerenciador de Tarefas do Windows.
-2. Em `Processos`, ordene a lista pelo uso de `CPU`, do maior para o menor, depois clique com o botão direito no app e selecione `Propriedades`.
-3. Na janela de propriedades, confira o nome do arquivo com a extensão, como `game.exe`.
+> **O app não aparece na lista?** Verifique se ele está reproduzindo som. Você também pode mudar de `Áudio detectado` para `Todos os apps` para ver todos os apps em execução.
 
 ### Dicas
 
 - Quando aparecer uma sugestão de nome de arquivo no campo de pesquisa, pressione `Tab` ou `Enter` para completar o nome.
-- Na lista de apps registrados, abra o menu com o botão direito do mouse para pausar ou retomar o monitoramento apenas dos apps selecionados.
-- Você pode usar o UnfocusMute sem mouse com `Tab`, as teclas de seta (`←` `↑` `↓` `→`), `Enter` e `Esc`.
-- Arraste os apps registrados para reorganizar a lista. Use `Ctrl+↑` ou `Ctrl+↓` para mover o app selecionado uma posição para cima ou para baixo.
 - Segure `Ctrl` e clique nos apps para selecioná-los um a um. Para selecionar vários em sequência, clique no primeiro e depois no último enquanto segura `Shift`.
+- Na lista de apps registrados, abra o menu com o botão direito do mouse para pausar ou retomar o monitoramento apenas dos apps selecionados.
 - Na lista de apps registrados, clique duas vezes no app para adicionar uma nota ou clique nele com o botão direito e escolha `Editar nota`.
+- Arraste os apps registrados para reorganizar a lista. Use `Ctrl+↑` ou `Ctrl+↓` para mover o app selecionado uma posição para cima ou para baixo.
+- Você pode usar o UnfocusMute sem mouse com `Tab`, as teclas de seta (`←` `↑` `↓` `→`), `Enter` e `Esc`.
 - Se você silenciar um app manualmente, o UnfocusMute o manterá silenciado. Assim, se o app tiver várias sessões de áudio, você pode ouvir só a que quiser. Pause o monitoramento, silencie as outras sessões no `Mixer de volume` do Windows e retome o monitoramento.
 
 <br>
 
 ## Solução de problemas
 
-**O app está sem som:** Se o UnfocusMute fechar inesperadamente, o app pode continuar silenciado. Abra o `Mixer de volume` do Windows e reative o som desse app.
+**Um app registrado está sem som:** Em casos raros, o app pode continuar silenciado após o fechamento inesperado do UnfocusMute. Abra o UnfocusMute novamente e volte para esse app para que o som seja reativado automaticamente. Se ainda não houver som, reative o som do app no `Mixer de volume` do Windows.
 
-**Se aparecer uma mensagem de erro na parte superior da janela principal**, clique nela para ver a explicação e os dados de diagnóstico.
+**Aparece uma mensagem de erro na parte superior da janela principal:** Clique nela para ver a explicação e os dados de diagnóstico.
 
 Se o problema continuar, [abra uma issue no GitHub](https://github.com/ilsd7/UnfocusMute/issues/new/choose).
 
-Se você suspeitar de uma vulnerabilidade de segurança, não publique os detalhes em uma issue pública. Siga as instruções em [SECURITY.md](../SECURITY.md) para relatá-la em privado.
+Se você suspeitar de uma vulnerabilidade de segurança, não publique os detalhes em uma issue pública. Siga as instruções em [SECURITY.md](../SECURITY.md) para relatá-la de forma privada.
 
 <br>
 
@@ -134,7 +127,7 @@ O UnfocusMute salva apenas as configurações necessárias para funcionar em `%A
 - Nomes dos arquivos dos processos registrados e ordem em que aparecem na lista
 - PIDs registrados diretamente
 - Se o monitoramento está ativado para cada app registrado
-- Quais apps registrados foram silenciados pelo UnfocusMute
+- Se o UnfocusMute silenciou cada app registrado
 - Notas que você escrever
 - Idioma, tema, opções de inicialização e outras configurações do app
 - Posição e tamanho da janela
@@ -168,7 +161,7 @@ A verificação é opcional, mas entender por que ela é útil também ajuda na 
 
 Mesmo que o código-fonte público seja seguro, isso não garante que os arquivos da versão publicada no GitHub também sejam. Um invasor pode assumir o controle da conta de um desenvolvedor e publicar arquivos maliciosos. Um desenvolvedor mal-intencionado também pode inserir código malicioso apenas nos arquivos que distribui, sem alterar o código-fonte público.
 
-Ao comparar os hashes SHA-256, você pode conferir se o arquivo baixado é idêntico ao publicado. A marca [Immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) também indica que o arquivo não foi substituído após a publicação. Mesmo assim, só com essas informações não dá para saber se o arquivo original foi gerado a partir do código-fonte público.
+Ao comparar os hashes SHA-256, você pode conferir se o arquivo baixado é idêntico ao publicado. A marca [Immutable](https://docs.github.com/pt/code-security/concepts/supply-chain-security/immutable-releases) também indica que o arquivo não foi substituído após a publicação. Mesmo assim, só com essas informações não dá para saber se o arquivo original foi gerado a partir do código-fonte público.
 
 Para que você possa rastrear a origem dos arquivos, o UnfocusMute fornece uma **atestação de proveniência**. Esse registro assinado contém o hash do arquivo e indica qual fluxo de trabalho do GitHub Actions foi executado e qual commit foi usado nessa execução.
 
@@ -240,7 +233,7 @@ try {
             gh attestation verify $zip.FullName @verifyArgs 2>&1
         }
         if ($LASTEXITCODE -ne 0) {
-            throw "Não foi possível verificar a procedência da compilação. $details"
+            throw "Não foi possível verificar a origem da compilação. $details"
         }
 
         "Origem da compilação verificada: $($zip.Name) ($version)"
@@ -250,7 +243,7 @@ try {
 } catch { Write-Error -Message $_.Exception.Message }
 ```
 
-Se a verificação for bem-sucedida, o script exibirá o SHA do commit e um link para as alterações no GitHub. Na página do commit, selecione `Browse files` para conferir o código-fonte completo, os dois fluxos de trabalho e o script de compilação daquela versão.
+Se a verificação for bem-sucedida, o script exibirá o SHA do commit e um link para as alterações no GitHub. Na página do commit, selecione `Browse files` para conferir o código-fonte completo, os dois fluxos de trabalho e o script de compilação como estavam nesse commit.
 
 Se você confia nesse código e no processo de compilação, pode usar o pacote com tranquilidade.
 
@@ -312,18 +305,19 @@ try {
 
 ## Compilar a partir do código-fonte
 
-O alvo recomendado para as versões publicadas é `x86_64-pc-windows-msvc`. Execute os comandos abaixo no PowerShell 7 a partir da raiz do repositório.
+O alvo recomendado para as versões publicadas é `x86_64-pc-windows-msvc`.
 
 Ferramentas necessárias:
 
 - Rust (versão definida em [`rust-toolchain.toml`](../rust-toolchain.toml))
 - Ferramentas de Compilação do Microsoft C++ (MSVC para x64/x86)
 - SDK do Windows 10 (versão 1703 ou posterior) ou do Windows 11
+- PowerShell 7
 
 <details>
-<summary>Mostrar comandos de compilação e empacotamento</summary>
+<summary><strong>Mostrar comandos de compilação e empacotamento</strong></summary>
 
-Se você usa rustup e ainda não instalou o alvo x64 MSVC, execute `rustup target add x86_64-pc-windows-msvc`.
+Execute os comandos abaixo no PowerShell 7 a partir da raiz do repositório. Se você usa rustup e ainda não instalou o alvo x64 MSVC, execute `rustup target add x86_64-pc-windows-msvc`.
 
 **Compilar apenas o executável**
 

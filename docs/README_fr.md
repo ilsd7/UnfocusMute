@@ -58,36 +58,29 @@ Lancez ensuite le fichier `.exe` qui s’y trouve (par exemple `UnfocusMute-v2.0
 
 1. Lancez UnfocusMute.
 2. Ouvrez le jeu ou l’application à ajouter, puis lancez la lecture d’un son. Le nom du fichier exécutable s’affiche alors dans la liste `Audio détecté`.
-3. Revenez dans UnfocusMute, sélectionnez l’application dans la liste ou saisissez son nom de fichier, puis cliquez sur `Ajouter`.
+3. Revenez dans UnfocusMute, sélectionnez l’application dans la liste ou saisissez son nom de fichier (par exemple `game.exe`), puis cliquez sur `Ajouter`.
 
 Et voilà !
 
-> **L’application n’apparaît pas dans la liste ?** Passez du filtre `Audio détecté` à `Toutes les applis` pour voir toutes les applications en cours d’exécution.<br>
-> Si vous ne connaissez pas le nom du fichier, [voici comment le trouver](#trouver-le-nom-de-fichier-de-lapplication).
-
-### Trouver le nom de fichier de l’application
-
-1. Lancez le jeu ou l’application à ajouter, puis ouvrez le Gestionnaire des tâches de Windows.
-2. Dans `Processus`, triez les applications par utilisation décroissante du `Processeur`, puis faites un clic droit sur l’application voulue et choisissez `Propriétés`.
-3. Dans la fenêtre des propriétés, relevez le nom du fichier avec son extension, par exemple `game.exe`.
+> **L’application n’apparaît pas dans la liste ?** Vérifiez qu’elle émet bien du son. Vous pouvez aussi passer du filtre `Audio détecté` à `Toutes les applis` pour voir toutes les applications en cours d’exécution.
 
 ### Astuces
 
 - Si le champ de recherche vous propose un nom de fichier, appuyez sur `Tab` ou `Entrée` pour le compléter automatiquement.
-- Dans la liste des applications ajoutées, utilisez le menu contextuel (clic droit) pour suspendre ou reprendre la surveillance des seules applications sélectionnées.
-- Vous pouvez utiliser UnfocusMute sans souris avec `Tab`, les touches fléchées (`←` `↑` `↓` `→`), `Entrée` et `Échap`.
-- Faites glisser les applications pour les réorganiser dans la liste. Au clavier, `Ctrl+↑` et `Ctrl+↓` permettent de déplacer l’application sélectionnée d’un rang vers le haut ou vers le bas.
 - Cliquez sur les applications en maintenant la touche `Ctrl` enfoncée pour les sélectionner une à une. Pour sélectionner plusieurs applications consécutives, cliquez sur la première, puis sur la dernière en maintenant la touche `Maj` enfoncée.
+- Dans la liste des applications ajoutées, utilisez le menu contextuel (clic droit) pour suspendre ou reprendre la surveillance des seules applications sélectionnées.
 - Dans la liste des applications ajoutées, double-cliquez sur celle de votre choix pour ajouter une note. Vous pouvez aussi faire un clic droit dessus et choisir `Modifier la note`.
+- Faites glisser les applications pour les réorganiser dans la liste. Au clavier, `Ctrl+↑` et `Ctrl+↓` permettent de déplacer l’application sélectionnée d’un rang vers le haut ou vers le bas.
+- Vous pouvez utiliser UnfocusMute sans souris avec `Tab`, les touches fléchées (`←` `↑` `↓` `→`), `Entrée` et `Échap`.
 - Si vous coupez vous-même le son d’une application, UnfocusMute conserve ce réglage. Lorsqu’une application utilise plusieurs sessions audio, vous pouvez ainsi n’en écouter qu’une. Suspendez la surveillance, coupez le son des autres sessions dans le `Mélangeur de volume` de Windows, puis reprenez la surveillance.
 
 <br>
 
 ## Dépannage
 
-**Aucun son dans l’application :** Si UnfocusMute se ferme de manière inattendue, l’application peut rester en sourdine. Ouvrez le `Mélangeur de volume` de Windows et rétablissez le son de cette application.
+**Une application ajoutée n’émet aucun son :** Dans de rares cas, l’application peut rester en sourdine après une fermeture inattendue d’UnfocusMute. Relancez UnfocusMute et revenez à cette application : le son sera rétabli automatiquement. S’il n’y a toujours pas de son, rétablissez-le dans le `Mélangeur de volume` de Windows.
 
-**Si un message d’erreur s’affiche en haut de la fenêtre principale**, cliquez dessus pour consulter l’explication et les informations de diagnostic.
+**Un message d’erreur s’affiche en haut de la fenêtre principale :** Cliquez dessus pour consulter l’explication et les informations de diagnostic.
 
 Si le problème persiste, [ouvrez une issue sur GitHub](https://github.com/ilsd7/UnfocusMute/issues/new/choose).
 
@@ -102,7 +95,7 @@ Si vous soupçonnez une faille de sécurité, ne publiez pas les détails dans u
 <details>
 <summary><strong>Ajout par PID</strong></summary>
 
-Par défaut, l’ajout d’une application concerne tous les processus portant le même nom de fichier. Pour couper le son d’un seul d’entre eux, cochez `PID` et sélectionnez-le dans la liste. Si le PID change au redémarrage de l’application, vous devrez ajouter le nouveau PID.
+Par défaut, l’ajout d’une application concerne tous les processus portant le même nom de fichier. Pour couper le son d’un seul d’entre eux, cochez `PID` et sélectionnez ce processus dans la liste. Si le PID change au redémarrage de l’application, vous devrez ajouter le nouveau PID.
 
 Sous Windows, la session audio et la fenêtre au premier plan peuvent avoir des PID différents. Le PID seul ne permet donc pas toujours de savoir de quelle fenêtre provient le son. Si vous passez à la fenêtre d’un autre processus portant le même nom de fichier, UnfocusMute considère que vous êtes de retour dans l’application que vous avez ajoutée et rétablit le son.
 
@@ -134,7 +127,7 @@ UnfocusMute stocke uniquement les réglages nécessaires à son fonctionnement d
 - Noms de fichier des processus ajoutés et ordre d’affichage dans la liste
 - PID ajoutés directement
 - État de la surveillance pour chaque application ajoutée
-- Applications ajoutées dont UnfocusMute a coupé le son
+- Mise en sourdine par UnfocusMute (oui/non pour chaque application)
 - Notes saisies
 - Langue, thème, options de démarrage et autres paramètres de l’application
 - Position et taille de la fenêtre
@@ -168,7 +161,7 @@ Cette vérification est facultative, mais comprendre son intérêt vous sera aus
 
 La sécurité du code source public ne garantit pas celle des fichiers joints à une version publiée sur GitHub. Un attaquant pourrait prendre le contrôle du compte d’un développeur et publier un logiciel malveillant. Un développeur malintentionné pourrait aussi intégrer du code malveillant aux fichiers distribués sans le faire apparaître dans le code source public.
 
-La comparaison des empreintes SHA-256 permet de vérifier que le fichier téléchargé est identique au fichier publié. La mention [Immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) vous assure aussi que personne ne l’a remplacé depuis sa publication. Ces deux éléments ne suffisent toutefois pas à établir que le fichier d’origine a bien été produit à partir du code source public.
+La comparaison des empreintes SHA-256 permet de vérifier que le fichier téléchargé est identique au fichier publié. La mention [Immutable](https://docs.github.com/fr/code-security/concepts/supply-chain-security/immutable-releases) vous assure aussi que personne ne l’a remplacé depuis sa publication. Ces deux éléments ne suffisent toutefois pas à établir que le fichier d’origine a bien été produit à partir du code source public.
 
 Pour vous permettre de retracer l’origine des fichiers, UnfocusMute fournit une **attestation de provenance**. Vous pouvez comparer l’empreinte du fichier téléchargé à celle qui figure dans l’attestation signée. Celle-ci indique aussi quel workflow GitHub Actions a été exécuté et à quel commit correspond cette exécution.
 
@@ -312,18 +305,19 @@ try {
 
 ## Compiler depuis le code source
 
-La cible recommandée pour les versions publiées est `x86_64-pc-windows-msvc`. Exécutez les commandes ci-dessous dans PowerShell 7 depuis la racine du dépôt.
+La cible recommandée pour les versions publiées est `x86_64-pc-windows-msvc`.
 
 Outils nécessaires :
 
 - Rust (version indiquée dans [`rust-toolchain.toml`](../rust-toolchain.toml))
 - Outils de compilation Microsoft C++ (MSVC pour x64/x86)
 - SDK Windows 10 (version 1703 ou ultérieure) ou SDK Windows 11
+- PowerShell 7
 
 <details>
-<summary>Afficher les commandes de compilation et de création du paquet</summary>
+<summary><strong>Afficher les commandes de compilation et de création du paquet</strong></summary>
 
-Si vous utilisez rustup et que la cible x64 MSVC manque, ajoutez-la avec `rustup target add x86_64-pc-windows-msvc`.
+Exécutez les commandes ci-dessous dans PowerShell 7 depuis la racine du dépôt. Si vous utilisez rustup et que la cible x64 MSVC manque, ajoutez-la avec `rustup target add x86_64-pc-windows-msvc`.
 
 **Compiler uniquement l’exécutable**
 
