@@ -93,6 +93,15 @@ Se você suspeitar de uma vulnerabilidade de segurança, não publique os detalh
 **Compatibilidade com sistemas antitrapaça:** O UnfocusMute consulta o Windows para identificar a janela em primeiro plano e usa o Core Audio para controlar o som. Como funciona fora do processo do jogo, deve ser compatível com a maioria dos sistemas antitrapaça, mas não há garantia de compatibilidade com todos os jogos.
 
 <details>
+<summary><strong>Arquivo de configuração</strong></summary>
+
+Se precisar verificar ou fazer backup do arquivo de configuração diretamente, clique em `Abrir pasta de configurações` em Configurações. O Explorador de Arquivos abre a pasta `%APPDATA%\UnfocusMute`, onde as configurações são salvas.
+
+Você também pode editar o `config.json` diretamente. Quando o UnfocusMute recupera automaticamente um arquivo de configuração danificado, ele salva uma cópia do original como `config.invalid-<timestamp>.json` e cria um novo arquivo com as configurações em uso ou os valores padrão.
+
+</details>
+
+<details>
 <summary><strong>Registro por PID</strong></summary>
 
 Por padrão, o registro vale para todos os processos com o mesmo nome de arquivo. Para silenciar apenas um deles, marque `PID` e selecione o processo na lista. Se o PID mudar ao reiniciar o app, será preciso registrar o novo PID.
@@ -102,14 +111,6 @@ No Windows, a sessão de áudio e a janela em primeiro plano podem ter PIDs dife
 Por isso, não é possível manter apenas um processo silenciado enquanto você usa outra janela aberta pelo mesmo executável. Ao trabalhar em outro app, você pode silenciar só o processo que registrou por PID e continuar ouvindo os demais.
 
 </details>
-
-<br>
-
-## Arquivo de configuração
-
-Se precisar verificar ou fazer backup do arquivo de configuração diretamente, clique em `Abrir pasta de configurações` em Configurações. O Explorador de Arquivos abre a pasta `%APPDATA%\UnfocusMute`, onde as configurações são salvas.
-
-Você também pode editar o `config.json` diretamente. Quando o UnfocusMute recupera automaticamente um arquivo de configuração danificado, ele salva uma cópia do original como `config.invalid-<timestamp>.json` e cria um novo arquivo com as configurações em uso ou os valores padrão.
 
 <br>
 

@@ -93,6 +93,15 @@ If you suspect a security vulnerability, do not post details in a public issue. 
 **Anti-cheat compatibility:** UnfocusMute uses the Windows API to identify the foreground window and Core Audio to mute and unmute apps. It runs outside the game process, so it should work with most anti-cheat systems, but there’s no guarantee it will work with every game.
 
 <details>
+<summary><strong>Settings file</strong></summary>
+
+To inspect or back up the settings file directly, click `Open settings folder` in `Settings`. File Explorer opens the `%APPDATA%\UnfocusMute` folder where settings are stored.
+
+You can also edit `config.json` directly. When UnfocusMute automatically recovers a damaged settings file, it backs up the original as `config.invalid-<timestamp>.json` and creates a new file using the current settings or the defaults.
+
+</details>
+
+<details>
 <summary><strong>PID registration</strong></summary>
 
 When you register an app, all processes with the same file name are included by default. To mute just one of them, turn on `PID` and select that process from the list. If the PID changes when you restart the app, you’ll need to register the new PID.
@@ -102,14 +111,6 @@ On Windows, an audio session and the foreground window can have different PIDs, 
 This means you can’t keep a single process muted while using another window opened from the same executable. If you switch to a different app, you can mute just the process you registered by PID and still hear the others.
 
 </details>
-
-<br>
-
-## Settings File
-
-To inspect or back up the settings file directly, click `Open settings folder` in `Settings`. File Explorer opens the `%APPDATA%\UnfocusMute` folder where settings are stored.
-
-You can also edit `config.json` directly. When UnfocusMute automatically recovers a damaged settings file, it backs up the original as `config.invalid-<timestamp>.json` and creates a new file using the current settings or the defaults.
 
 <br>
 

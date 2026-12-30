@@ -93,6 +93,15 @@ Si vous soupçonnez une faille de sécurité, ne publiez pas les détails dans u
 **Compatibilité anti-triche :** UnfocusMute interroge Windows pour identifier la fenêtre au premier plan et contrôle le son via Core Audio. Comme il fonctionne en dehors du processus du jeu, il devrait être compatible avec la plupart des systèmes anti-triche. La compatibilité avec tous les jeux ne peut toutefois pas être garantie.
 
 <details>
+<summary><strong>Fichier de configuration</strong></summary>
+
+Pour consulter ou sauvegarder directement le fichier de configuration, cliquez sur `Ouvrir le dossier des paramètres` dans Paramètres. L’Explorateur de fichiers ouvre le dossier `%APPDATA%\UnfocusMute`, où les paramètres sont enregistrés.
+
+Vous pouvez également modifier directement `config.json`. Lorsqu’UnfocusMute récupère automatiquement un fichier de configuration endommagé, il en sauvegarde une copie sous le nom `config.invalid-<timestamp>.json`, puis crée un nouveau fichier à partir des réglages en cours ou des valeurs par défaut.
+
+</details>
+
+<details>
 <summary><strong>Ajout par PID</strong></summary>
 
 Par défaut, l’ajout d’une application concerne tous les processus portant le même nom de fichier. Pour couper le son d’un seul d’entre eux, cochez `PID` et sélectionnez ce processus dans la liste. Si le PID change au redémarrage de l’application, vous devrez ajouter le nouveau PID.
@@ -102,14 +111,6 @@ Sous Windows, la session audio et la fenêtre au premier plan peuvent avoir des 
 Vous ne pouvez donc pas laisser un seul processus en sourdine pendant que vous utilisez une autre fenêtre ouverte à partir du même exécutable. En revanche, si vous passez à une autre application, vous pouvez couper le son uniquement pour le processus que vous avez ajouté par PID et continuer à entendre les autres.
 
 </details>
-
-<br>
-
-## Fichier de configuration
-
-Pour consulter ou sauvegarder directement le fichier de configuration, cliquez sur `Ouvrir le dossier des paramètres` dans Paramètres. L’Explorateur de fichiers ouvre le dossier `%APPDATA%\UnfocusMute`, où les paramètres sont enregistrés.
-
-Vous pouvez également modifier directement `config.json`. Lorsqu’UnfocusMute récupère automatiquement un fichier de configuration endommagé, il en sauvegarde une copie sous le nom `config.invalid-<timestamp>.json`, puis crée un nouveau fichier à partir des réglages en cours ou des valeurs par défaut.
 
 <br>
 

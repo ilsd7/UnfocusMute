@@ -93,6 +93,15 @@ Si sospechas que hay una vulnerabilidad de seguridad, no publiques los detalles 
 **Compatibilidad con sistemas antitrampas:** UnfocusMute consulta en Windows qué ventana está en primer plano y usa Core Audio para silenciar o reactivar el sonido. Como funciona fuera del proceso del juego, debería ser compatible con la mayoría de los sistemas antitrampas, aunque no se puede garantizar la compatibilidad con todos los juegos.
 
 <details>
+<summary><strong>Archivo de configuración</strong></summary>
+
+Si necesitas revisar directamente el archivo de configuración o hacer una copia de seguridad, haz clic en `Abrir carpeta de configuración` en Configuración. Se abrirá el Explorador de archivos en la carpeta `%APPDATA%\UnfocusMute`, donde se guarda la configuración.
+
+También puedes editar `config.json` directamente. Cuando UnfocusMute recupera automáticamente un archivo de configuración dañado, guarda una copia del original como `config.invalid-<timestamp>.json` y crea un archivo nuevo con la configuración actual o los valores predeterminados.
+
+</details>
+
+<details>
 <summary><strong>Registro por PID</strong></summary>
 
 Al registrar una aplicación, se incluyen por defecto todos los procesos con el mismo nombre de archivo. Para silenciar solo uno de ellos, marca `PID` y selecciona ese proceso en la lista. Si el PID cambia al reiniciar la aplicación, tendrás que registrar el nuevo PID.
@@ -102,14 +111,6 @@ En Windows, la sesión de audio y la ventana en primer plano pueden tener PID di
 Por eso, no puedes mantener silenciado un solo proceso mientras usas otra ventana abierta con el mismo ejecutable. Si trabajas en otra aplicación, sí puedes silenciar solo el proceso que registraste por PID y seguir oyendo los demás.
 
 </details>
-
-<br>
-
-## Archivo de configuración
-
-Si necesitas revisar directamente el archivo de configuración o hacer una copia de seguridad, haz clic en `Abrir carpeta de configuración` en Configuración. Se abrirá el Explorador de archivos en la carpeta `%APPDATA%\UnfocusMute`, donde se guarda la configuración.
-
-También puedes editar `config.json` directamente. Cuando UnfocusMute recupera automáticamente un archivo de configuración dañado, guarda una copia del original como `config.invalid-<timestamp>.json` y crea un archivo nuevo con la configuración actual o los valores predeterminados.
 
 <br>
 

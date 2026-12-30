@@ -93,6 +93,15 @@ UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应�
 **反作弊兼容性：** UnfocusMute 通过 Windows 获取前台窗口信息，并通过 Core Audio 切换静音状态。由于它在游戏进程之外工作，预计可以与大多数反作弊系统兼容，但无法保证适用于所有游戏。
 
 <details>
+<summary><strong>设置文件</strong></summary>
+
+如果需要直接查看或备份设置文件，请点击设置界面的 `打开设置文件夹` 按钮。文件资源管理器会打开保存设置文件的 `%APPDATA%\UnfocusMute` 文件夹。
+
+你也可以直接编辑 `config.json`。UnfocusMute 自动修复损坏的设置文件时，会先将原文件备份为 `config.invalid-<timestamp>.json`，再根据当前设置或默认值创建新的设置文件。
+
+</details>
+
+<details>
 <summary><strong>按 PID 添加</strong></summary>
 
 按默认方式添加应用时，静音规则适用于所有文件名相同的进程。如果只想让其中一个进程静音，请勾选 `PID`，再从列表中选择该进程。如果重启应用后 PID 发生变化，就需要添加新的 PID。
@@ -102,14 +111,6 @@ UnfocusMute 是一款轻量级 Windows 托盘应用，可在所选游戏或应�
 因此，使用同一可执行文件打开的另一个窗口时，你无法让某个进程单独保持静音。切换到其他应用后，你可以只将通过 PID 添加的进程静音，其他进程的声音不受影响。
 
 </details>
-
-<br>
-
-## 设置文件
-
-如果需要直接查看或备份设置文件，请点击设置界面的 `打开设置文件夹` 按钮。文件资源管理器会打开保存设置文件的 `%APPDATA%\UnfocusMute` 文件夹。
-
-你也可以直接编辑 `config.json`。UnfocusMute 自动修复损坏的设置文件时，会先将原文件备份为 `config.invalid-<timestamp>.json`，再根据当前设置或默认值创建新的设置文件。
 
 <br>
 
